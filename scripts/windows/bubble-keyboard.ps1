@@ -18,7 +18,11 @@
 #     the box shortcut (Ctrl+Alt+P), each while the form has the keyboard.
 #   F (experiment off): up to 12 attempts to get a refused chat (the form takes the keyboard back at once), stopping at 4 refusals; in
 #     each refused one, a press on the bubble's own text field (only once the window under the cursor is the bubble), then 'hi' read back.
-param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Out, [Parameter(Mandatory = $true)][ValidateSet("A", "B", "C", "D", "E", "F")][string]$Plan, [string]$Seed = "")
+#   G (experiment on): the box's first opening after start, the state of its text field when keys are sent, read back; then a second opening.
+#   H (experiment on): four box shortcuts from a hidden box with the form proven in front, then four speech lines with the form proven in front.
+#   I (experiment off): four speech lines with the form proven in front (the control of H's speech lines).
+# A case whose precondition is not met is reported SKIP and not counted.
+param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Out, [Parameter(Mandatory = $true)][ValidateSet("A", "B", "C", "D", "E", "F", "G", "H", "I")][string]$Plan, [string]$Seed = "")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type @"
@@ -57,10 +61,10 @@ public static class W {
 New-Item -ItemType Directory -Force $Out | Out-Null
 $log = Join-Path $Out "bubble-keyboard-log.txt"
 "" | Set-Content -Encoding utf8 $log
-$script:fails = 0; $script:passes = 0
+$script:fails = 0; $script:passes = 0; $script:skips = 0
 function Note([string]$kind, [string]$text) {
     $line = "{0} {1,-4} {2}" -f (Get-Date -Format "HH:mm:ss.fff"), $kind, $text
-    if ($kind -eq "FAIL") { $script:fails++ } elseif ($kind -eq "PASS") { $script:passes++ }
+    if ($kind -eq "FAIL") { $script:fails++ } elseif ($kind -eq "PASS") { $script:passes++ } elseif ($kind -eq "SKIP") { $script:skips++ }
     Write-Host $line
     Add-Content -Encoding utf8 $log $line
 }
@@ -129,8 +133,27 @@ function WaitStill([string]$label, [int]$ms = 1000, [int]$limit = 15000) {
     }
     Note "INFO" "$label Peak did not stay still for $ms ms within $limit ms"; return $false
 }
-function FormClick { $x = $form.Left + 160; $y = $form.Top + 70; [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 20; if ([W]::RootAt($x, $y) -ne $formH) { Note "INFO" "the harness form is not under the cursor; nothing pressed"; return $false }; [W]::Press(); return $true }
-function FocusForm { if (FormClick) { Pump 250; $box.Focus() | Out-Null; Pump 80 } }
+# A press on the harness form; the time of the press, or 0 when nothing was pressed (never a time for a press that was not made).
+function FormClick { $x = $form.Left + 160; $y = $form.Top + 70; [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 20; if ([W]::RootAt($x, $y) -ne $formH) { Note "INFO" "the harness form is not under the cursor; nothing pressed"; return [long]0 }; [W]::Press(); return [long](NowMs) }
+function FocusForm { if ((FormClick) -gt 0) { Pump 250; $box.Focus() | Out-Null; Pump 80 } }
+# The form proven in front and taking input: pressed (moved to another corner when something of the pet covers it), the foreground
+# window, and a test letter typed into it read back. $true only when all of that held.
+function FormReady([string]$label) {
+    $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    foreach ($pos in @(@(20, 20), @(20, [int]($wa.Height / 2)), @([int]($wa.Width / 2 - 160), 20), @(20, $wa.Bottom - 160))) {
+        $form.Location = New-Object System.Drawing.Point($pos[0], $pos[1]); Pump 150
+        if ((FormClick) -eq 0) { continue }
+        Pump 250; $box.Focus() | Out-Null; Pump 80
+        if ((FgH) -ne $formH) { Note "INFO" "$label the form was pressed at ($($pos[0]),$($pos[1])) but is not in front ($(Fg))"; continue }
+        $box.Text = ""; [System.Windows.Forms.SendKeys]::SendWait("q"); Pump 200
+        if ($box.Text -ne "q") { Note "INFO" "$label the form is in front but a test letter did not arrive ('$($box.Text)')"; continue }
+        $box.Text = ""; return $true
+    }
+    return $false
+}
+function KeysForm([string]$k) { if ((FgH) -eq $formH) { [System.Windows.Forms.SendKeys]::SendWait($k); return $true }; Note "INFO" "keys '$k' withheld: the form does not have the keyboard ($(Fg))"; return $false }
+# The foreground every 20 ms for $ms, as a list of changes with the time since the start.
+function FgTrail([int]$ms) { $t0 = Get-Date; $last = ""; $out = @(); while (((Get-Date) - $t0).TotalMilliseconds -lt $ms) { $f = Fg; if ($f -ne $last) { $out += ("+{0}ms {1}@{2}" -f [int]((Get-Date) - $t0).TotalMilliseconds, $f, (NowMs)); $last = $f }; Pump 20 }; return $out }
 function TraceSince([long]$ms) { if (-not (Test-Path $trace)) { return @() }; Get-Content $trace | Where-Object { $_ -match '^(\d+) (.*)$' -and [long]$Matches[1] -ge $ms } }
 function Keys([string]$k) { if (OwnHasKeyboard) { [System.Windows.Forms.SendKeys]::SendWait($k); return $true }; Note "INFO" "keys '$k' withheld: neither the pet nor the harness has the keyboard ($(Fg))"; return $false }
 function EditValue($b) {
@@ -173,11 +196,12 @@ function Chat([string]$label, [string]$close, [string]$needBefore = "") {
 function ChatRefused([string]$label) {
     $t0 = NowMs
     if (-not (SafeClick $label $true)) { Note "FAIL" "$label not run: the double click was not made"; return }
-    $null = FormClick; $tForm = NowMs; $box.Text = ""
+    $tForm = FormClick; $box.Text = ""
     $got = WaitFor { [bool](FitLine $t0 "1") } 3000
     Pump 400
     $fit = FitLine $t0 "1"; $b = Bubble; $vis = [bool]($b -and $b.Vis); $fg = Fg
     $fitMs = if ($fit -match '^(\d+) ') { [long]$Matches[1] } else { 0 }
+    if ($tForm -eq 0) { Note "SKIP" "$label the form was not pressed, so this is not a case of the form in front (fit: $fit; foreground $fg)"; if ((Fg) -eq "bubble") { Keys "{ESC}" | Out-Null }; WaitFor { BubbleHidden } 30000 | Out-Null; Pump 800; return }
     Note "INFO" "$label fit: $fit | form pressed at $tForm, fit at $fitMs (precondition: the form first = $($tForm -lt $fitMs)) | shown=$vis foreground=$fg"
     if ($fg -eq "harness") { $box.Focus() | Out-Null; Keys "abc" | Out-Null; Pump 300 }
     if ($fit -match "result=keyboard taken") { Note "INFO" "$label Windows gave the bubble the keyboard (the form's press did not count against it); the report says taken" ; Check ($vis -and $fg -eq "bubble") "$label reported taken and it is true (shown, in front)" }
@@ -191,11 +215,12 @@ function ClickRefused([string]$label) {
     WaitStill $label | Out-Null
     $t0 = NowMs
     if (-not (SafeClick $label $true)) { Note "INFO" "$label the double click was not made"; return "none" }
-    $null = FormClick; $tForm = NowMs; $box.Text = ""
+    $tForm = FormClick; $box.Text = ""
     $got = WaitFor { [bool](FitLine $t0 "1") } 3000
     Pump 400
     $fit = FitLine $t0 "1"; $b = Bubble; $vis = [bool]($b -and $b.Vis); $fg = Fg
     $fitMs = if ($fit -match '^(\d+) ') { [long]$Matches[1] } else { 0 }
+    if ($tForm -eq 0) { Note "SKIP" "$label the form was not pressed (fit: $fit; foreground $fg)"; if ((Fg) -eq "bubble") { Keys "{ESC}" | Out-Null }; WaitFor { BubbleHidden } 20000 | Out-Null; Pump 1500; return "none" }
     Note "INFO" "$label fit: $fit | form pressed at $tForm, fit at $fitMs (the form first = $($tForm -lt $fitMs)) | shown=$vis foreground=$fg"
     if (-not $got) { Note "INFO" "$label no interactive fit (not a chat)"; WaitFor { BubbleHidden } 20000 | Out-Null; Pump 1500; return "none" }
     if ($fit -match "result=keyboard taken") {
@@ -304,6 +329,94 @@ function Shortcut([string]$label) {
     Check $shown "$label the box shortcut shows the box"
     if ($fg -eq "chatbox") { Keys "{ESC}" | Out-Null; WaitFor { $c = ChatBox; -not ($c -and $c.Vis) } 6000 | Out-Null }
 }
+function BoxEdit($c) {
+    if (-not $c) { return $null }
+    try {
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($c.H)
+        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+        return $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    } catch { return $null }
+}
+function EditState($c) {
+    $e = BoxEdit $c
+    if (-not $e) { return "field=none" }
+    try { $f = [System.Windows.Automation.AutomationElement]::FocusedElement; $fe = "$($f.Current.ControlType.ProgrammaticName) pid=$($f.Current.ProcessId)" } catch { $fe = "<uia error>" }
+    try { "field=found enabled=$($e.Current.IsEnabled) keyboard-focus=$($e.Current.HasKeyboardFocus) focused-element=$fe" } catch { "field=<uia error>" }
+}
+# G: the box's first opening after start. When the box is first in front, the state of its field is recorded and 'hi' is sent at once
+# (as E-esc1 did), read back; 1.5 s later the state again, 'yo' sent, read back. Then the box is cleared and closed, and opened a second time.
+function BoxFirst([string]$label) {
+    WaitStill $label | Out-Null
+    $t0 = NowMs
+    if (-not (SafeClick $label $true)) { Note "SKIP" "$label the double click was not made"; return }
+    $trail = @(); $tShown = 0; $tFront = 0; $tFocus = 0
+    $end = (Get-Date).AddMilliseconds(3000)
+    while ((Get-Date) -lt $end) {
+        $c = ChatBox
+        if ($c -and $c.Vis -and $tShown -eq 0) { $tShown = (NowMs) - $t0 }
+        if ((Fg) -eq "chatbox" -and $tFront -eq 0) { $tFront = (NowMs) - $t0; break }
+        Pump 20
+    }
+    $c = ChatBox
+    if ($tFront -eq 0) { Note "SKIP" "$label the box was not in front within 3 s (shown after $tShown ms; foreground $(Fg))"; return }
+    $s1 = EditState $c
+    Keys "hi" | Out-Null; Pump 400; $r1 = BoxValue $c
+    Note "RES" "$label first opening: shown +$tShown ms, in front +$tFront ms; at the keys: $s1; 'hi' sent at once -> '$r1'"
+    Pump 1500
+    $s2 = EditState $c
+    if ((Fg) -eq "chatbox") { Keys "yo" | Out-Null; Pump 400 }
+    $r2 = BoxValue $c
+    Note "RES" "$label 1.9 s later: $s2; 'yo' sent -> '$r2'"
+    if ((Fg) -eq "chatbox") { Keys "^a{BACKSPACE}" | Out-Null; Pump 150; Keys "{ESC}" | Out-Null }
+    WaitFor { $c = ChatBox; -not ($c -and $c.Vis) } 6000 | Out-Null
+    Pump 1200
+    WaitStill "$label second" | Out-Null
+    if (-not (SafeClick "$label second" $true)) { Note "SKIP" "$label second opening: the double click was not made"; return }
+    $ok = WaitFor { (Fg) -eq "chatbox" } 3000
+    $c = ChatBox; $s3 = EditState $c
+    if ($ok) { Keys "hi" | Out-Null; Pump 400 }
+    Note "RES" "$label second opening: in front=$ok; at the keys: $s3; 'hi' -> '$(BoxValue $c)'"
+    if ((Fg) -eq "chatbox") { Keys "^a{BACKSPACE}" | Out-Null; Pump 150; Keys "{ESC}" | Out-Null }
+    WaitFor { $c = ChatBox; -not ($c -and $c.Vis) } 6000 | Out-Null
+}
+# H: the box shortcut from a hidden box with the form proven in front; whether the box takes the keyboard, and a readback.
+function Shortcut2([string]$label) {
+    if (-not (WaitFor { $c = ChatBox; -not ($c -and $c.Vis) } 8000)) { Note "SKIP" "$label the box was not hidden first"; return }
+    if (-not (FormReady $label)) { Note "SKIP" "$label the form could not be proven in front and taking input"; return }
+    $t0 = NowMs
+    if (-not (KeysForm "^%p")) { Note "SKIP" "$label the form lost the keyboard before the shortcut"; return }
+    $shown = WaitFor { $c = ChatBox; $c -and $c.Vis } 3000
+    $trail = FgTrail 600
+    $c = ChatBox; $fg = Fg; $read = "<not typed>"; $st = EditState $c
+    if ($fg -eq "chatbox") { Keys "hi" | Out-Null; Pump 400; $read = BoxValue $c }
+    $kind = if ($fg -eq "chatbox" -and $read -like "*hi*") { "taken, typed into" } elseif ($fg -eq "chatbox") { "in front, the field did not get the keys" } elseif ($fg -eq "harness") { "shown, the form kept the keyboard" } else { "the keyboard went to $fg" }
+    Note "RES" "$label precondition met (box hidden, the form in front and taking input); shortcut sent at $t0; box shown=$shown; $kind ('$read'); field: $st; foreground after: $($trail -join ' ')"
+    if ((Fg) -eq "chatbox") { Keys "^a{BACKSPACE}" | Out-Null; Pump 150; Keys "{ESC}" | Out-Null }
+    WaitFor { $c = ChatBox; -not ($c -and $c.Vis) } 8000 | Out-Null
+    Pump 1000
+}
+# H and I: a speech line from a poke while the form, proven in front again after the poke, should keep the keys.
+function Speech2([string]$label) {
+    foreach ($try in 1..3) {
+        WaitStill "$label try $try" | Out-Null
+        if (-not (FormReady "$label try $try")) { Note "SKIP" "$label try $try the form could not be proven in front before the poke"; Pump 3300; continue }
+        $t0 = NowMs
+        if (-not (SafeClick "$label try $try" $false)) { Note "SKIP" "$label try $try the poke was not made"; Pump 3300; continue }
+        Pump 150
+        if (-not (FormReady "$label try $try after the poke")) { Note "SKIP" "$label try $try the form could not be proven in front after the poke"; Pump 3300; continue }
+        $tBack = NowMs
+        $trail = FgTrail 1800
+        $fit = FitLine $t0 "0"
+        if (-not $fit) { Note "INFO" "$label try $try no speech line came (foreground after the poke: $($trail -join ' '))"; Pump 3300; continue }
+        $b = Bubble; $vis = [bool]($b -and $b.Vis); $fg = Fg; $box.Text = ""
+        if ($fg -eq "harness") { KeysForm "abc" | Out-Null; Pump 300 }
+        $kind = if ($fg -eq "harness" -and $box.Text -eq "abc") { "keys retained by the form" } elseif ($fg -eq "bubble") { "the BUBBLE took the keyboard" } elseif ($fg -like "pet:*") { "Peak's own window took the keyboard" } else { "the keyboard went to $fg" }
+        Note "RES" "$label $kind; form back in front at $tBack; fit: $fit; bubble shown=$vis; form got '$($box.Text)'; foreground after: $($trail -join ' ')"
+        WaitFor { BubbleHidden } 15000 | Out-Null; Pump 3300
+        return
+    }
+    Note "SKIP" "$label no valid case in three tries"
+}
 # The chat box of the experiment (not the bubble): a double click opens it in front.
 function BoxOpen([string]$label) {
     if (-not (SafeClick $label $true)) { Note "FAIL" "$label not run: the double click was not made"; return }
@@ -353,6 +466,12 @@ switch ($Plan) {
         }
         Note "INFO" "F attempts ${n}: refused $refused, granted $granted, not a chat $none$(if ($refused -lt 4) { ' (fewer than the 4 refusals aimed at)' })"
     }
+    "G" { BoxFirst "G-box" }
+    "H" {
+        foreach ($i in 1..4) { Shortcut2 "H-shortcut$i" }
+        foreach ($i in 1..4) { Speech2 "H-speech$i" }
+    }
+    "I" { foreach ($i in 1..4) { Speech2 "I-speech$i" } }
     "E" {
         foreach ($i in 1..5) { BoxEsc "E-esc$i" }
         SecondStart "E-second-start"
@@ -360,5 +479,5 @@ switch ($Plan) {
     }
 }
 Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-Note "INFO" "done: $($script:passes) PASS, $($script:fails) FAIL"
+Note "INFO" "done: $($script:passes) PASS, $($script:fails) FAIL, $($script:skips) SKIP"
 $form.Close()
