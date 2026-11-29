@@ -1,0 +1,257 @@
+// Run with: node --test src/lib/delivery.test.ts
+// T2b of ADR-0167 (rows 3, 4, 5, 7, 32) as amended by ADR-0175: the read beat on a fake clock, the order A, B, C behind solo work, what goes back on a close
+// and in Quiet, a repeated invitation, and the composition guard of the bubble's chat input. The page's own wiring is checked by source at the end.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { Deliveries, readBeat, settled } from "./delivery.ts";
+import { SendQueue } from "./send-queue.ts";
+import { addressees, isInvitation, summons } from "./duo-command.ts";
+import { RestoreInbox, Restorer } from "./entry.ts";
+import { addTurn, heard, newRoom } from "./conversation.ts";
+import { bubbleEnterSends } from "./compose-guard.ts";
+import { UI } from "./ui.ts";
+
+const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise<void>((r) => setTimeout(r, 0)); };
+
+/** A fake clock: `sleep` waits until `advance` has moved the time past it. */
+function fakeClock() {
+  let now = 0;
+  const timers: { at: number; r: () => void }[] = [];
+  return {
+    now: () => now,
+    sleep: (ms: number) => new Promise<void>((r) => { timers.push({ at: now + ms, r }); }),
+    async advance(ms: number) {
+      const end = now + ms;
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at);
+        const t = timers[0];
+        if (!t || t.at > end) break;
+        timers.shift();
+        now = t.at;
+        t.r();
+        await flush();
+      }
+      now = end;
+      await flush();
+    },
+  };
+}
+
+// ---------------------------------------------------------------- the read beat
+
+test("the read beat is min(9000, 1500 + 55 x characters) ms", () => {
+  assert.equal(readBeat(""), 1500);
+  assert.equal(readBeat("Fine, as usual."), 1500 + 55 * 15);
+  assert.equal(readBeat("x".repeat(136)), 8980);
+  assert.equal(readBeat("x".repeat(137)), 9000, "capped at 9 s");
+  assert.equal(readBeat("x".repeat(300)), 9000);
+});
+
+test("a line's delivery ends when it was presented AND its read beat has passed, on a fake clock", async () => {
+  const c = fakeClock();
+  const d = new Deliveries();
+  let presented = false;
+  const r = d.deliver("Fine, as usual.", async () => { presented = true; return true; }, (ms) => c.sleep(ms));
+  assert.equal(d.pending(), 1, "counted from the call, before any await");
+  let idle = false;
+  void d.idle().then(() => { idle = true; });
+  await flush(); // the line is presented and its read beat starts at t = 0
+  await c.advance(readBeat("Fine, as usual.") - 1);
+  assert.ok(presented);
+  assert.equal(idle, false, "1 ms before the end of the read beat it still holds");
+  await c.advance(1);
+  assert.equal(await r, "delivered");
+  assert.equal(idle, true);
+  assert.equal(d.pending(), 0);
+});
+
+test("a line not presented (Quiet or a cancel during the move, or a failure to present) ends its delivery at once: it never holds the queue", async () => {
+  const c = fakeClock();
+  const d = new Deliveries();
+  assert.equal(await d.deliver("x", async () => false, (ms) => c.sleep(ms)), "not shown");
+  assert.equal(await d.deliver("x", async () => { throw new Error("bubble window gone"); }, (ms) => c.sleep(ms)), "not shown");
+  assert.equal(d.pending(), 0);
+});
+
+test("each line releases only itself; a cut ends every line now, also one still being presented (identity across the await)", async () => {
+  const c = fakeClock();
+  const d = new Deliveries();
+  const one = d.deliver("one", async () => true, (ms) => c.sleep(ms));
+  const two = d.deliver("a longer second line", async () => true, (ms) => c.sleep(ms));
+  await flush();
+  await c.advance(readBeat("one"));
+  assert.equal(await one, "delivered");
+  assert.equal(d.pending(), 1, "the first line's end does not release the second");
+  let release: (v: boolean) => void = () => {};
+  const three = d.deliver("held", () => new Promise<boolean>((r) => { release = r; }), (ms) => c.sleep(ms));
+  d.cutAll();
+  assert.equal(await two, "cut");
+  release(true); // the move ends after the cut: the line is not waited for
+  assert.equal(await three, "cut");
+  assert.equal(d.pending(), 0);
+});
+
+// ---------------------------------------------------------------- row 3: A, B, C
+
+/** The page's queue as it is wired (routes/+page.svelte): dispatch sends, the solo line of A is delivered through `deliveries`, and the queue waits for
+ *  `settled(() => lineChain, deliveries)`. `line` is what Peak says for A: an answer, an error, the cap line or the offline line. */
+function pageQueue(c: ReturnType<typeof fakeClock>, line: (text: string) => string | null) {
+  const d = new Deliveries();
+  const chain: Promise<void> = Promise.resolve();
+  const log: string[] = [];
+  const q = new SendQueue(
+    async (text) => {
+      log.push(`dispatch ${text} @${c.now()}`);
+      const said = line(text);
+      if (said) void d.deliver(said, async () => { log.push(`presented ${said} @${c.now()}`); return true; }, (ms) => c.sleep(ms));
+    },
+    () => settled(() => chain, d),
+  );
+  return { q, d, log };
+}
+
+for (const [kind, said] of [
+  ["an answer", "Fine, as usual."],
+  ["an error", UI.en.err.unknown],
+  ["the cap line", UI.en.capHit[0]],
+  ["the offline line", UI.en.err.network],
+] as const) {
+  test(`row 3: an invitation B behind solo A enters only after A's ${kind} has ended its delivery; then C (fake clock)`, async () => {
+    const c = fakeClock();
+    const out = { peak: true, paws: false };
+    const { q, log } = pageQueue(c, (t) => (isInvitation(t, out) ? null : t === "A" ? said : null));
+    assert.equal(q.send("A", 0), "now");
+    assert.equal(q.send("@paws hi", 1), "queued");
+    assert.equal(q.send("C", 2), "queued");
+    await flush();
+    assert.deepEqual(log, ["dispatch A @0", `presented ${said} @0`]);
+    await c.advance(readBeat(said) - 1);
+    assert.equal(log.length, 2, "B waits through A's whole read beat");
+    await c.advance(1);
+    assert.deepEqual(log.slice(2), [`dispatch @paws hi @${readBeat(said)}`, `dispatch C @${readBeat(said)}`], "B first, then C");
+  });
+}
+
+test("row 3: A is not in Paws's input: what Paws hears after the invitation holds the invitation, not A or Peak's answer", () => {
+  let room = newRoom();
+  room = addTurn(room, { from: "person", to: ["peak"], text: "A", at: 0, act: "say" }).room; // solo: sendChat notes it for Peak
+  room = addTurn(room, { from: "peak", to: ["person"], text: "Fine, as usual.", at: 1, act: "say" }).room; // mirrorPeak
+  const out = { peak: true, paws: true }; // after the entry committed
+  room = addTurn(room, { from: "person", to: addressees("@paws hi", out), text: "@paws hi", at: 2, act: "say" }).room;
+  assert.deepEqual(heard(room, "paws").map((t) => t.text), ["@paws hi"]);
+});
+
+// ---------------------------------------------------------------- row 4: close or tray hide with an invitation queued
+
+test("row 4: a close with an invitation queued gives back the invitation and every message behind it, once, after the existing draft; the ones before it go", async () => {
+  const sent: string[] = [];
+  let hold: () => void = () => {};
+  const q = new SendQueue(async (t) => { sent.push(t); if (t === "A") await new Promise<void>((r) => { hold = r; }); }, async () => {});
+  const out = { peak: true, paws: false };
+  q.send("A", 0); // being handled
+  q.send("X", 1); // a solo message before the invitation
+  q.send("@paws come and see", 2);
+  q.send("C", 3);
+  const delivered: { id: string; text: string }[] = [];
+  const restorer = new Restorer(async (id, text) => { delivered.push({ id, text }); });
+  const back = q.takeFrom((t) => isInvitation(t, out)); // the page, on chatbox-closed, outside an entry
+  assert.deepEqual(back, ["@paws come and see", "C"]);
+  restorer.give(back);
+  const inbox = new RestoreInbox();
+  const first = inbox.apply("half a sent", delivered[0].id, delivered[0].text);
+  assert.equal(first.draft, "half a sent\n@paws come and see\nC", "the existing draft first, then the returned messages in order");
+  assert.equal(inbox.apply(first.draft, delivered[0].id, delivered[0].text).applied, false, "a second delivery of the same return changes nothing");
+  hold();
+  await flush();
+  assert.deepEqual(sent, ["A", "X"], "the message before the invitation still goes; the returned ones are never sent by themselves");
+  assert.deepEqual(q.takeFrom((t) => isInvitation(t, out)), [], "nothing left to give back");
+});
+
+test("row 4: a close with no invitation queued changes nothing in the queue", () => {
+  const q = new SendQueue(() => new Promise(() => {}), async () => {});
+  q.send("A", 0);
+  q.send("X", 1);
+  assert.deepEqual(q.takeFrom((t) => isInvitation(t, { peak: true, paws: false })), []);
+  assert.deepEqual(q.waiting().map((w) => w.text), ["X"]);
+});
+
+// ---------------------------------------------------------------- row 5: Quiet with an invitation queued
+
+test("row 5: Quiet with an invitation queued keeps the invitation; every other unsent message goes back once; Quiet off replays nothing", async () => {
+  const sent: string[] = [];
+  let hold: () => void = () => {};
+  const q = new SendQueue(async (t) => { sent.push(t); if (t === "A") await new Promise<void>((r) => { hold = r; }); }, async () => {});
+  const out = { peak: true, paws: false };
+  q.send("A", 0);
+  q.send("X", 1);
+  q.send("gọi Paws ra", 2);
+  q.send("C", 3);
+  const back = q.keepOnly((t) => isInvitation(t, out)); // the page, on Quiet on, outside an entry
+  assert.deepEqual(back, ["X", "C"]);
+  assert.deepEqual(q.waiting().map((w) => w.text), ["gọi Paws ra"]);
+  hold();
+  await flush();
+  assert.deepEqual(sent, ["A", "gọi Paws ra"], "the invitation goes (it enters silently in Quiet, row 10); X and C are never sent by themselves");
+  assert.deepEqual(q.keepOnly((t) => isInvitation(t, out)), [], "nothing is given back twice");
+});
+
+// ---------------------------------------------------------------- row 7 and decision 3
+
+test("row 7: during an entry, other messages and invitations queue in order (FIFO)", async () => {
+  const sent: string[] = [];
+  let hold: () => void = () => {};
+  const q = new SendQueue(async (t) => { sent.push(t); if (t === "@paws hi") await new Promise<void>((r) => { hold = r; }); }, async () => {});
+  q.send("@paws hi", 0); // the entry is in progress while its dispatch is pending
+  q.send("B", 1);
+  q.send("@paws again", 2);
+  q.send("C", 3);
+  assert.deepEqual(q.waiting().map((w) => w.text), ["B", "@paws again", "C"]);
+  hold();
+  await flush();
+  assert.deepEqual(sent, ["@paws hi", "B", "@paws again", "C"]);
+});
+
+test("row 7 and ADR-0167 decision 3: with Paws in the group, a repeated bare @paws is no invitation (no member added) but an ordinary message to Paws", () => {
+  const inGroup = { peak: true, paws: true };
+  assert.equal(isInvitation("@paws", inGroup), false);
+  assert.deepEqual(summons("@paws", inGroup), [], "it calls nobody out");
+  assert.deepEqual(addressees("@paws", inGroup), ["paws"], "it is addressed to Paws");
+  const solo = { peak: true, paws: false };
+  assert.equal(isInvitation("@paws", solo), true);
+  assert.equal(isInvitation("@paws what do you think", solo), true);
+  assert.equal(isInvitation("gọi Paws ra", solo), true);
+  assert.equal(isInvitation("call Paws", solo), true);
+  assert.equal(isInvitation("@peak hi", solo), false);
+  assert.equal(isInvitation("I like paws", solo), false, "a name in a sentence calls nobody");
+  assert.equal(isInvitation("send Paws in", solo), false);
+});
+
+// ---------------------------------------------------------------- row 32: the bubble's chat input
+
+test("row 32: with the experiment, Enter in the bubble's chat input confirms a composed word first; with it off, Enter sends as on main", () => {
+  assert.equal(bubbleEnterSends({ key: "Enter", isComposing: false }, true), true);
+  assert.equal(bubbleEnterSends({ key: "Enter", isComposing: true }, true), false, "the Enter that confirms a word does not send");
+  assert.equal(bubbleEnterSends({ key: "Enter", isComposing: true }, false), true, "experiment off unchanged");
+  assert.equal(bubbleEnterSends({ key: "Enter", isComposing: false }, false), true);
+  assert.equal(bubbleEnterSends({ key: "a", isComposing: false }, true), false);
+  assert.equal(bubbleEnterSends({ key: "a", isComposing: true }, false), false);
+});
+
+// ---------------------------------------------------------------- the page uses these boundaries (source checks)
+
+test("the page and the bubble use these boundaries", () => {
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
+  const bubble = readFileSync(new URL("../routes/bubble/+page.svelte", import.meta.url), "utf8");
+  assert.ok(src.includes("() => settled(() => lineChain, deliveries),"), "the send queue waits for the group's lines and for solo deliveries");
+  const now = src.slice(src.indexOf("async function sendChatNow("), src.indexOf("// Every few chat messages"));
+  assert.equal((now.match(/soloSay\(/g) ?? []).length, 4, "the cap or rate line, the canned answer, the answer and the error line are delivered");
+  assert.ok(!/void sayAs\("peak"/.test(now), "no solo line is said without being delivered");
+  assert.ok(/function soloSay\(text: string\) \{\s*void deliveries\.deliver\(text, \(\) => sayAs\("peak", text\), \(ms\) => pause\(ms\)\)/.test(src));
+  assert.ok(src.includes("await pause(readBeat(l.text));"), "the group's lines use the same read beat");
+  assert.ok(/chatbox-closed[\s\S]{0,700}if \(duoOn && !entries\.busy\(\)\) \{\s*const back = sendQueue\.takeFrom\(\(t\) => isInvitation\(t, outNow\(\)\)\);/.test(src), "row 4 on a close, outside an entry");
+  assert.ok(/else if \(!entries\.busy\(\)\) \{[\s\S]{0,400}const back = sendQueue\.keepOnly\(\(t\) => isInvitation\(t, out\)\);/.test(src), "row 5 on Quiet, outside an entry");
+  assert.ok(src.includes("...(duoOn ? { duo: true } : {}),"), "the bubble is told of the experiment only when it is on");
+  assert.ok(bubble.includes('onkeydown={(e) => bubbleEnterSends(e, view.kind === "chat" && view.duo === true) && send()}'), "the bubble's chat input uses the guard");
+  assert.ok(bubble.includes('onkeydown={(e) => e.key === "Enter" && submitInput()}'), "the input question is not changed (it creates no mid and is not asked with the experiment)");
+});

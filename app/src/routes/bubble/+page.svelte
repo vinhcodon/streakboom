@@ -9,6 +9,7 @@
   import { onMount, tick } from "svelte";
   import { fromBubble, type BubbleView } from "$lib/bus";
   import { pauseAfter, speedFor, words } from "$lib/reveal";
+  import { bubbleEnterSends } from "$lib/compose-guard";
 
   type Side = "above" | "below" | "left" | "right";
 
@@ -269,7 +270,7 @@
             maxlength="300"
             autocomplete="off"
             oninput={onInput}
-            onkeydown={(e) => e.key === "Enter" && send()}
+            onkeydown={(e) => bubbleEnterSends(e, view.kind === "chat" && view.duo === true) && send()}
           />
         </div>
       {/if}

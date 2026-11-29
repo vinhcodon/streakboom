@@ -42,6 +42,25 @@ export class SendQueue {
     return t;
   }
 
+  /** Row 4 (T2b): the first waiting message that `isFrom` picks (an invitation) and every message behind it leave the queue, in order; the ones before it stay
+   *  and go as usual. Empty when none is picked. */
+  takeFrom(isFrom: (text: string) => boolean): string[] {
+    const i = this.q.findIndex((w) => isFrom(w.text));
+    if (i < 0) return [];
+    const t = this.q.splice(i).map((w) => w.text);
+    this.changed();
+    return t;
+  }
+
+  /** Row 5 (T2b): the waiting messages that `keep` picks (an invitation) stay, in order; every other one leaves the queue and is returned, in order. */
+  keepOnly(keep: (text: string) => boolean): string[] {
+    const out = this.q.filter((w) => !keep(w.text)).map((w) => w.text);
+    if (out.length === 0) return [];
+    this.q = this.q.filter((w) => keep(w.text));
+    this.changed();
+    return out;
+  }
+
   private async pump(first: string): Promise<void> {
     let text: string | undefined = first;
     while (text !== undefined) {

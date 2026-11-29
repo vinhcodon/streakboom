@@ -75,6 +75,14 @@ export function summons(raw: string, out: Out): PetId[] {
   return names;
 }
 
+/** An invitation of Paws into the group (ADR-0165 point 5, ADR-0164 point 3): an `@paws` mention at the start, or the typed command to call Paws out, while
+ *  Paws is not out. With Paws out, a bare `@paws` is an ordinary message to Paws (ADR-0167 decision 3), not an invitation. */
+export function isInvitation(raw: string, out: Out): boolean {
+  if (out.paws) return false;
+  const c = parseDuoCommand(raw);
+  return (c !== null && c.target === "paws" && c.act === "out") || summons(raw, out).includes("paws");
+}
+
 const RELAY = [/\bhỏi\s+(paws|peak)\b/, /\bask\s+(paws|peak)\b/, /(paws|peak)\s*に\s*(聞い|きい|尋ね|たずね)/];
 
 /** "Hỏi Paws xem...", "ask Peak what...", "Pawsに聞いて": the person asks one pet to ask the other (ADR-0141, situation 8). Short messages only; the pet

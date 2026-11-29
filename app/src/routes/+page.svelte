@@ -14,10 +14,11 @@
   import { gatesPass, pickLine as pickFromPool, runSteps, type Host } from "$lib/skill-run";
   import { ASIDE_SKILL, LEAVE_SKILL, SEAT_HERE_SKILL, SEAT_SKILL } from "$lib/skills";
   import { seatFraction, seatMove, seatWalkMs } from "$lib/seat";
-  import { addressees, parseDuoCommand, parseRelay, summons } from "$lib/duo-command";
+  import { addressees, isInvitation, parseDuoCommand, parseRelay, summons } from "$lib/duo-command";
   import { parseCallMe } from "$lib/callme";
   import { Presenter } from "$lib/presentation";
   import { SendQueue } from "$lib/send-queue";
+  import { Deliveries, readBeat, settled } from "$lib/delivery";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
   import { Entries, Membership, Restorer, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
@@ -2594,11 +2595,19 @@
   // A cancelled or replaced turn drops its waiting lines from the talk at once, before any new turn builds what a pet hears (#18, lib/presentation.ts).
   const presenter = new Presenter();
   // #19: the send queue; "settled" waits until the presentation chain is still, so a waiting message never replaces an answer not yet seen
+  // T2b (row 3): Peak's solo lines (answer, error, cap or offline line) are delivered through `deliveries`: presented, then their read beat; the next message
+  // waits for that too, so an invitation behind solo work enters only after Peak's earlier line has ended its delivery
+  const deliveries = new Deliveries();
   const sendQueue = new SendQueue(
     (t) => { void invoke("duo_log", { line: `dispatch: ${t.slice(0, 40)}` }).catch(() => {}); return sendChatNow(t); },
-    async () => { let c: Promise<void>; do { c = lineChain; await c; } while (c !== lineChain); },
+    () => settled(() => lineChain, deliveries),
     () => syncLog(),
   );
+  /** One of Peak's solo lines with the experiment: said above Peak when the box is hidden, else it is the row the box shows; its delivery (presented and its read
+   *  beat) is counted until it ends (T2b, row 3). The row was added to the talk before (mirrorPeak). */
+  function soloSay(text: string) {
+    void deliveries.deliver(text, () => sayAs("peak", text), (ms) => pause(ms)).then((r) => void invoke("duo_log", { line: `solo line ${r} (${text.length} chars)` }).catch(() => {}));
+  }
   function syncLog() {
     const seen = shownSays(talk.room, presenter.hidden());
     talkLog = seen.slice(-6).map((t) => ({ who: t.from, text: t.text }));
@@ -2627,9 +2636,10 @@
   const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   /** Say a line in a pet's bubble. `wanted` is the caller's own test (a queued line passes its turn: `() => g === lineGen`); it is asked after the bubble window
    *  has moved, with Quiet and away, so that nothing cancelled during that await comes back (#11). The log says "shown" only for a line that was shown. */
-  async function sayAs(pet: PetId, text: string, wanted: () => boolean = () => true) {
+  async function sayAs(pet: PetId, text: string, wanted: () => boolean = () => true): Promise<boolean> {
     // the bubble above a pet speaks only when the chat box is hidden: while it shows, the line is in the box and a bubble would pull the eye away for a duplicate (ADR-0161)
-    if (await invoke<boolean>("chatbox_showing").catch(() => false)) { void invoke("duo_log", { line: `box shows: no bubble for ${pet}` }).catch(() => {}); return; }
+    // resolves true when the line was presented: in the bubble, or as the box's row (the box shows the talk) (T2b: the start of its read beat)
+    if (await invoke<boolean>("chatbox_showing").catch(() => false)) { void invoke("duo_log", { line: `box shows: no bubble for ${pet}` }).catch(() => {}); return wanted() && !quiet && !away; }
     let anchored = false, boxNow = false;
     const shown = await presentAfterPlacing({
       place: async () => {
@@ -2640,9 +2650,10 @@
       stillWanted: () => wanted() && !quiet && !away && anchored && !boxNow,
       show: () => { showBubble(text); bubbleWho = pet; },
     });
-    if (!anchored) return; // a pet with no body (Paws in the chat) never speaks above Peak (#18)
-    if (boxNow) { void invoke("duo_log", { line: `box shows: no bubble for ${pet}` }).catch(() => {}); return; }
+    if (!anchored) return false; // a pet with no body (Paws in the chat) never speaks above Peak (#18)
+    if (boxNow) { void invoke("duo_log", { line: `box shows: no bubble for ${pet}` }).catch(() => {}); return wanted() && !quiet && !away; }
     void invoke("duo_log", { line: shown ? `shown ${pet} ${text.length}` : `not shown ${pet}: cancelled or Quiet during the move` }).catch(() => {}); // a JS decision, not proof of pixels
+    return shown;
   }
   function enqueueLine(l: Line) {
     if (l.act === "say") presenter.written(l.turnId, l.pet); // written into the talk now, shown when presented below
@@ -2671,7 +2682,7 @@
           if (p) enter(p); // Peak acts out the line's own feeling (the same beat as its old chat), then settles
           void invoke("duo_log", { line: `presented ${l.pet} row${p ? ` with ${p} (mood ${l.mood || "neutral"})` : ""}` }).catch(() => {});
           await sayAs(l.pet, clipReply(l.text, 160), () => g === lineGen); // the bubble shows the head of a long reply cut at the end of a sentence; the talk and the box keep the whole (ADR-0146)
-          await pause(Math.min(9000, 1500 + l.text.length * 55)); // the time to read it, before the next speaker
+          await pause(readBeat(l.text)); // the time to read it, before the next speaker (lib/delivery.ts)
         } else if (l.act === "turn") {
           void invoke("duo_face", { listener: l.pet, speaker: l.to[0] }).catch(() => {}); // it turns to the one it was asked to ask
           await pause(900);
@@ -2689,6 +2700,7 @@
   function cancelTalk(reason: "quiet" | "touch" | "clear" | "visit-end" = "touch") {
     if (reason === "clear" || reason === "visit-end") endEntry(reason);
     soloWork.cancel(); // solo work waiting for its charge or refund is over too: nothing of it is requested or shown later (T2d, second return)
+    if (reason === "clear" || reason === "visit-end") deliveries.cutAll(); // the rows are gone: a solo line being read there ends its delivery (T2b)
     supersede("cancelled");
     talk.cancel();
     if (pose === "think" && chatPhase !== "thinking") enter("idle"); // a turn cancelled (Quiet, a touch, the chat dismissed): Peak does not keep thinking about it (#18)
@@ -3270,7 +3282,7 @@
       chatUser = text;
       chatReply = gate === "cap" ? ui.capHit[Math.floor(Math.random() * ui.capHit.length)] : ui.err.rate_limit;
       chatPhase = "reply";
-      if (duoOn) { void invoke("duo_log", { line: `line peak say to=person (${gate} line, no request) ${chatReply}` }).catch(() => {}); mirrorPeak(text, chatReply); void sayAs("peak", chatReply); } // the old chat bubble is not shown with the box: Peak says so in the box and above itself, not nothing
+      if (duoOn) { void invoke("duo_log", { line: `line peak say to=person (${gate} line, no request) ${chatReply}` }).catch(() => {}); mirrorPeak(text, chatReply); soloSay(chatReply); } // the old chat bubble is not shown with the box: Peak says so in the box and above itself, not nothing
       resetMenuTimer();
       return;
     }
@@ -3286,7 +3298,7 @@
       const line = "Fine, as usual.";
       mirrorPeak(text, line);
       void invoke("duo_log", { line: `line peak say to=person ${line}` }).catch(() => {});
-      void sayAs("peak", line);
+      soloSay(line);
       return;
     }
     const talking = inConversation(Date.now(), lastUserChatAt); // a conversation was already going on: the model is not offered the skill (ADR-0108)
@@ -3368,7 +3380,7 @@
       history = [...history, { role: "model" as const, text: reply === clip(out.text) ? nfc(out.text) : reply }].slice(-8);
       chatReply = reply;
       mirrorPeak(text, reply);
-      if (duoOn && panel !== "chat") void sayAs("peak", reply); // the chat box is not the bubble: Peak's answer is said above Peak
+      if (duoOn && panel !== "chat") soloSay(reply); // the chat box is not the bubble: Peak's answer is said above Peak (or is the box's row), delivered (T2b)
       void maybeRemember();
     } catch (e) {
       const k = errKind(e);
@@ -3376,7 +3388,7 @@
       if (k === "invalid_key") brainBad = true;
       if (k === "rate_limit") data = coolDown(data, Date.now());
       chatReply = ui.err[k];
-      if (duoOn && panel !== "chat") { mirrorPeak(text, ui.err[k]); void sayAs("peak", ui.err[k]); } // the box says it too: with the box showing, an error was said nowhere (#18 capture: a slow model left no answer at all)
+      if (duoOn && panel !== "chat") { mirrorPeak(text, ui.err[k]); soloSay(ui.err[k]); } // the box says it too: with the box showing, an error was said nowhere (#18 capture: a slow model left no answer at all)
       replyMood = "none";
     } finally {
       clearTimeout(slowTimer);
@@ -3746,6 +3758,7 @@
         thinking: ui.thinking,
         slow: chatSlow ? ui.slowChat : "",
         log: talkLog.length > 0 ? talkLog : undefined,
+        ...(duoOn ? { duo: true } : {}), // row 32 (T2b, ADR-0175): the bubble's Enter waits for a composed word, with the experiment only
       };
     }
     if (panel === "input") {
@@ -3824,6 +3837,15 @@
             void invoke("duo_entry_disarm").catch(() => {}); // an entry in progress commits silently: the native side may not give it the keyboard now (row 10)
             // a committed visit whose words are not sent yet: they are dropped and what waits behind them goes back (row 14a); Quiet off later replays nothing
             if (entries.dropHeld() !== null) { restorer.give(sendQueue.takeAll()); void invoke("duo_log", { line: "quiet: the held words of the visit are dropped" }).catch(() => {}); }
+            else if (!entries.busy()) {
+              // row 5 (T2b): in solo with an invitation queued, the invitation stays (it enters silently later, row 10); every other unsent message goes back once;
+              // Quiet off replays nothing
+              const out = outNow();
+              if (sendQueue.waiting().some((w) => isInvitation(w.text, out))) {
+                const back = sendQueue.keepOnly((t) => isInvitation(t, out));
+                if (back.length > 0) { restorer.give(back); void invoke("duo_log", { line: `quiet: an invitation stays queued, ${back.length} other message(s) given back` }).catch(() => {}); }
+              }
+            }
           } // a call that is pending or a line that waits in the queue must not speak in Quiet (issue 4), as a touch drops them
           if (quiet) {
             bubbleOn = false;
@@ -3873,6 +3895,12 @@
       cleanups.push(await win.listen("chatbox-closed", () => {
         // an explicit close (Esc, the tray, its button) or the end of the fade: an entry in progress ends at this instant (note 3; row 9)
         endEntry("the box was closed");
+        // row 4 (T2b): in solo, an invitation still queued and every message behind it go back as unsent text (the draft is kept, they follow it); messages
+        // before it go as usual. During an entry the entry gives its own text back (T2a)
+        if (duoOn && !entries.busy()) {
+          const back = sendQueue.takeFrom((t) => isInvitation(t, outNow()));
+          if (back.length > 0) { restorer.give(back); void invoke("duo_log", { line: `box closed: a queued invitation and ${back.length - 1} message(s) behind it given back` }).catch(() => {}); }
+        }
       }));
       cleanups.push(await win.listen<string>("duo-open-deferred", (e) => {
         if (entries.pending()) { deferredOpen = e.payload; void invoke("duo_log", { line: `entry: a ${e.payload} waits for the entry` }).catch(() => {}); }
