@@ -1,6 +1,6 @@
 # ADR-0175: T2b is built without relying on A4, and its composition guard in the bubble input is only in the experiment
 
-- **Status:** accepted on 2026-11-29 for the duo experiment. It authorises the T2b work; no merge, release, key use or art, and it does not start T2c. Amends the T2b row of ADR-0167 and what T2b may rely on under the A4 gate of ADR-0168.
+- **Status:** (context corrected by ADR-0176, 2026-11-29) accepted on 2026-11-29 for the duo experiment. It authorises the T2b work; no merge, release, key use or art, and it does not start T2c. Amends the T2b row of ADR-0167 and what T2b may rely on under the A4 gate of ADR-0168.
 - **Date:** 2026-11-29
 - **Decided by:** Vinh (author): "Giao T2b" on the app session's next-step question, then two multiple-choice questions, each answered with the recommended option. Recorded by Claude (the app session).
 
