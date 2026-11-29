@@ -21,8 +21,11 @@
 #   G (experiment on): the box's first opening after start, the state of its text field when keys are sent, read back; then a second opening.
 #   H (experiment on): four box shortcuts from a hidden box with the form proven in front, then four speech lines with the form proven in front.
 #   I (experiment off): four speech lines with the form proven in front (the control of H's speech lines).
+#   J (experiment on) and K (experiment off): four speech lines each with the foreground sampled continuously from before the form's
+#     proof through the line and 1.8 s after it, judged retained, lost or invalid from the samples at the line's time; the window at
+#     each form position the form is not under is logged.
 # A case whose precondition is not met is reported SKIP and not counted.
-param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Out, [Parameter(Mandatory = $true)][ValidateSet("A", "B", "C", "D", "E", "F", "G", "H", "I")][string]$Plan, [string]$Seed = "")
+param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Out, [Parameter(Mandatory = $true)][ValidateSet("A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K")][string]$Plan, [string]$Seed = "")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type @"
@@ -55,6 +58,36 @@ public static class W {
     public static uint Pid(IntPtr h) { uint q; GetWindowThreadProcessId(h, out q); return q; }
     public static IntPtr RootAt(int x, int y) { var p = new POINT(); p.X = x; p.Y = y; return GetAncestor(WindowFromPoint(p), 2); }
     public static void Press() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    public static string Cls(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+}
+// Plans J and K: the foreground window read about every 1 ms on a background thread, in Unix milliseconds (the clock of the
+// pet's trace lines). Only reads; records each change, and every gap between two samples over 32 ms.
+public static class FgSampler {
+    static System.Threading.Thread t; static volatile bool run;
+    public static List<long> Ms = new List<long>(); public static List<IntPtr> H = new List<IntPtr>();
+    public static List<long> GapAt = new List<long>(); public static List<long> GapLen = new List<long>();
+    public static long First, Last, Samples;
+    // a 1 ms timer period for this process while sampling (per process since Windows 10 2004), so Sleep(1) is about 1 ms, not 15.6
+    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
+    [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint p);
+    public static void Begin() {
+        Ms.Clear(); H.Clear(); GapAt.Clear(); GapLen.Clear(); First = 0; Last = 0; Samples = 0; run = true; timeBeginPeriod(1);
+        t = new System.Threading.Thread(() => {
+            IntPtr prev = new IntPtr(-1);
+            while (run) {
+                long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); IntPtr f = W.GetForegroundWindow();
+                lock (Ms) {
+                    if (First == 0) First = now; else if (now - Last > 32) { GapAt.Add(now); GapLen.Add(now - Last); }
+                    Last = now; Samples++;
+                    if (f != prev) { Ms.Add(now); H.Add(f); prev = f; }
+                }
+                System.Threading.Thread.Sleep(1);
+            }
+        });
+        t.IsBackground = true; t.Start();
+    }
+    public static void Stop() { run = false; if (t != null) { t.Join(); t = null; timeEndPeriod(1); } }
 }
 "@
 [W]::SetProcessDPIAware() | Out-Null
@@ -134,7 +167,15 @@ function WaitStill([string]$label, [int]$ms = 1000, [int]$limit = 15000) {
     Note "INFO" "$label Peak did not stay still for $ms ms within $limit ms"; return $false
 }
 # A press on the harness form; the time of the press, or 0 when nothing was pressed (never a time for a press that was not made).
-function FormClick { $x = $form.Left + 160; $y = $form.Top + 70; [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 20; if ([W]::RootAt($x, $y) -ne $formH) { Note "INFO" "the harness form is not under the cursor; nothing pressed"; return [long]0 }; [W]::Press(); return [long](NowMs) }
+function FormClick {
+    $x = $form.Left + 160; $y = $form.Top + 70; [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 20
+    $root = [W]::RootAt($x, $y)
+    if ($root -ne $formH) { $d = Desc $root; $script:covers += , @($d, ([W]::Pid($root) -eq $proc.Id)); Note "INFO" "the harness form is not under the cursor at ($x,$y): $d; nothing pressed"; return [long]0 }
+    [W]::Press(); return [long](NowMs)
+}
+# A window described for the log: title, class, process, rectangle, whether it is Peak's.
+function Desc($h) { $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null; "title='$([W]::Title($h))' class=$([W]::Cls($h)) pid=$([W]::Pid($h)) rect=$($r.L),$($r.T),$($r.R),$($r.B) peak=$([W]::Pid($h) -eq $proc.Id)" }
+$script:covers = @()
 function FocusForm { if ((FormClick) -gt 0) { Pump 250; $box.Focus() | Out-Null; Pump 80 } }
 # The form proven in front and taking input: pressed (moved to another corner when something of the pet covers it), the foreground
 # window, and a test letter typed into it read back. $true only when all of that held.
@@ -422,6 +463,55 @@ function Speech2([string]$label) {
     }
     Note "SKIP" "$label no valid case in three tries"
 }
+# A window handle named for the log, like Fg but for any handle.
+function Nm($h) { $b = Bubble; $c = ChatBox; if ($b -and $h -eq $b.H) { "bubble" } elseif ($c -and $h -eq $c.H) { "chatbox" } elseif ($h -eq $formH) { "harness" } elseif ([W]::Pid($h) -eq $proc.Id) { "pet:" + [W]::Title($h) } elseif ($h -eq [IntPtr]::Zero) { "none" } else { "other:" + [W]::Cls($h) } }
+# The sampler's changes as text, times relative to $at.
+function SampleTrail([long]$at) { $o = @(); for ($k = 0; $k -lt [FgSampler]::Ms.Count; $k++) { $o += ("{0:+0;-0}ms {1}" -f ([FgSampler]::Ms[$k] - $at), (Nm ([FgSampler]::H[$k]))) }; return ($o -join ' ') }
+# The reason FormReady failed, from the windows found at the form's positions.
+function CoverWhy {
+    $n = @($script:covers).Count
+    if ($n -eq 0) { return "" }
+    $peak = @($script:covers | Where-Object { $_[1] }).Count
+    $what = (@($script:covers | ForEach-Object { $_[0] }) | Select-Object -Unique) -join ' | '
+    if ($n -ge 4 -and $peak -eq $n) { return "; Peak's windows cover every form position ($n of $n): $what" }
+    return "; covered at $n position(s), $peak by Peak's windows: $what"
+}
+# J and K: a speech line from a poke with the form in front, the foreground sampled continuously from before FormReady through the
+# line and 1.8 s after it (plan in fixruns5/PLAN.md). Outcome from the sampler around the fit time: retained, lost, invalid; or SKIP.
+function Speech3([string]$label) {
+    foreach ($try in 1..3) {
+        $tl = "$label try $try"
+        if (-not (WaitStill $tl)) { Note "SKIP" "$tl Peak was not still for 1 s (or its window was not found)"; Pump 3300; continue }
+        $script:covers = @()
+        [FgSampler]::Begin(); Pump 30
+        if (-not (FormReady $tl)) { [FgSampler]::Stop(); Note "SKIP" "$tl the form could not be proven in front before the poke$(CoverWhy)"; Pump 3300; continue }
+        $t0 = NowMs
+        if (-not (SafeClick $tl $false)) { [FgSampler]::Stop(); Note "SKIP" "$tl the poke was not made; trail: $(SampleTrail $t0)"; Pump 3300; continue }
+        $tPress = FormClick
+        if (-not (WaitFor { [bool](FitLine $t0 "0") } 2500)) { [FgSampler]::Stop(); Note "SKIP" "$tl no speech line within 2.5 s (form pressed again at $tPress); trail: $(SampleTrail $t0)"; Pump 3300; continue }
+        $fit = FitLine $t0 "0"; $tFit = [long](($fit -split ' ')[0])
+        while ((NowMs) -lt $tFit + 1800) { Pump 20 }
+        [FgSampler]::Stop()
+        $bub = Bubble; $vis = [bool]($bub -and $bub.Vis); $box.Text = ""
+        if ((FgH) -eq $formH) { KeysForm "abc" | Out-Null; Pump 300 }
+        $got = $box.Text
+        $sMs = @([FgSampler]::Ms.ToArray()); $sH = @([FgSampler]::H.ToArray()); $end = $tFit + 1800
+        $gaps = @(); for ($k = 0; $k -lt [FgSampler]::GapAt.Count; $k++) { $ga = [FgSampler]::GapAt[$k]; $gl = [FgSampler]::GapLen[$k]; if ($ga -ge $t0 -and ($ga - $gl) -le $end) { $gaps += "$gl ms ending at $($ga - $tFit) ms from the line" } }
+        $idx = -1; for ($k = 0; $k -lt $sMs.Count; $k++) { if ($sMs[$k] -le $tFit) { $idx = $k } }
+        $away = -1; for ($k = $idx + 1; $k -lt $sMs.Count; $k++) { if ($sMs[$k] -le $end -and $sH[$k] -ne $formH) { $away = $k; break } }
+        $atFit = if ($idx -ge 0) { Nm $sH[$idx] } else { "<no sample>" }
+        $kind =
+            if ($gaps.Count -gt 0) { "INVALID: the sampler had gaps over 32 ms ($($gaps -join ', '))" }
+            elseif ($idx -lt 0 -or $sH[$idx] -ne $formH) { "INVALID: the form was not in front when the line was shown ($atFit had it)" }
+            elseif ($away -ge 0) { $back = @(for ($k = $away + 1; $k -lt $sMs.Count; $k++) { if ($sMs[$k] -le $end -and $sH[$k] -eq $formH) { $sMs[$k] - $tFit } }) | Select-Object -First 1; "LOST: $(Nm $sH[$away]) took the keyboard $($sMs[$away] - $tFit) ms after the line$(if ($null -ne $back) { "; the form had it again at +$back ms" } else { '; the form did not get it back within 1.8 s' })" }
+            elseif ($got -ne "abc") { "INVALID: the form stayed in front but 'abc' did not read back ('$got')" }
+            else { "RETAINED: the form was in front when the line was shown and through +1800 ms; 'abc' read back" }
+        Note "RES" "$tl $kind | fit $fit | form pressed again: $(if ($tPress) { "$($tPress - $tFit) ms from the line" } else { 'no, the form was not under the cursor' }); bubble shown=$vis; samples $([FgSampler]::Samples) from $([FgSampler]::First - $tFit) to $([FgSampler]::Last - $tFit) ms; trail: $(SampleTrail $tFit)"
+        WaitFor { BubbleHidden } 15000 | Out-Null; Pump 3300
+        return
+    }
+    Note "SKIP" "$label no case in three tries"
+}
 # The chat box of the experiment (not the bubble): a double click opens it in front.
 function BoxOpen([string]$label) {
     if (-not (SafeClick $label $true)) { Note "FAIL" "$label not run: the double click was not made"; return }
@@ -477,6 +567,8 @@ switch ($Plan) {
         foreach ($i in 1..4) { Speech2 "H-speech$i" }
     }
     "I" { foreach ($i in 1..4) { Speech2 "I-speech$i" } }
+    "J" { foreach ($i in 1..4) { Speech3 "J-speech$i" } }
+    "K" { foreach ($i in 1..4) { Speech3 "K-speech$i" } }
     "E" {
         foreach ($i in 1..5) { BoxEsc "E-esc$i" }
         SecondStart "E-second-start"
