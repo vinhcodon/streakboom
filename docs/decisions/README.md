@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0175](0175-t2b-is-built-without-relying-on-a4-and-the-bubble-composition-guard-is-only-in-the-experiment.md) | T2b is built without relying on A4 (row 3 while the reply shows stays open); its composition guard in the bubble input is only in the experiment (amends 0167 and 0168) | accepted for the prototype | 2026-11-29 |
 | [0174](0174-the-chat-bubble-does-not-force-the-keyboard-from-another-program.md) | The bubble does not force the keyboard from another program; two bubbles can now appear without it (adds to 0173) | accepted for the prototype | 2026-11-29 |
 | [0173](0173-the-chat-bubble-is-shown-and-focused-with-the-system-calls.md) | The chat bubble is shown and given the keyboard with the system calls, a refusal is reported as one; verified before T2b (completes E3 of 0168) | accepted for the prototype | 2026-11-28 |
 | [0172](0172-b1-is-investigated-before-t2b-for-one-working-day.md) | B1 (the first interactive bubble not taking the keyboard) is investigated before T2b, at most one working day, then the author is asked (amends 0167 and 0168) | accepted for the prototype | 2026-11-28 |
