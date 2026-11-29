@@ -203,6 +203,67 @@ test("rows 4 and 5 with an invitation that waits only on a delivery: it counts a
   }
 });
 
+// ---------------------------------------------------------------- a held invitation taken while it waits (the coordinator's probe on 9ba8990)
+
+/** The queue idle, A's line being read, an invitation sent and held in the list. */
+async function heldInvitation() {
+  const c = fakeClock();
+  const pq = pageQueue(c, (t) => (t === "A" ? ANSWER : t === "plain" ? null : null));
+  pq.q.send("A", 0);
+  await flush();
+  await c.advance(500); // A's call settled; its line is being read
+  assert.equal(pq.q.send("@paws come", 500), "queued");
+  await flush();
+  return { c, ...pq };
+}
+const dispatched = (log: string[]) => log.filter((l) => l.startsWith("dispatch "));
+
+test("a close takes the held invitation (row 4): a plain message sent next goes at once, before A's read beat ends, not after it", async () => {
+  const { c, q, log } = await heldInvitation();
+  assert.deepEqual(q.takeFrom((t) => isInvitation(t, { peak: true, paws: false })), ["@paws come"]);
+  assert.equal(q.send("plain", 600), "now", "nothing is ahead of it any more");
+  await flush();
+  assert.deepEqual(dispatched(log), ["dispatch A @0", "dispatch plain @500"], "dispatched at once (the fake clock has not moved)");
+  await c.advance(readBeat(ANSWER) + 100); // the old wait ends now: it must do nothing
+  assert.deepEqual(dispatched(log), ["dispatch A @0", "dispatch plain @500"], "the stale end of the wait dispatches nothing, and nothing twice");
+  assert.equal(q.send("later", 9000), "now", "the queue is idle again and works as usual");
+  await flush();
+  assert.equal(dispatched(log).length, 3);
+});
+
+test("the end of a visit takes everything (takeAll): a plain message sent next goes at once", async () => {
+  const { c, q, log } = await heldInvitation();
+  assert.deepEqual(q.takeAll(), ["@paws come"]);
+  assert.equal(q.send("plain", 600), "now");
+  await flush();
+  assert.deepEqual(dispatched(log), ["dispatch A @0", "dispatch plain @500"]);
+  await c.advance(readBeat(ANSWER) + 100);
+  assert.deepEqual(dispatched(log), ["dispatch A @0", "dispatch plain @500"]);
+});
+
+test("after the take, a new invitation sent while A is still read waits again, and goes once A's read beat ends", async () => {
+  const { c, q, log } = await heldInvitation();
+  q.takeFrom((t) => isInvitation(t, { peak: true, paws: false }));
+  assert.equal(q.send("@paws again", 600), "queued");
+  assert.equal(q.send("behind it", 601), "queued", "a plain message behind the new invitation waits behind it");
+  await flush();
+  assert.deepEqual(dispatched(log), ["dispatch A @0"]);
+  await c.advance(readBeat(ANSWER) - 500 - 1);
+  assert.deepEqual(dispatched(log), ["dispatch A @0"]);
+  await c.advance(1);
+  assert.deepEqual(dispatched(log), ["dispatch A @0", `dispatch @paws again @${readBeat(ANSWER)}`, `dispatch behind it @${readBeat(ANSWER)}`], "in order, each once");
+});
+
+test("Quiet keeps the held invitation (row 5): it keeps waiting until A is read; what Quiet gave back never goes", async () => {
+  const { c, q, log } = await heldInvitation();
+  q.send("C", 501);
+  assert.deepEqual(q.keepOnly((t) => isInvitation(t, { peak: true, paws: false })), ["C"]);
+  await flush();
+  assert.deepEqual(dispatched(log), ["dispatch A @0"], "still held after the list changed");
+  await c.advance(readBeat(ANSWER));
+  assert.deepEqual(dispatched(log), ["dispatch A @0", `dispatch @paws come @${readBeat(ANSWER)}`]);
+});
+
 test("the hold is only for an invitation: with Paws already in the group a bare @paws is an ordinary message and is not held", async () => {
   const c = fakeClock();
   const { q, log } = pageQueue(c, (t) => (t === "A" ? ANSWER : null), { peak: true, paws: true });

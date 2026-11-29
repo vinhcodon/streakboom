@@ -24,6 +24,9 @@ export class SendQueue {
   private presented: () => Promise<void>;
   private changed: () => void;
   private hold: Hold | null;
+  /** The pump is waiting for a held invitation's turn; `wake` ends that wait so the head is looked at again (any change of the list does it). */
+  private holding = false;
+  private wake: () => void = () => {};
   constructor(dispatch: (text: string) => Promise<unknown>, presented: () => Promise<void>, changed: () => void = () => {}, hold: Hold | null = null) {
     this.dispatch = dispatch;
     this.presented = presented;
@@ -38,8 +41,15 @@ export class SendQueue {
    *  others. */
   send(text: string, now: number): "now" | "queued" {
     if (this.running) {
+      if (this.holding && this.q.length === 0 && !(this.hold?.holds(text) && this.hold.delivering())) {
+        // the held invitation was taken (a close, Quiet, the end of a visit) while the pump waited: nothing is ahead, so this message goes as before T2b
+        this.q.push({ id: this.nextId--, text, at: now });
+        this.nudge();
+        return "now";
+      }
       this.q.push({ id: this.nextId--, text, at: now });
       this.changed();
+      this.nudge();
       return "queued";
     }
     this.running = true; // set before any await: a message that arrives during the first step already queues behind this one
@@ -59,6 +69,7 @@ export class SendQueue {
     const t = this.q.map((w) => w.text);
     this.q = [];
     this.changed();
+    this.nudge();
     return t;
   }
 
@@ -69,6 +80,7 @@ export class SendQueue {
     if (i < 0) return [];
     const t = this.q.splice(i).map((w) => w.text);
     this.changed();
+    this.nudge();
     return t;
   }
 
@@ -78,8 +90,12 @@ export class SendQueue {
     if (out.length === 0) return [];
     this.q = this.q.filter((w) => keep(w.text));
     this.changed();
+    this.nudge();
     return out;
   }
+
+  /** Ends the pump's wait for a held invitation (it then looks at the head again); nothing when it is not waiting. */
+  private nudge() { const w = this.wake; this.wake = () => {}; w(); }
 
   private async pump(first: string | undefined): Promise<void> {
     let text: string | undefined = first;
@@ -91,10 +107,15 @@ export class SendQueue {
       const head = this.q[0];
       if (!head) break;
       if (this.hold && this.hold.holds(head.text) && this.hold.delivering()) {
-        // the invitation waits at the head of the list until Peak's earlier lines are read; meanwhile a close or Quiet may take it (rows 4, 5)
-        try { await this.hold.delivered(); } catch { /* a failed wait does not stall the queue */ }
+        // the invitation waits at the head of the list until Peak's earlier lines are read, or until the list changes (a close or Quiet may take it, rows 4
+        // and 5); either way the head is looked at again. A wait that ends later finds no one acting on it: the loop has moved on
+        const woke = new Promise<void>((r) => { this.wake = r; });
+        this.holding = true;
+        try { await Promise.race([this.hold.delivered(), woke]); } catch { /* a failed wait does not stall the queue */ }
+        this.holding = false;
+        this.wake = () => {};
         text = undefined;
-        continue; // the head is looked at again: it may have been taken, or another line may have started
+        continue;
       }
       this.q.shift();
       this.changed();
