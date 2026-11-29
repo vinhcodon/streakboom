@@ -163,7 +163,9 @@ function EditValue($b) {
         $c = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
         $e = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
         if (-not $e) { return "<no edit field>" }
-        return $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        # PowerShell 5.1 turns an exception in a property getter into $null, so a failed read is not an empty field
+        $v = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ($null -eq $v) { return "<unread>" }; return $v
     } catch { return "<uia error>" }
 }
 function BubbleHidden { $b = Bubble; -not ($b -and $b.Vis) }
@@ -291,7 +293,8 @@ function BoxValue($c) {
         $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
         $e = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
         if (-not $e) { return "<no edit field>" }
-        return $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        $v = $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ($null -eq $v) { return "<unread>" }; return $v
     } catch { return "<uia error>" }
 }
 # The box opened by a double click once Peak is still, typed into, read back and closed by Esc (the experiment's after-Esc cycle).
@@ -340,13 +343,16 @@ function BoxEdit($c) {
 function EditState($c) {
     $e = BoxEdit $c
     if (-not $e) { return "field=none" }
-    try { $f = [System.Windows.Automation.AutomationElement]::FocusedElement; $fe = "$($f.Current.ControlType.ProgrammaticName) pid=$($f.Current.ProcessId)" } catch { $fe = "<uia error>" }
-    try { "field=found enabled=$($e.Current.IsEnabled) keyboard-focus=$($e.Current.HasKeyboardFocus) focused-element=$fe" } catch { "field=<uia error>" }
+    # a property getter's exception reads as $null here (PowerShell 5.1), so an unread value is named, never shown as empty
+    try { $f = [System.Windows.Automation.AutomationElement]::FocusedElement; $ct = $f.Current.ControlType.ProgrammaticName; $fe = if ($null -eq $ct) { "<unread>" } else { "$ct pid=$($f.Current.ProcessId)" } } catch { $fe = "<uia error>" }
+    try { $en = $e.Current.IsEnabled; $kf = $e.Current.HasKeyboardFocus } catch { return "field=<uia error> focused-element=$fe" }
+    if ($null -eq $en -or $null -eq $kf) { return "field=found, its state unread focused-element=$fe" }
+    "field=found enabled=$en keyboard-focus=$kf focused-element=$fe"
 }
 # G: the box's first opening after start. When the box is first in front, the state of its field is recorded and 'hi' is sent at once
 # (as E-esc1 did), read back; 1.5 s later the state again, 'yo' sent, read back. Then the box is cleared and closed, and opened a second time.
 function BoxFirst([string]$label) {
-    WaitStill $label | Out-Null
+    if (-not (WaitStill $label)) { Note "SKIP" "$label Peak was not still, so no double click was made"; return }
     $t0 = NowMs
     if (-not (SafeClick $label $true)) { Note "SKIP" "$label the double click was not made"; return }
     $trail = @(); $tShown = 0; $tFront = 0; $tFocus = 0
@@ -360,22 +366,21 @@ function BoxFirst([string]$label) {
     $c = ChatBox
     if ($tFront -eq 0) { Note "SKIP" "$label the box was not in front within 3 s (shown after $tShown ms; foreground $(Fg))"; return }
     $s1 = EditState $c
-    Keys "hi" | Out-Null; Pump 400; $r1 = BoxValue $c
-    Note "RES" "$label first opening: shown +$tShown ms, in front +$tFront ms; at the keys: $s1; 'hi' sent at once -> '$r1'"
+    $r1 = if (Keys "hi") { Pump 400; "'hi' sent at once -> '$(BoxValue $c)'" } else { "'hi' withheld" }
+    Note "RES" "$label first opening: shown +$tShown ms, in front +$tFront ms; at the keys: $s1; $r1"
     Pump 1500
     $s2 = EditState $c
-    if ((Fg) -eq "chatbox") { Keys "yo" | Out-Null; Pump 400 }
-    $r2 = BoxValue $c
-    Note "RES" "$label 1.9 s later: $s2; 'yo' sent -> '$r2'"
+    $r2 = if ((Fg) -eq "chatbox" -and (Keys "yo")) { Pump 400; "'yo' sent -> '$(BoxValue $c)'" } else { "'yo' not sent: the box is not in front ($(Fg)); the field holds '$(BoxValue $c)'" }
+    Note "RES" "$label 1.9 s later: $s2; $r2"
     if ((Fg) -eq "chatbox") { Keys "^a{BACKSPACE}" | Out-Null; Pump 150; Keys "{ESC}" | Out-Null }
-    WaitFor { $c = ChatBox; -not ($c -and $c.Vis) } 6000 | Out-Null
+    if (-not (WaitFor { $c = ChatBox; -not ($c -and $c.Vis) } 6000)) { Note "SKIP" "$label second opening: the box did not close, so a second opening cannot be made"; return }
     Pump 1200
-    WaitStill "$label second" | Out-Null
+    if (-not (WaitStill "$label second")) { Note "SKIP" "$label second opening: Peak was not still, so no double click was made"; return }
     if (-not (SafeClick "$label second" $true)) { Note "SKIP" "$label second opening: the double click was not made"; return }
     $ok = WaitFor { (Fg) -eq "chatbox" } 3000
     $c = ChatBox; $s3 = EditState $c
-    if ($ok) { Keys "hi" | Out-Null; Pump 400 }
-    Note "RES" "$label second opening: in front=$ok; at the keys: $s3; 'hi' -> '$(BoxValue $c)'"
+    $r3 = if ($ok -and (Keys "hi")) { Pump 400; "'hi' -> '$(BoxValue $c)'" } else { "'hi' not sent: the box is not in front ($(Fg))" }
+    Note "RES" "$label second opening: in front=$ok; at the keys: $s3; $r3"
     if ((Fg) -eq "chatbox") { Keys "^a{BACKSPACE}" | Out-Null; Pump 150; Keys "{ESC}" | Out-Null }
     WaitFor { $c = ChatBox; -not ($c -and $c.Vis) } 6000 | Out-Null
 }
