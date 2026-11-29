@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Deliveries, readBeat, settled } from "./delivery.ts";
+import { Deliveries, readBeat } from "./delivery.ts";
 import { SendQueue } from "./send-queue.ts";
 import { addressees, isInvitation, summons } from "./duo-command.ts";
 import { RestoreInbox, Restorer } from "./entry.ts";
@@ -94,9 +94,9 @@ test("each line releases only itself; a cut ends every line now, also one still 
 
 // ---------------------------------------------------------------- row 3: A, B, C
 
-/** The page's queue as it is wired (routes/+page.svelte): dispatch sends, the solo line of A is delivered through `deliveries`, and the queue waits for
- *  `settled(() => lineChain, deliveries)`. `line` is what Peak says for A: an answer, an error, the cap line or the offline line. */
-function pageQueue(c: ReturnType<typeof fakeClock>, line: (text: string) => string | null) {
+/** The page's queue as it is wired (routes/+page.svelte, ADR-0176): dispatch sends; a solo message's line is delivered through `deliveries`; the queue waits
+ *  for the group's line chain only (as before T2b), and an invitation is held while a solo line is being delivered. `line` is what Peak says for a message. */
+function pageQueue(c: ReturnType<typeof fakeClock>, line: (text: string) => string | null, out = { peak: true, paws: false }) {
   const d = new Deliveries();
   const chain: Promise<void> = Promise.resolve();
   const log: string[] = [];
@@ -106,21 +106,23 @@ function pageQueue(c: ReturnType<typeof fakeClock>, line: (text: string) => stri
       const said = line(text);
       if (said) void d.deliver(said, async () => { log.push(`presented ${said} @${c.now()}`); return true; }, (ms) => c.sleep(ms));
     },
-    () => settled(() => chain, d),
+    async () => { await chain; },
+    () => {},
+    { holds: (t) => isInvitation(t, out), delivering: () => d.pending() > 0, delivered: () => d.idle() },
   );
   return { q, d, log };
 }
+const ANSWER = "Fine, as usual.";
 
 for (const [kind, said] of [
-  ["an answer", "Fine, as usual."],
+  ["an answer", ANSWER],
   ["an error", UI.en.err.unknown],
   ["the cap line", UI.en.capHit[0]],
   ["the offline line", UI.en.err.network],
 ] as const) {
-  test(`row 3: an invitation B behind solo A enters only after A's ${kind} has ended its delivery; then C (fake clock)`, async () => {
+  test(`row 3, ADR-0176: an invitation B queued behind solo A enters only after A's ${kind} has ended its delivery; then C (fake clock)`, async () => {
     const c = fakeClock();
-    const out = { peak: true, paws: false };
-    const { q, log } = pageQueue(c, (t) => (isInvitation(t, out) ? null : t === "A" ? said : null));
+    const { q, log } = pageQueue(c, (t) => (t === "A" ? said : null));
     assert.equal(q.send("A", 0), "now");
     assert.equal(q.send("@paws hi", 1), "queued");
     assert.equal(q.send("C", 2), "queued");
@@ -132,6 +134,84 @@ for (const [kind, said] of [
     assert.deepEqual(log.slice(2), [`dispatch @paws hi @${readBeat(said)}`, `dispatch C @${readBeat(said)}`], "B first, then C");
   });
 }
+
+test("ADR-0176: a plain message behind solo A is not held for A's read beat: it goes as before T2b", async () => {
+  const c = fakeClock();
+  const { q, log } = pageQueue(c, (t) => (t === "A" ? ANSWER : null));
+  q.send("A", 0);
+  q.send("B", 1);
+  await flush();
+  assert.deepEqual(log, ["dispatch A @0", `presented ${ANSWER} @0`, "dispatch B @0"], "B goes once A's call has settled, while A is still being read");
+});
+
+test("ADR-0176: an invitation sent after A's call settled, while A's line is still read, waits in the list until the read beat ends", async () => {
+  const c = fakeClock();
+  const { q, log } = pageQueue(c, (t) => (t === "A" ? ANSWER : null));
+  q.send("A", 0);
+  await flush();
+  await c.advance(1000); // A was answered and is being read; nothing is being handled
+  assert.equal(q.send("@paws hi", 1000), "queued", "held, not sent");
+  assert.deepEqual(q.waiting().map((w) => w.text), ["@paws hi"], "it shows as waiting");
+  assert.equal(q.send("C", 1001), "queued", "a message behind it waits behind it");
+  await c.advance(readBeat(ANSWER) - 1000 - 1);
+  assert.equal(log.length, 2);
+  await c.advance(1);
+  assert.deepEqual(log.slice(2), [`dispatch @paws hi @${readBeat(ANSWER)}`, `dispatch C @${readBeat(ANSWER)}`]);
+});
+
+test("ADR-0176: a plain B queued before an invitation C goes as before; C waits for A's and B's deliveries", async () => {
+  const c = fakeClock();
+  const B_LINE = "A longer answer to the second message, read for longer.";
+  const { q, log } = pageQueue(c, (t) => (t === "A" ? ANSWER : t === "B" ? B_LINE : null));
+  q.send("A", 0);
+  q.send("B", 1);
+  q.send("@paws hi", 2);
+  await flush();
+  assert.deepEqual(log, ["dispatch A @0", `presented ${ANSWER} @0`, "dispatch B @0", `presented ${B_LINE} @0`], "B is not held");
+  await c.advance(readBeat(ANSWER));
+  assert.equal(log.length, 4, "A's line ended, B's is still read: C still waits");
+  await c.advance(readBeat(B_LINE) - readBeat(ANSWER));
+  assert.deepEqual(log.slice(4), [`dispatch @paws hi @${readBeat(B_LINE)}`]);
+});
+
+test("rows 4 and 5 with an invitation that waits only on a delivery: it counts as queued; a close takes it with what is behind it, Quiet keeps it", async () => {
+  // the close (row 4)
+  {
+    const c = fakeClock();
+    const { q, log } = pageQueue(c, (t) => (t === "A" ? ANSWER : null));
+    q.send("A", 0);
+    await flush();
+    q.send("@paws hi", 100); // held on A's delivery only
+    q.send("C", 101);
+    assert.deepEqual(q.takeFrom((t) => isInvitation(t, { peak: true, paws: false })), ["@paws hi", "C"]);
+    await c.advance(readBeat(ANSWER) + 10);
+    assert.deepEqual(log, ["dispatch A @0", `presented ${ANSWER} @0`], "neither is sent after the delivery ends");
+    assert.equal(q.send("D", 5000), "now", "the queue is free again");
+  }
+  // Quiet (row 5)
+  {
+    const c = fakeClock();
+    const { q, log } = pageQueue(c, (t) => (t === "A" ? ANSWER : null));
+    q.send("A", 0);
+    await flush();
+    q.send("@paws hi", 100);
+    q.send("C", 101);
+    assert.deepEqual(q.keepOnly((t) => isInvitation(t, { peak: true, paws: false })), ["C"]);
+    assert.deepEqual(q.waiting().map((w) => w.text), ["@paws hi"]);
+    await c.advance(readBeat(ANSWER));
+    assert.deepEqual(log.slice(2), [`dispatch @paws hi @${readBeat(ANSWER)}`], "the kept invitation goes once A is read; C is never sent");
+  }
+});
+
+test("the hold is only for an invitation: with Paws already in the group a bare @paws is an ordinary message and is not held", async () => {
+  const c = fakeClock();
+  const { q, log } = pageQueue(c, (t) => (t === "A" ? ANSWER : null), { peak: true, paws: true });
+  q.send("A", 0);
+  await flush();
+  assert.equal(q.send("@paws", 10), "now");
+  await flush();
+  assert.deepEqual(log, ["dispatch A @0", `presented ${ANSWER} @0`, "dispatch @paws @0"]);
+});
 
 test("row 3: A is not in Paws's input: what Paws hears after the invitation holds the invitation, not A or Peak's answer", () => {
   let room = newRoom();
@@ -243,7 +323,8 @@ test("row 32: with the experiment, Enter in the bubble's chat input confirms a c
 test("the page and the bubble use these boundaries", () => {
   const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
   const bubble = readFileSync(new URL("../routes/bubble/+page.svelte", import.meta.url), "utf8");
-  assert.ok(src.includes("() => settled(() => lineChain, deliveries),"), "the send queue waits for the group's lines and for solo deliveries");
+  assert.ok(src.includes("async () => { let c: Promise<void>; do { c = lineChain; await c; } while (c !== lineChain); },"), "between messages the queue waits for the group's lines only, as before T2b");
+  assert.ok(src.includes("{ holds: (t) => isInvitation(t, outNow()), delivering: () => deliveries.pending() > 0, delivered: () => deliveries.idle() },"), "only an invitation is held on the solo deliveries (ADR-0176)");
   const now = src.slice(src.indexOf("async function sendChatNow("), src.indexOf("// Every few chat messages"));
   assert.equal((now.match(/soloSay\(/g) ?? []).length, 4, "the cap or rate line, the canned answer, the answer and the error line are delivered");
   assert.ok(!/void sayAs\("peak"/.test(now), "no solo line is said without being delivered");

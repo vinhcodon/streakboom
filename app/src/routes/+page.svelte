@@ -18,7 +18,7 @@
   import { parseCallMe } from "$lib/callme";
   import { Presenter } from "$lib/presentation";
   import { SendQueue } from "$lib/send-queue";
-  import { Deliveries, readBeat, settled } from "$lib/delivery";
+  import { Deliveries, readBeat } from "$lib/delivery";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
   import { Entries, Membership, Restorer, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
@@ -2595,13 +2595,14 @@
   // A cancelled or replaced turn drops its waiting lines from the talk at once, before any new turn builds what a pet hears (#18, lib/presentation.ts).
   const presenter = new Presenter();
   // #19: the send queue; "settled" waits until the presentation chain is still, so a waiting message never replaces an answer not yet seen
-  // T2b (row 3): Peak's solo lines (answer, error, cap or offline line) are delivered through `deliveries`: presented, then their read beat; the next message
-  // waits for that too, so an invitation behind solo work enters only after Peak's earlier line has ended its delivery
+  // T2b (row 3, ADR-0176): Peak's solo lines (answer, error, cap or offline line) are delivered through `deliveries`: presented, then their read beat. Only an
+  // invitation, and what is queued behind it, waits for that (also one sent after the call settled, while the line is read); a plain message goes as before
   const deliveries = new Deliveries();
   const sendQueue = new SendQueue(
     (t) => { void invoke("duo_log", { line: `dispatch: ${t.slice(0, 40)}` }).catch(() => {}); return sendChatNow(t); },
-    () => settled(() => lineChain, deliveries),
+    async () => { let c: Promise<void>; do { c = lineChain; await c; } while (c !== lineChain); },
     () => syncLog(),
+    { holds: (t) => isInvitation(t, outNow()), delivering: () => deliveries.pending() > 0, delivered: () => deliveries.idle() },
   );
   /** One of Peak's solo lines with the experiment: said above Peak when the box is hidden, else it is the row the box shows; its delivery (presented and its read
    *  beat) is counted until it ends (T2b, row 3). The row was added to the talk before (mirrorPeak). */

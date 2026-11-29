@@ -64,14 +64,3 @@ export class Deliveries {
     })();
   }
 }
-
-/** What the send queue waits for before the next message goes (#19 and row 3): the chain of the group's lines is still AND no solo line is being delivered,
- *  read again until nothing new started meanwhile. */
-export async function settled(chain: () => Promise<unknown>, d: Deliveries): Promise<void> {
-  for (;;) {
-    const c = chain();
-    await c.catch(() => {});
-    await d.idle();
-    if (c === chain() && d.pending() === 0) return;
-  }
-}
