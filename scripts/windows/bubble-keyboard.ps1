@@ -140,7 +140,7 @@ function FocusForm { if ((FormClick) -gt 0) { Pump 250; $box.Focus() | Out-Null;
 # window, and a test letter typed into it read back. $true only when all of that held.
 function FormReady([string]$label) {
     $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    foreach ($pos in @(@(20, 20), @(20, [int]($wa.Height / 2)), @([int]($wa.Width / 2 - 160), 20), @(20, $wa.Bottom - 160))) {
+    foreach ($pos in @(@(20, 20), @(20, [int]($wa.Height / 2)), @([int]($wa.Width / 2 - 160), 20), @(20, ($wa.Bottom - 160)))) {
         $form.Location = New-Object System.Drawing.Point($pos[0], $pos[1]); Pump 150
         if ((FormClick) -eq 0) { continue }
         Pump 250; $box.Focus() | Out-Null; Pump 80
