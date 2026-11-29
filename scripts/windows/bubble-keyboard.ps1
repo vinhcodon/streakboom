@@ -467,6 +467,27 @@ function Speech2([string]$label) {
 function Nm($h) { $b = Bubble; $c = ChatBox; if ($b -and $h -eq $b.H) { "bubble" } elseif ($c -and $h -eq $c.H) { "chatbox" } elseif ($h -eq $formH) { "harness" } elseif ([W]::Pid($h) -eq $proc.Id) { "pet:" + [W]::Title($h) } elseif ($h -eq [IntPtr]::Zero) { "none" } else { "other:" + [W]::Cls($h) } }
 # The sampler's changes as text, times relative to $at.
 function SampleTrail([long]$at) { $o = @(); for ($k = 0; $k -lt [FgSampler]::Ms.Count; $k++) { $o += ("{0:+0;-0}ms {1}" -f ([FgSampler]::Ms[$k] - $at), (Nm ([FgSampler]::H[$k]))) }; return ($o -join ' ') }
+# From the sampler: A, the first moment at or after $from when the form is the foreground (no later than $until); then the first
+# change away from the form up to $until (who and when), and when the form had it again.
+function Anchor([long]$from, [long]$until) {
+    $sMs = @([FgSampler]::Ms.ToArray()); $sH = @([FgSampler]::H.ToArray())
+    $a = $null; $iA = -1; $prev = -1
+    for ($k = 0; $k -lt $sMs.Count; $k++) { if ($sMs[$k] -le $from) { $prev = $k } }
+    if ($prev -ge 0 -and $sH[$prev] -eq $formH) { $a = $from; $iA = $prev }
+    else { for ($k = $prev + 1; $k -lt $sMs.Count; $k++) { if ($sMs[$k] -gt $until) { break }; if ($sH[$k] -eq $formH) { $a = $sMs[$k]; $iA = $k; break } } }
+    $leave = $null; $who = $null; $back = $null
+    if ($null -ne $a) {
+        for ($k = $iA + 1; $k -lt $sMs.Count; $k++) {
+            if ($sMs[$k] -gt $until) { break }
+            if ($sH[$k] -ne $formH) {
+                $leave = $sMs[$k]; $who = Nm $sH[$k]
+                for ($j = $k + 1; $j -lt $sMs.Count; $j++) { if ($sMs[$j] -gt $until) { break }; if ($sH[$j] -eq $formH) { $back = $sMs[$j]; break } }
+                break
+            }
+        }
+    }
+    [pscustomobject]@{ A = $a; Leave = $leave; Who = $who; Back = $back }
+}
 # The reason FormReady failed, from the windows found at the form's positions.
 function CoverWhy {
     $n = @($script:covers).Count
@@ -487,26 +508,38 @@ function Speech3([string]$label) {
         if (-not (FormReady $tl)) { [FgSampler]::Stop(); Note "SKIP" "$tl the form could not be proven in front before the poke$(CoverWhy)"; Pump 3300; continue }
         $t0 = NowMs
         if (-not (SafeClick $tl $false)) { [FgSampler]::Stop(); Note "SKIP" "$tl the poke was not made; trail: $(SampleTrail $t0)"; Pump 3300; continue }
+        $tPoked = NowMs   # just after the poke's press: a keyboard taken by that press is not the line's
         $tPress = FormClick
-        if (-not (WaitFor { [bool](FitLine $t0 "0") } 2500)) { [FgSampler]::Stop(); Note "SKIP" "$tl no speech line within 2.5 s (form pressed again at $tPress); trail: $(SampleTrail $t0)"; Pump 3300; continue }
+        $from = if ($tPress) { $tPress } else { $tPoked }
+        if (-not (WaitFor { [bool](FitLine $t0 "0") } 2500)) {
+            [FgSampler]::Stop(); $an = Anchor $from (NowMs)
+            $after = if ($null -eq $an.A) { "the form never came to the front after the second press" } elseif ($null -ne $an.Leave) { "after A the form lost the keyboard to $($an.Who) at +$($an.Leave - $an.A) ms from A ($($an.Leave - $tPoked) ms after the poke's press)$(if ($null -ne $an.Back) { ", back at +$($an.Back - $an.A) ms" })" } else { "after A the form kept the keyboard" }
+            Note "SKIP" "$tl no speech line within 2.5 s (form pressed again: $(if ($tPress) { 'yes' } else { 'no' })); $after; trail: $(SampleTrail $t0)"; Pump 3300; continue
+        }
         $fit = FitLine $t0 "0"; $tFit = [long](($fit -split ' ')[0])
         while ((NowMs) -lt $tFit + 1800) { Pump 20 }
         [FgSampler]::Stop()
         $bub = Bubble; $vis = [bool]($bub -and $bub.Vis); $box.Text = ""
         if ((FgH) -eq $formH) { KeysForm "abc" | Out-Null; Pump 300 }
         $got = $box.Text
-        $sMs = @([FgSampler]::Ms.ToArray()); $sH = @([FgSampler]::H.ToArray()); $end = $tFit + 1800
-        $gaps = @(); for ($k = 0; $k -lt [FgSampler]::GapAt.Count; $k++) { $ga = [FgSampler]::GapAt[$k]; $gl = [FgSampler]::GapLen[$k]; if ($ga -ge $t0 -and ($ga - $gl) -le $end) { $gaps += "$gl ms ending at $($ga - $tFit) ms from the line" } }
-        $idx = -1; for ($k = 0; $k -lt $sMs.Count; $k++) { if ($sMs[$k] -le $tFit) { $idx = $k } }
-        $away = -1; for ($k = $idx + 1; $k -lt $sMs.Count; $k++) { if ($sMs[$k] -le $end -and $sH[$k] -ne $formH) { $away = $k; break } }
-        $atFit = if ($idx -ge 0) { Nm $sH[$idx] } else { "<no sample>" }
+        $end = $tFit + 1800
+        # the fit line is written after the show, so the judgement is anchored on the form being in front (A), not on the fit time
+        $an = Anchor $from $end
+        $gapsA = @(); $gapsP = @()
+        for ($k = 0; $k -lt [FgSampler]::GapAt.Count; $k++) {
+            $ga = [FgSampler]::GapAt[$k]; $gl = [FgSampler]::GapLen[$k]; $txt = "$gl ms ending at $($ga - $tFit) ms from the line"
+            if ($ga -ge $t0 -and ($ga - $gl) -le $end) { $gapsP += $txt }
+            if ($null -ne $an.A -and $ga -ge $an.A -and ($ga - $gl) -le $end) { $gapsA += $txt }
+        }
+        $fa = if ($null -ne $an.A) { $tFit - $an.A } else { $null }
         $kind =
-            if ($gaps.Count -gt 0) { "INVALID: the sampler had gaps over 32 ms ($($gaps -join ', '))" }
-            elseif ($idx -lt 0 -or $sH[$idx] -ne $formH) { "INVALID: the form was not in front when the line was shown ($atFit had it)" }
-            elseif ($away -ge 0) { $back = @(for ($k = $away + 1; $k -lt $sMs.Count; $k++) { if ($sMs[$k] -le $end -and $sH[$k] -eq $formH) { $sMs[$k] - $tFit } }) | Select-Object -First 1; "LOST: $(Nm $sH[$away]) took the keyboard $($sMs[$away] - $tFit) ms after the line$(if ($null -ne $back) { "; the form had it again at +$back ms" } else { '; the form did not get it back within 1.8 s' })" }
+            if ($null -eq $an.A -or $an.A -gt $tFit) { "INVALID: the form never came to the front before the line" }
+            elseif ($null -ne $an.Leave) { "LOST: $($an.Who) took the keyboard at $($an.Leave - $tFit) ms from the line ($($an.Leave - $tPoked) ms after the poke's press)$(if ($null -ne $an.Back) { "; the form had it again at $($an.Back - $tFit) ms" } else { '; the form did not get it back by +1800 ms' })$(if ($gapsA.Count) { "; gaps from A: $($gapsA -join ', ')" })" }
+            elseif ($gapsA.Count -gt 0) { "INVALID: a sampler gap over 32 ms from A to +1800 ms ($($gapsA -join ', '))" }
+            elseif ($fa -lt 100) { "INVALID: too close to tell (the form in front only $fa ms before the line)" }
             elseif ($got -ne "abc") { "INVALID: the form stayed in front but 'abc' did not read back ('$got')" }
-            else { "RETAINED: the form was in front when the line was shown and through +1800 ms; 'abc' read back" }
-        Note "RES" "$tl $kind | fit $fit | form pressed again: $(if ($tPress) { "$($tPress - $tFit) ms from the line" } else { 'no, the form was not under the cursor' }); bubble shown=$vis; samples $([FgSampler]::Samples) from $([FgSampler]::First - $tFit) to $([FgSampler]::Last - $tFit) ms; trail: $(SampleTrail $tFit)"
+            else { "RETAINED: the form in front from A through +1800 ms; 'abc' read back" }
+        Note "RES" "$tl $kind | F-A $(if ($null -ne $fa) { "$fa ms" } else { 'none' }) | fit $fit | form pressed again: $(if ($tPress) { "$($tPress - $tFit) ms from the line" } else { 'no, the form was not under the cursor' }); bubble shown=$vis; gaps from the poke: $(if ($gapsP.Count) { $gapsP -join ', ' } else { 'none' }); samples $([FgSampler]::Samples) from $([FgSampler]::First - $tFit) to $([FgSampler]::Last - $tFit) ms; trail: $(SampleTrail $tFit)"
         WaitFor { BubbleHidden } 15000 | Out-Null; Pump 3300
         return
     }
