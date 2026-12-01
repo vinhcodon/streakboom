@@ -123,7 +123,8 @@ export function duoCommandFor(raw: string, pawsChat: boolean): DuoCommand | null
   if (leadingMentions(raw).includes("paws")) return null;
   if (typedCall(raw)) return { target: "paws", act: "out" };
   if (sendsPawsIn(raw)) return { target: "paws", act: "in" };
-  const c = parseDuoCommand(raw);
+  // ADR-0182 point 2: Paws's name after @ is read as @Paws in every accepted form before Peak's commands are read, so each spelling gives the same result
+  const c = parseDuoCommand(foldAtPaws(raw));
   return c && c.target === "peak" ? c : null;
 }
 /** Whether a message is acted on as a command rather than said (ADR-0177, ADR-0179): `duoCommandFor` gives one. */

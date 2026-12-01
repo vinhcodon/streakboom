@@ -402,6 +402,46 @@ test("ADR-0181 point 1: a run of two leading mentions that includes Paws, in eve
   assert.equal(n, 2 * names.length * (peaks.length * 2 + 1) * seps.length * MENTION_BODIES.length);
 });
 
+test("ADR-0182: @everyone, @all and @both end the run; Paws's name after @ in every accepted form gives the same result as @Paws, leading after them, in the middle or trailing", async () => {
+  const names = pawsNames();
+  const filters = ["../routes/+page.svelte", "../routes/chatbox/+page.svelte"].map(sendFilter);
+  const routers = { absent: fastRouter(false), present: fastRouter(true) };
+  const bodies = ["send Peak in", "call Peak out", "đừng cất Peak", "Peak vào đi", "gọi Peak ra", "Peakを呼んで", "Paws vào đi", "gọi Paws", "hi"];
+  // {P} is where Paws's mention goes; the plain spelling @Paws is the reference every other spelling must match
+  const shapes = [
+    ...["@everyone", "@all", "@both", "@Everyone", "@ALL"].flatMap((g) => [`${g} {P} {B}`, `${g}, {P} {B}`, `${g} @Peak {P} {B}`, `${g} {P} @Peak {B}`]),
+    "{B} {P}", "{B}, {P}", "{B} {P}!", "{P}: {B}", "Peak ơi {P} {B}", "{B} và {P}", "{B} cùng {P} nhé",
+  ];
+  const read = async (m: string) => {
+    const a = await routers.absent(m), p = await routers.present(m);
+    return JSON.stringify({
+      cmd: duoCommandFor(m, true), filters: filters.map((f) => f(m)), absent: [a.handled, a.ev], present: [p.handled, p.ev],
+      invAbsent: isInvitation(m, solo), invPresent: isInvitation(m, group), summons: summons(m, { peak: false, paws: false }),
+    });
+  };
+  let n = 0;
+  for (const shape of shapes) for (const body of bodies) {
+    const ref = await read(shape.replace("{P}", "@Paws").replace("{B}", body));
+    for (const at of ["@", "＠"]) for (const name of names) {
+      const m = shape.replace("{P}", `${at}${name}`).replace("{B}", body);
+      assert.equal(await read(m), ref, `${m}: the same result as with @Paws`);
+      n++;
+    }
+  }
+  assert.equal(n, shapes.length * bodies.length * 2 * names.length);
+  // @everyone, @all and @both end the run: no invitation, no command, and the message goes to the pets that are out (ADR-0157 unchanged)
+  for (const g of ["@everyone", "@all", "@both"]) {
+    for (const p of ["@Paws", "@パウズ", "＠Ｐａｗｓ"]) {
+      const m = `${g} ${p} send Peak in`;
+      assert.equal(duoCommandFor(m, true), null, m);
+      assert.equal(isInvitation(m, solo), false, `${m}: not an invitation`);
+      assert.deepEqual(summons(m, { peak: false, paws: false }), [], `${m}: ${g} ends the run`);
+      assert.deepEqual(addressees(`${g} ${p} hi`, group), ["peak", "paws"], `${g} ${p} hi: to both pets out`);
+    }
+    assert.deepEqual(duoCommandFor(`${g} send Peak in`, true), { target: "peak", act: "in" }, `${g} send Peak in: Peak's command, unchanged (ADR-0181 point 2)`);
+  }
+});
+
 // ---------------------------------------------------------------- the hint: its words, where and when it shows
 
 test("ADR-0177 point 3: the hint's words, exactly, in every language; the names are not translated", () => {
