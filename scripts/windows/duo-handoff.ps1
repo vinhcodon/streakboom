@@ -5,6 +5,10 @@
 # `boxclose`, and Quiet is turned on and off by `quiet:on` / `quiet:off` (the page handler only; the saved preference is not touched). So nothing here relies on
 # the keyboard staying in the box while a bubble appears (A4). Everything is judged from the program's own log (`duo-log.txt`, Unix milliseconds).
 #
+# The run's own boundaries (Codex's return on #24): the run starts on the harness's clock, before the program is started, and its judgement starts on the same
+# clock just before the first message. Only well-formed lines of this run are read; a malformed line, or a line from before the program started, fails the run
+# explicitly. A script error ends the run as VOID (exit 2), never as a quiet "0 PASS, 0 FAIL"; a FAIL exits 1.
+#
 # Plans (one per run of this script):
 #   after   (ADR-0175's live check) solo A; only once A's line has ended its delivery, the invitation B and then C. Judged: A presented, then its read beat,
 #           then B's entry commits, then C is dispatched; one call for Peak, Paws called only after the commit.
@@ -21,7 +25,8 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 # $data below is the parameter $Data (PowerShell names ignore case)
 $logFile = Join-Path $Out "duo-handoff-log.txt"
 "" | Set-Content -Encoding utf8 $logFile
-$script:fails = 0; $script:passes = 0
+$script:fails = 0; $script:passes = 0; $script:err = $null
+function NowMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() } # the same clock as the program's log lines
 function Note([string]$kind, [string]$text) { $l = "{0} {1,-4} {2}" -f (Get-Date -Format "HH:mm:ss.fff"), $kind, $text; if ($kind -eq "FAIL") { $script:fails++ } elseif ($kind -eq "PASS") { $script:passes++ }; Write-Host $l; Add-Content -Encoding utf8 $logFile $l }
 function Check([bool]$ok, [string]$text) { if ($ok) { Note "PASS" $text } else { Note "FAIL" $text } }
 # one command, then wait until the program has read it (it removes the file), so that a second command never overwrites one not yet read
@@ -32,11 +37,14 @@ function Cmd([string]$command) {
   if (Test-Path $f) { throw "the program did not read the command '$command' within 3 s" }
   Start-Sleep -Milliseconds 100
 }
-# the log as (ms, text) pairs
-function Lines { @(Get-Content (Join-Path $data "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { if ($_ -match '^(\d+) (.*)$') { [pscustomobject]@{ ms = [long]$matches[1]; t = $matches[2] } } }) }
-function First($pattern, [long]$after = 0) { Lines | Where-Object { $_.ms -ge $after -and $_.t -match $pattern } | Select-Object -First 1 }
-function Count($pattern) { @(Lines | Where-Object { $_.t -match $pattern }).Count }
-function WaitLine($pattern, [int]$ms, [long]$after = 0) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { $l = First $pattern $after; if ($l) { return $l }; Start-Sleep -Milliseconds 100 }; return $null }
+# the log: every line as written, and the well-formed lines of this run as (ms, text) pairs; nothing else is ever judged
+function RawLines { @(Get-Content (Join-Path $data "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue) }
+function Lines { @(RawLines | ForEach-Object { if ($_ -match '^(\d{13}) (.*)$') { $ms = [long]$matches[1]; if ($ms -ge $runStart) { [pscustomobject]@{ ms = $ms; t = $matches[2] } } } }) }
+# how far the log can be trusted: lines that are not "<13-digit ms> <text>", and lines older than this run's start
+function LogHealth { $raw = RawLines; $bad = @($raw | Where-Object { $_ -notmatch '^\d{13} ' }).Count; $old = @($raw | Where-Object { ($_ -match '^(\d{13}) ') -and ([long]$matches[1] -lt $runStart) }).Count; [pscustomobject]@{ total = $raw.Count; malformed = $bad; stale = $old } }
+function First($pattern, [long]$after = $t0) { Lines | Where-Object { $_.ms -ge $after -and $_.t -match $pattern } | Select-Object -First 1 }
+function Count($pattern) { @(Lines | Where-Object { $_.ms -ge $t0 -and $_.t -match $pattern }).Count }
+function WaitLine($pattern, [int]$ms, [long]$after = $t0) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { $l = First $pattern $after; if ($l) { return $l }; Start-Sleep -Milliseconds 100 }; return $null }
 function Rel($l, $t0) { if ($l) { "+$($l.ms - $t0) ms" } else { "absent" } }
 
 if (Get-Process streakboom* -ErrorAction SilentlyContinue) { throw "a streakboom program is running: not touching it (this script stops only what it starts)" }
@@ -44,12 +52,13 @@ if (-not (Test-Path (Join-Path $data "pet.json"))) { throw "no test data in $dat
 Remove-Item (Join-Path $data "duo-log.txt"), (Join-Path $data "duo.json"), (Join-Path $data "duo-cmd.txt") -ErrorAction SilentlyContinue
 $env:STREAKBOOM_DUO = "1"; $env:STREAKBOOM_DUO_FAKE = "1"; $env:STREAKBOOM_PAWS_CHAT = "1"
 Note "INFO" ("plan {0}; exe {1}; sha256 {2}" -f $Plan, $Exe, (Get-FileHash $Exe -Algorithm SHA256).Hash)
+$runStart = NowMs; $t0 = $runStart # the run's start on the harness's own clock; $t0 moves to just before the first message
 $p = Start-Process $Exe -PassThru
 Note "INFO" "started pid $($p.Id)"
 try {
   Start-Sleep 9
   Cmd "traysingle"; Start-Sleep -Milliseconds 1500 # the box is shown: a solo line is then the box's row (no bubble above Peak)
-  $t0 = (Lines | Select-Object -Last 1).ms
+  $t0 = NowMs
   $A = "how are you today"; $B = "@paws come and see"; $C = "and the ball too"; $Plain = "and one more thing"
   if ($Plan -eq "after") {
     Cmd "type:$A"
@@ -68,6 +77,8 @@ try {
   }
   Start-Sleep 14 # every step settles: A's beat (at most 9 s), the entry (deadline 5 s), C's call
   if ($Plan -eq "quiet") { Cmd "quiet:off"; Start-Sleep 4 }
+  $health = LogHealth
+  Check ($health.malformed -eq 0 -and $health.stale -eq 0) "the program's log holds only this run's lines, all well formed ($($health.total) lines, $($health.malformed) malformed, $($health.stale) from before this run)"
   $runLines = Lines | Where-Object { $_.ms -ge $t0 }
   $runLines | ForEach-Object { Add-Content -Encoding utf8 (Join-Path $Out "duo-log-run.txt") ("{0} {1}" -f ($_.ms - $t0), $_.t) }
   $dA = First "^dispatch: $([regex]::Escape($A))" $t0
@@ -110,9 +121,15 @@ try {
       Check ((Count '^call paws') -eq 0) "no call for Paws in Quiet"
     }
   }
+} catch {
+  $script:err = $_
+  Note "VOID" ("a script error ends the run, which is void: {0} (line {1})" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber)
 } finally {
   Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
   Remove-Item Env:STREAKBOOM_DUO, Env:STREAKBOOM_DUO_FAKE, Env:STREAKBOOM_PAWS_CHAT -ErrorAction SilentlyContinue
   Copy-Item (Join-Path $data "duo-log.txt") (Join-Path $Out "duo-log.txt") -ErrorAction SilentlyContinue
-  Note "INFO" "done: $($script:passes) PASS, $($script:fails) FAIL"
+  if ($script:err) { Note "INFO" "done: VOID, a script error ($($script:passes) PASS, $($script:fails) FAIL before it)" }
+  elseif ($script:fails -gt 0) { Note "INFO" "done: FAILED, $($script:passes) PASS, $($script:fails) FAIL" }
+  else { Note "INFO" "done: $($script:passes) PASS, $($script:fails) FAIL" }
 }
+if ($script:err) { exit 2 } elseif ($script:fails -gt 0) { exit 1 } else { exit 0 }
