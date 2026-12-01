@@ -1,6 +1,6 @@
 # ADR-0179: A command that sends Paws in is the whole message, and a leading @paws is never a command
 
-- **Status:** accepted on 2026-12-01 for the duo experiment. It authorises the change inside T2c; no merge, release, key use or art. Amends ADR-0177 (point 8) and ADR-0178 on the send-in commands for Paws as a chat member.
+- **Status:** (added to by ADR-0180, 2026-12-01: how the table is read) accepted on 2026-12-01 for the duo experiment. It authorises the change inside T2c; no merge, release, key use or art. Amends ADR-0177 (point 8) and ADR-0178 on the send-in commands for Paws as a chat member.
 - **Date:** 2026-12-01
 - **Decided by:** Vinh (author): three multiple-choice questions, each answered with the recommended option. Recorded by Claude (the app session).
 
