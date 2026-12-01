@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0181](0181-a-run-of-leading-mentions-that-names-paws-is-never-a-command.md) | A run of leading mentions that names Paws is never a command; leading @Peak or @everyone Peak commands stay (adds to 0179) | accepted for the prototype | 2026-12-01 |
 | [0180](0180-the-send-in-table-is-read-as-built.md) | The send-in table is read as built: no leading "please", ten pairs, three wordings left out (adds to 0179) | accepted for the prototype | 2026-12-01 |
 | [0179](0179-a-send-in-command-for-paws-in-the-chat-is-the-whole-message-and-a-leading-mention-is-never-a-command.md) | A command that sends Paws in is the whole message; a leading @paws is never a command; Peak's commands unchanged for now (amends 0177 and 0178) | accepted for the prototype | 2026-12-01 |
 | [0178](0178-goi-paws-vao-day-with-paws-in-the-group-is-a-message-and-no-further-spellings-for-now.md) | "gọi Paws vào đây" with Paws in the group is a message to Paws; no further spellings for now (adds to 0177) | accepted for the prototype | 2026-12-01 |
