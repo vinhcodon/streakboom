@@ -375,6 +375,33 @@ test("ADR-0179 point 3: a message that starts with @Paws in any accepted form is
   assert.deepEqual(duoCommandFor("@パウズ send Peak in", false), { target: "peak", act: "in" });
 });
 
+test("ADR-0181 point 1: a run of two leading mentions that includes Paws, in every form and either order, is a mention, never a command, in the page, both filters and the queue", async () => {
+  const names = pawsNames();
+  const filters = ["../routes/+page.svelte", "../routes/chatbox/+page.svelte"].map(sendFilter);
+  const routers = { absent: fastRouter(false), present: fastRouter(true) };
+  const peaks = ["@peak", "@Peak", "@PEAK"];
+  const seps = ["", " ", ", ", " & ", " và ", " and ", " với "];
+  let n = 0;
+  for (const at of ["@", "＠"]) for (const name of names) for (const peak of [...peaks, null]) for (const first of [true, false]) for (const sep of seps) for (const body of MENTION_BODIES) {
+    const paws = `${at}${name}`;
+    const second = peak ?? `${at === "@" ? "＠" : "@"}${name}`; // with no Peak, Paws named twice in two forms
+    if (peak === null && !first) continue;
+    const run = first ? `${paws}${sep}${second}` : `${second}${sep}${paws}`;
+    const m = `${run}${body ? " " + body : ""}`;
+    assert.equal(duoCommandFor(m, true), null, `${m}: not a command`);
+    for (const f of filters) assert.equal(f(m), true, `${m}: the filter lets it go on with no pet out`);
+    for (const pawsIn of [false, true]) {
+      const r = await (pawsIn ? routers.present : routers.absent)(m);
+      assert.ok(!r.handled && r.ev.length === 0, `${m} (Paws in: ${pawsIn}): the page acts on nothing (${r.ev.join(" ")})`);
+      const out = { peak: true, paws: pawsIn };
+      assert.equal(isInvitation(m, out), !pawsIn, `${m} (Paws in: ${pawsIn}): an invitation exactly while Paws is not in the group`);
+    }
+    assert.ok(summons(m, { peak: false, paws: false }).includes("paws"), `${m}: the run names Paws`);
+    n++;
+  }
+  assert.equal(n, 2 * names.length * (peaks.length * 2 + 1) * seps.length * MENTION_BODIES.length);
+});
+
 // ---------------------------------------------------------------- the hint: its words, where and when it shows
 
 test("ADR-0177 point 3: the hint's words, exactly, in every language; the names are not translated", () => {

@@ -118,8 +118,9 @@ export function sendsPawsIn(raw: string): boolean {
  *  `summons`). Peak's commands, and every command of the older Paws modes, are as `parseDuoCommand` reads them. */
 export function duoCommandFor(raw: string, pawsChat: boolean): DuoCommand | null {
   if (!pawsChat) return parseDuoCommand(raw);
-  // ADR-0179 point 3: a message that starts with an @ mention of Paws, in any form `summons` reads, is a mention, never a command (Peak's included)
-  if (leadingMentions(raw)[0] === "paws") return null;
+  // ADR-0179 point 3 and ADR-0181: a message whose run of leading @ mentions includes Paws (in any form `summons` reads, in any position of the run) is a
+  // mention, never a command (Peak's included)
+  if (leadingMentions(raw).includes("paws")) return null;
   if (typedCall(raw)) return { target: "paws", act: "out" };
   if (sendsPawsIn(raw)) return { target: "paws", act: "in" };
   const c = parseDuoCommand(raw);
