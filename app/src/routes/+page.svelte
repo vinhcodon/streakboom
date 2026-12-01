@@ -14,7 +14,7 @@
   import { gatesPass, pickLine as pickFromPool, runSteps, type Host } from "$lib/skill-run";
   import { ASIDE_SKILL, LEAVE_SKILL, SEAT_HERE_SKILL, SEAT_SKILL } from "$lib/skills";
   import { seatFraction, seatMove, seatWalkMs } from "$lib/seat";
-  import { addressees, isDuoCommand, isInvitation, parseDuoCommand, parseRelay, summons, typedCall } from "$lib/duo-command";
+  import { addressees, duoCommandFor, isDuoCommand, isInvitation, parseRelay, summons, typedCall } from "$lib/duo-command";
   import { parseCallMe } from "$lib/callme";
   import { Presenter } from "$lib/presentation";
   import { SendQueue } from "$lib/send-queue";
@@ -2383,13 +2383,13 @@
         closePanel(); enter("nod");
         return true;
       }
-      // ADR-0177 point 7 and ADR-0178: with Paws in the group the typed call, "gọi Paws vào đây" included, is an ordinary message to Paws, and Paws stays;
-      // the commands that send a pet in ("Paws vào đi") are not typed calls and go on below, unchanged
+      // ADR-0177 point 7 and ADR-0178: with Paws in the group the typed call, "gọi Paws vào đây" included, is an ordinary message to Paws, and Paws stays
       return false;
     }
-    const c = parseDuoCommand(text);
+    // ADR-0179: with Paws as a chat member its only other command is the send-in as the whole message ("Paws vào đi"); a negative, a question, a longer sentence
+    // or a leading @paws is said (a mention invites in tryTalkFromChat), the same reading as the send filters and the queue. Peak's commands are unchanged
+    const c = duoCommandFor(text, pawsMode === "chat");
     if (!c) return false;
-    if (pawsMode === "chat" && c.target === "paws" && c.act === "out") return false; // ADR-0177 point 4: an ordinary message
     // Paws sent in during an entry or a visit (T2a second return): the entry or the committed visit ends first, and the tuck goes through the Membership chain
     const ok = c.target === "paws" && c.act === "in" && pawsMode === "chat" ? await tuckPaws(endEntry, membership)
       : await invoke<boolean>("duo_command", { target: c.target, act: c.act }).catch(() => false);

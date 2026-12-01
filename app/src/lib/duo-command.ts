@@ -95,14 +95,37 @@ export function typedCall(raw: string): boolean {
   return VI_CALL.test(t) || EN_CALL.test(t) || JA_CALL.test(t);
 }
 
-/** Whether a message is acted on as a command rather than said (ADR-0177). With Paws as a chat member (`pawsChat`), the typed call counts and any other wording
- *  that calls Paws out ("mời Paws", "bring Paws", "don't call Paws") is an ordinary message. Peak's commands, sending a pet in, and every command of the older
- *  Paws modes are as `parseDuoCommand` reads them. */
-export function isDuoCommand(raw: string, pawsChat: boolean): boolean {
-  if (pawsChat && typedCall(raw)) return true;
+/** The small particles a send-in command may carry (ADR-0179 point 1), as whole words after the wording. "đây" is not one: "vào đây" means come here. */
+export const SEND_IN_PARTICLES = {
+  vi: ["đi", "di", "nhé", "nhe", "nha", "nào", "nao"],
+  en: ["please", "now"],
+  ja: ["ね", "よ"],
+} as const;
+const VI_IN = new RegExp(`^(?:paws (?:vào|vao)|(?:cất|cat) paws|paws (?:nghỉ|nghi)|paws (?:về|ve)(?: (?:nhà|nha))?|paws (?:đi|di) (?:ngủ|ngu))` +
+  `(?: (?:${alt(SEND_IN_PARTICLES.vi)}))*$`, "u");
+const EN_IN = new RegExp(`^(?:paws go (?:back )?in|paws go away|(?:send|bring|put|take|tuck) paws (?:in|away)|tuck paws)` +
+  `(?: (?:${alt(SEND_IN_PARTICLES.en)}))*$`, "u");
+const JA_IN = new RegExp(`^paws ?(?:戻って|しまって|引っ込んで|入って|お休み)(?:${alt(SEND_IN_PARTICLES.ja)})*$`, "u");
+/** ADR-0179 point 1: the whole message sends Paws in: Paws's name without `@` and one send-in wording ("Paws vào", "send Paws in", "Paws戻って"), with small
+ *  particles at most, in the written forms of the typed call (capitals, no diacritics, full-width, パウズ). A negative, a question or a longer sentence is not. */
+export function sendsPawsIn(raw: string): boolean {
+  const t = callText(raw);
+  return VI_IN.test(t) || EN_IN.test(t) || JA_IN.test(t);
+}
+
+/** The command a chat message is acted on as, or null when it is said. With Paws as a chat member (`pawsChat`), Paws has exactly two commands, each the whole
+ *  message: the typed call (ADR-0177) and the send-in (ADR-0179); any other message about Paws, a leading `@paws` included, is said (a mention invites through
+ *  `summons`). Peak's commands, and every command of the older Paws modes, are as `parseDuoCommand` reads them. */
+export function duoCommandFor(raw: string, pawsChat: boolean): DuoCommand | null {
+  if (!pawsChat) return parseDuoCommand(raw);
+  if (typedCall(raw)) return { target: "paws", act: "out" };
+  if (sendsPawsIn(raw)) return { target: "paws", act: "in" };
   const c = parseDuoCommand(raw);
-  if (!c) return false;
-  return !(pawsChat && c.target === "paws" && c.act === "out");
+  return c && c.target === "peak" ? c : null;
+}
+/** Whether a message is acted on as a command rather than said (ADR-0177, ADR-0179): `duoCommandFor` gives one. */
+export function isDuoCommand(raw: string, pawsChat: boolean): boolean {
+  return duoCommandFor(raw, pawsChat) !== null;
 }
 
 /** The pets a message calls out (ADR-0157): the pets named by an `@` mention at the start of the message that are not out ("@Paws what do you think", "@Peak @Paws hi").
