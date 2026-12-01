@@ -392,9 +392,12 @@ test("a line cancelled while its bubble window moves stays cancelled, also when 
 test("the page passes the queued line's turn to the bubble and logs shown only after the decision (#11)", () => {
   const page = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
   assert.ok(page.includes("await sayAs(l.pet, clipReply(l.text, 160), () => g === lineGen)"), "a queued line keeps its turn across the move");
-  const at = page.indexOf("async function sayAs(");
-  const say = page.slice(at, page.indexOf("function enqueueLine(", at)); // the whole of sayAs (T0b: it also holds the #18 box checks, longer than 1200 characters)
-  assert.ok(/stillWanted: \(\) => wanted\(\) && !quiet && !away/.test(say));
-  assert.ok(say.includes("shown ? `shown"), "the shown marker is in sayAs");
+  // T2b (Codex's return R1): sayAs's body is the shared placeLine (lib/delivery.ts), which solo lines use too; the same invariants are checked there
+  assert.ok(page.includes("return placeLine(placement, pet, text, wanted);"), "sayAs is placeLine with the page's native calls");
+  const lib = readFileSync(new URL("./delivery.ts", import.meta.url), "utf8");
+  const at = lib.indexOf("export async function placeLine(");
+  const say = lib.slice(at, lib.indexOf("export type SoloOutcome", at));
+  assert.ok(/const valid = \(\) => wanted\(\) && !n\.quiet\(\) && !n\.away\(\);/.test(say) && /stillWanted: \(\) => valid\(\)/.test(say), "the line's own test, Quiet and away are asked after the move");
+  assert.ok(say.includes("shown ? `shown"), "the shown marker is in placeLine");
   assert.ok(say.indexOf("presentAfterPlacing(") < say.indexOf("shown ? `shown"), "the shown marker comes after the decision");
 });

@@ -4,7 +4,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Deliveries, readBeat } from "./delivery.ts";
+import { Deliveries, placeLine, readBeat, sayAlone, soloLineText, type Placement, type SoloStage } from "./delivery.ts";
+import { stripTypeScriptTypes } from "node:module";
+import { presentAfterPlacing } from "./conversation.ts";
 import { SendQueue } from "./send-queue.ts";
 import { addressees, isInvitation, summons } from "./duo-command.ts";
 import { RestoreInbox, Restorer } from "./entry.ts";
@@ -389,11 +391,214 @@ test("the page and the bubble use these boundaries", () => {
   const now = src.slice(src.indexOf("async function sendChatNow("), src.indexOf("// Every few chat messages"));
   assert.equal((now.match(/soloSay\(/g) ?? []).length, 4, "the cap or rate line, the canned answer, the answer and the error line are delivered");
   assert.ok(!/void sayAs\("peak"/.test(now), "no solo line is said without being delivered");
-  assert.ok(/function soloSay\(text: string\) \{\s*void deliveries\.deliver\(text, \(\) => sayAs\("peak", text\), \(ms\) => pause\(ms\)\)/.test(src));
+  assert.ok(/function soloSay\(text: string, user\?: string\) \{\s*void sayAlone\(deliveries, soloStage, text, user\);/.test(src), "solo lines go through the shared continuation");
+  assert.ok(src.includes("gen: () => lineGen,") && src.includes("place: (t, wanted) => sayAs(\"peak\", t, wanted),"), "with the line generation as their identity, passed to the placement");
+  assert.ok(src.includes("return placeLine(placement, pet, text, wanted);"), "sayAs is the shared placement");
+  assert.ok(src.includes('chatReply = soloLineText({ kind: "gate", gate }, ui,') && src.includes('chatReply = soloLineText({ kind: "error", err: k }, ui, () => 0);'), "the cap, rate and error words come from the shared function");
   assert.ok(src.includes("await pause(readBeat(l.text));"), "the group's lines use the same read beat");
   assert.ok(/chatbox-closed[\s\S]{0,700}if \(duoOn && !entries\.busy\(\)\) \{\s*const back = sendQueue\.takeFrom\(\(t\) => isInvitation\(t, outNow\(\)\)\);/.test(src), "row 4 on a close, outside an entry");
   assert.ok(/else if \(!entries\.busy\(\)\) \{[\s\S]{0,400}const back = sendQueue\.keepOnly\(\(t\) => isInvitation\(t, out\)\);/.test(src), "row 5 on Quiet, outside an entry");
   assert.ok(src.includes("...(duoOn ? { duo: true } : {}),"), "the bubble is told of the experiment only when it is on");
   assert.ok(bubble.includes('onkeydown={(e) => bubbleEnterSends(e, view.kind === "chat" && view.duo === true) && send()}'), "the bubble's chat input uses the guard");
   assert.ok(bubble.includes('onkeydown={(e) => e.key === "Enter" && submitInput()}'), "the input question is not changed (it creates no mid and is not asked with the experiment)");
+});
+
+// ---------------------------------------------------------------- Codex's return R1: a cancelled solo line is never shown or counted after an await
+
+/** The page's native boundary with its calls held: `chatbox_showing` and `duo_bubble_to` answer only when the test releases them. */
+function heldNative() {
+  const shown: string[] = [];
+  const logs: string[] = [];
+  let quiet = false;
+  const box: { release: (v: boolean) => void }[] = [];
+  const bubble: { release: (v: boolean) => void }[] = [];
+  const hold = (list: { release: (v: boolean) => void }[]) => new Promise<boolean>((r) => list.push({ release: r }));
+  const n: Placement = {
+    boxShowing: () => hold(box),
+    bubbleTo: () => hold(bubble),
+    quiet: () => quiet,
+    away: () => false,
+    show: (_pet, text) => { shown.push(text); },
+    log: (line) => { logs.push(line); },
+  };
+  return { n, shown, logs, box, bubble, setQuiet: (q: boolean) => { quiet = q; } };
+}
+
+/** The page's solo stage over that boundary: the line generation moved by every cancel (cancelTalk calls supersede), the row, the read beat on a fake clock. */
+function stage(nat: ReturnType<typeof heldNative>, c: ReturnType<typeof fakeClock>) {
+  let gen = 0;
+  const rows: string[] = [];
+  const s: SoloStage = {
+    gen: () => gen,
+    place: (text, wanted) => placeLine(nat.n, "peak", text, wanted),
+    mirror: (_user, line) => { rows.push(line); },
+    sleep: (ms) => c.sleep(ms),
+    log: (line) => { nat.logs.push(line); },
+  };
+  return { s, rows, cancel: () => { gen++; } };
+}
+
+for (const how of ["clear", "visit-end"] as const) {
+  test(`R1: ${how} while the bubble is being placed: the line is never shown, not logged shown, and its delivery is cut`, async () => {
+    const c = fakeClock();
+    const nat = heldNative();
+    const st = stage(nat, c);
+    const d = new Deliveries();
+    const r = sayAlone(d, st.s, "old A", "A");
+    await flush();
+    nat.box.shift()!.release(false); // the box is hidden: the bubble is placed
+    await flush();
+    assert.equal(nat.bubble.length, 1, "the placement is held");
+    st.cancel(); d.cutAll(); // cancelTalk("clear" | "visit-end"): the generation moves and the delivery is cut
+    nat.bubble.shift()!.release(true);
+    await flush();
+    nat.box.shift()?.release(false); // the check at the moment of showing
+    await flush();
+    assert.deepEqual(nat.shown, [], "never shown");
+    assert.ok(!nat.logs.some((l) => l.startsWith("shown ")), "not logged as shown");
+    assert.equal(await r, "cut");
+  });
+}
+
+test("R1: Quiet on, the talk cancelled, Quiet off, all while the bubble is placed: the old line is not revived", async () => {
+  const c = fakeClock();
+  const nat = heldNative();
+  const st = stage(nat, c);
+  const d = new Deliveries();
+  const r = sayAlone(d, st.s, "old A", "A");
+  await flush();
+  nat.box.shift()!.release(false);
+  await flush();
+  nat.setQuiet(true); st.cancel(); nat.setQuiet(false); // quiet-changed on, cancelTalk("quiet"), quiet-changed off
+  nat.bubble.shift()!.release(true);
+  await flush();
+  nat.box.shift()?.release(false);
+  await flush();
+  assert.deepEqual(nat.shown, []);
+  assert.equal(await r, "not shown", "not counted as delivered");
+  assert.ok(!nat.logs.some((l) => l.includes("delivered")));
+});
+
+test("R1: a touch (cancelTalk(\"touch\")) while the line is placed drops it too, as it drops the group's pending lines (row 29, #11)", async () => {
+  const c = fakeClock();
+  const nat = heldNative();
+  const st = stage(nat, c);
+  const d = new Deliveries();
+  const r = sayAlone(d, st.s, "old A", "A");
+  await flush();
+  nat.box.shift()!.release(false);
+  await flush();
+  st.cancel();
+  nat.bubble.shift()!.release(true);
+  await flush();
+  nat.box.shift()?.release(false);
+  assert.equal(await r, "not shown");
+  assert.deepEqual(nat.shown, []);
+});
+
+test("R1: with the box showing, a line cancelled during that await is not counted as the box's presentation", async () => {
+  const c = fakeClock();
+  const nat = heldNative();
+  const st = stage(nat, c);
+  const d = new Deliveries();
+  const r = sayAlone(d, st.s, "old A", "A");
+  await flush();
+  st.cancel(); // while chatbox_showing is pending
+  nat.box.shift()!.release(true);
+  assert.equal(await r, "not shown");
+  assert.equal(d.pending(), 0, "it holds nothing");
+});
+
+test("R1 control: an uncancelled line is placed, shown once, logged shown, and delivered after its read beat", async () => {
+  const c = fakeClock();
+  const nat = heldNative();
+  const st = stage(nat, c);
+  const d = new Deliveries();
+  const r = sayAlone(d, st.s, "Fine, as usual.", "A");
+  assert.deepEqual(st.rows, ["Fine, as usual."], "the row is added to the talk at once");
+  await flush();
+  nat.box.shift()!.release(false);
+  await flush();
+  nat.bubble.shift()!.release(true);
+  await flush();
+  nat.box.shift()!.release(false);
+  await flush();
+  assert.deepEqual(nat.shown, ["Fine, as usual."]);
+  assert.ok(nat.logs.includes("shown peak 15"));
+  await c.advance(readBeat("Fine, as usual."));
+  assert.equal(await r, "delivered");
+});
+
+// the page's solo settlement, through the same functions the page runs (soloLineText, sayAlone, placeLine), held at the native boundary
+for (const [kind, outcome] of [
+  ["the cap line", { kind: "gate", gate: "cap" }],
+  ["the rate-limit line", { kind: "gate", gate: "cooldown" }],
+  ["an error line", { kind: "error", err: "unknown" }],
+  ["the offline line", { kind: "error", err: "network" }],
+] as const) {
+  test(`settlement of ${kind}: the page's words, presented then read; an invitation waits for it; a clear during the placement releases it at once`, async () => {
+    const text = soloLineText(outcome, UI.en, () => 0);
+    assert.equal(text, outcome.kind === "gate" ? (outcome.gate === "cap" ? UI.en.capHit[0] : UI.en.err.rate_limit) : UI.en.err[outcome.err]);
+    for (const cancelIt of [false, true]) {
+      const c = fakeClock();
+      const nat = heldNative();
+      const st = stage(nat, c);
+      const d = new Deliveries();
+      const sent: string[] = [];
+      const q = new SendQueue(async (m) => { sent.push(`${m}@${c.now()}`); if (m === "A") void sayAlone(d, st.s, text, "A"); }, async () => {}, () => {},
+        { holds: (m) => isInvitation(m, { peak: true, paws: false }), delivering: () => d.pending() > 0, delivered: () => d.idle() });
+      q.send("A", 0);
+      q.send("@paws hi", 1);
+      await flush();
+      nat.box.shift()!.release(false);
+      await flush();
+      if (cancelIt) {
+        st.cancel(); d.cutAll(); // a clear while the bubble is placed
+        await flush();
+        assert.deepEqual(sent, ["A@0", "@paws hi@0"], "the invitation is released at once");
+        nat.bubble.shift()!.release(true);
+        await flush();
+        nat.box.shift()?.release(false);
+        await flush();
+        assert.deepEqual(nat.shown, [], "and the cancelled line never shows");
+      } else {
+        nat.bubble.shift()!.release(true);
+        await flush();
+        nat.box.shift()!.release(false);
+        await flush();
+        assert.deepEqual(nat.shown, [text]);
+        await c.advance(readBeat(text) - 1);
+        assert.deepEqual(sent, ["A@0"], "held through the read beat");
+        await c.advance(1);
+        assert.deepEqual(sent, ["A@0", `@paws hi@${readBeat(text)}`]);
+      }
+    }
+  });
+}
+
+test("R1 on the page's own code: soloSay, sayAs and cancelTalk as written in +page.svelte, run with the native calls held (Codex's probe)", async () => {
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
+  const slice = (a: string, b: string) => { const i = src.indexOf(a), j = src.indexOf(b); assert.ok(i >= 0 && j > i, `found ${a}`); return src.slice(i, j); };
+  const bodies = slice("  function soloSay(", "  function syncLog(") + slice("  async function sayAs(", "  function enqueueLine(") + slice("  function cancelTalk(", "  function mirrorPeak(");
+  for (const how of ["clear", "quiet", "control"] as const) {
+    const d = new Deliveries();
+    const events: string[] = [];
+    let release: (v: boolean) => void = () => {};
+    const held = new Promise<boolean>((r) => { release = r; });
+    const invoke = async (name: string, a?: { line?: string }) =>
+      name === "chatbox_showing" ? false : name === "duo_bubble_to" ? (events.push("place pending"), held) : name === "duo_log" ? void events.push(a?.line ?? "") : undefined;
+    const code = 'let quiet = false, away = false, bubbleWho = null, pose = "idle", chatPhase = "reply", lineGen = 0;' +
+      "function supersede() { lineGen++; }" + // the page's supersede moves the line generation (lineGen = presenter.gen)
+      stripTypeScriptTypes(bodies) + "; return { soloSay, cancelTalk, setQuiet: (q) => { quiet = q; } };";
+    const api = new Function("deliveries", "presentAfterPlacing", "placeLine", "sayAlone", "invoke", "pause", "showBubble", "endEntry", "soloWork", "talk", "enter", "mirrorPeak", code)(
+      d, presentAfterPlacing, placeLine, sayAlone, invoke, () => Promise.resolve(), (t: string) => events.push(`SHOW ${t}`), () => {}, { cancel() {} }, { cancel() {} }, () => {}, () => {});
+    api.soloSay("old A");
+    await flush();
+    if (how === "clear") api.cancelTalk("clear");
+    if (how === "quiet") { api.setQuiet(true); api.cancelTalk("quiet"); api.setQuiet(false); }
+    release(true);
+    await flush(12);
+    if (how === "control") assert.ok(events.includes("SHOW old A"), `the control shows (${events.join(" | ")})`);
+    else assert.ok(!events.includes("SHOW old A"), `${how}: never shown (${events.join(" | ")})`);
+  }
 });

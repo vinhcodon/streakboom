@@ -3,6 +3,9 @@
 //
 // Delivery of a line ends when it has been presented AND its read beat has passed (the contract text of ADR-0167). Each line releases only itself.
 
+import { presentAfterPlacing } from "./conversation.ts";
+import type { ErrKind } from "./ui.ts";
+
 /** The time to read a line (ADR-0167: the hold of the automatic fade, also Peak's solo reply at a handoff): min(9000, 1500 + 55 x characters) ms. The
  *  characters are counted as the group's lines always were (`text.length`). */
 export function readBeat(text: string): number {
@@ -63,4 +66,71 @@ export class Deliveries {
       }
     })();
   }
+}
+
+// ---------------------------------------------------------------- the page's presentation of a line, and Peak's solo lines (T2b, Codex's return R1)
+
+
+/** What showing a line needs from the program (the page passes its native calls and its state). */
+export interface Placement {
+  /** The chat box is showing (the line is then its row, not a bubble). */
+  boxShowing(): Promise<boolean>;
+  /** The bubble window moved to the pet; false when the pet has no body (Paws in the chat). */
+  bubbleTo(pet: string, ms: number): Promise<boolean>;
+  quiet(): boolean;
+  away(): boolean;
+  show(pet: string, text: string): void;
+  log(line: string): void;
+}
+
+/** Say a line above a pet, or count it as the box's row while the box shows (ADR-0161). `wanted` is the caller's own test of the line's identity; it is asked
+ *  after every await, with Quiet and away, so that nothing cancelled during an await comes back (#11), in the bubble or as a counted row. Resolves true when
+ *  the line was presented. This is the body of the page's `sayAs`. */
+export async function placeLine(n: Placement, pet: string, text: string, wanted: () => boolean = () => true): Promise<boolean> {
+  const valid = () => wanted() && !n.quiet() && !n.away();
+  if (await n.boxShowing().catch(() => false)) { n.log(`box shows: no bubble for ${pet}`); return valid(); }
+  let anchored = false, boxNow = false;
+  const shown = await presentAfterPlacing({
+    place: async () => {
+      anchored = await n.bubbleTo(pet, 4000 + text.length * 60 + 1500).catch(() => false); // the bubble stands beside the speaker
+      // checked again at the moment of showing: the box may have appeared (or briefly been hidden and shown) during the await (#18, point 1)
+      if (anchored) boxNow = await n.boxShowing().catch(() => false);
+    },
+    stillWanted: () => valid() && anchored && !boxNow,
+    show: () => n.show(pet, text),
+  });
+  if (!anchored) return false; // a pet with no body (Paws in the chat) never speaks above Peak (#18)
+  if (boxNow) { n.log(`box shows: no bubble for ${pet}`); return valid(); }
+  n.log(shown ? `shown ${pet} ${text.length}` : `not shown ${pet}: cancelled or Quiet during the move`); // a JS decision, not proof of pixels
+  return shown;
+}
+
+/** One solo outcome of Peak with the experiment, as the page settles it: a gate refused (the cap or a rate limit), a failed call, or an answer. */
+export type SoloOutcome = { kind: "gate"; gate: string } | { kind: "error"; err: ErrKind } | { kind: "answer"; text: string };
+
+/** The words of a solo outcome, the page's own choice: the cap gives one of the cap lines, any other refused gate the rate-limit line, a failure the line of
+ *  its kind (`network` is the offline line). `pick(n)` chooses among n lines. */
+export function soloLineText(o: SoloOutcome, ui: { capHit: string[]; err: Record<ErrKind, string> }, pick: (n: number) => number): string {
+  if (o.kind === "gate") return o.gate === "cap" ? ui.capHit[pick(ui.capHit.length)] : ui.err.rate_limit;
+  if (o.kind === "error") return ui.err[o.err];
+  return o.text;
+}
+
+/** What Peak's solo line needs from the page: its turn identity (the line generation, moved by every cancel and by a new turn), the place step, the row in
+ *  the talk, the clock and the log. */
+export interface SoloStage {
+  gen(): number;
+  place(text: string, wanted: () => boolean): Promise<boolean>;
+  mirror(user: string, line: string): void;
+  sleep(ms: number): Promise<void>;
+  log(line: string): void;
+}
+
+/** Peak's solo line (answer, error, cap line or offline line): its row is added to the talk when `user` is given, then it is presented and read (its delivery).
+ *  The line belongs to the turn it was said in: a cancel or a newer turn during any await (Quiet, even if it is off again, a touch, a clear, the end of a
+ *  visit) leaves it unshown and uncounted. The shared continuation of the page's solo branches. */
+export function sayAlone(d: Deliveries, s: SoloStage, line: string, user?: string): Promise<"delivered" | "not shown" | "cut"> {
+  const g = s.gen();
+  if (user !== undefined) s.mirror(user, line);
+  return d.deliver(line, () => s.place(line, () => g === s.gen()), (ms) => s.sleep(ms)).then((r) => { s.log(`solo line ${r} (${line.length} chars)`); return r; });
 }

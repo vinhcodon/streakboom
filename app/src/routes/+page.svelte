@@ -18,7 +18,7 @@
   import { parseCallMe } from "$lib/callme";
   import { Presenter } from "$lib/presentation";
   import { SendQueue } from "$lib/send-queue";
-  import { Deliveries, readBeat } from "$lib/delivery";
+  import { Deliveries, placeLine, readBeat, sayAlone, soloLineText, type Placement, type SoloStage } from "$lib/delivery";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
   import { Entries, Membership, Restorer, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
@@ -2606,9 +2606,17 @@
   );
   /** One of Peak's solo lines with the experiment: said above Peak when the box is hidden, else it is the row the box shows; its delivery (presented and its read
    *  beat) is counted until it ends (T2b, row 3). The row was added to the talk before (mirrorPeak). */
-  function soloSay(text: string) {
-    void deliveries.deliver(text, () => sayAs("peak", text), (ms) => pause(ms)).then((r) => void invoke("duo_log", { line: `solo line ${r} (${text.length} chars)` }).catch(() => {}));
+  // the line belongs to the turn it was said in (lib/delivery.ts sayAlone): a cancel or a newer turn during any await leaves it unshown and uncounted (#11)
+  function soloSay(text: string, user?: string) {
+    void sayAlone(deliveries, soloStage, text, user);
   }
+  const soloStage: SoloStage = {
+    gen: () => lineGen,
+    place: (t, wanted) => sayAs("peak", t, wanted),
+    mirror: (user, line) => mirrorPeak(user, line),
+    sleep: (ms) => pause(ms),
+    log: (line) => void invoke("duo_log", { line }).catch(() => {}),
+  };
   function syncLog() {
     const seen = shownSays(talk.room, presenter.hidden());
     talkLog = seen.slice(-6).map((t) => ({ who: t.from, text: t.text }));
@@ -2638,24 +2646,16 @@
   /** Say a line in a pet's bubble. `wanted` is the caller's own test (a queued line passes its turn: `() => g === lineGen`); it is asked after the bubble window
    *  has moved, with Quiet and away, so that nothing cancelled during that await comes back (#11). The log says "shown" only for a line that was shown. */
   async function sayAs(pet: PetId, text: string, wanted: () => boolean = () => true): Promise<boolean> {
-    // the bubble above a pet speaks only when the chat box is hidden: while it shows, the line is in the box and a bubble would pull the eye away for a duplicate (ADR-0161)
-    // resolves true when the line was presented: in the bubble, or as the box's row (the box shows the talk) (T2b: the start of its read beat)
-    if (await invoke<boolean>("chatbox_showing").catch(() => false)) { void invoke("duo_log", { line: `box shows: no bubble for ${pet}` }).catch(() => {}); return wanted() && !quiet && !away; }
-    let anchored = false, boxNow = false;
-    const shown = await presentAfterPlacing({
-      place: async () => {
-        anchored = await invoke<boolean>("duo_bubble_to", { pet, ms: 4000 + text.length * 60 + 1500 }).catch(() => false); // the bubble stands beside the speaker
-        // checked again at the moment of showing: the box may have appeared (or briefly been hidden and shown) during the await (#18, point 1)
-        if (anchored) boxNow = await invoke<boolean>("chatbox_showing").catch(() => false);
-      },
-      stillWanted: () => wanted() && !quiet && !away && anchored && !boxNow,
-      show: () => { showBubble(text); bubbleWho = pet; },
-    });
-    if (!anchored) return false; // a pet with no body (Paws in the chat) never speaks above Peak (#18)
-    if (boxNow) { void invoke("duo_log", { line: `box shows: no bubble for ${pet}` }).catch(() => {}); return wanted() && !quiet && !away; }
-    void invoke("duo_log", { line: shown ? `shown ${pet} ${text.length}` : `not shown ${pet}: cancelled or Quiet during the move` }).catch(() => {}); // a JS decision, not proof of pixels
-    return shown;
+    return placeLine(placement, pet, text, wanted); // lib/delivery.ts: the box or the bubble, every await checked against `wanted`, Quiet and away
   }
+  const placement: Placement = {
+    boxShowing: () => invoke<boolean>("chatbox_showing"),
+    bubbleTo: (pet, ms) => invoke<boolean>("duo_bubble_to", { pet, ms }),
+    quiet: () => quiet,
+    away: () => away,
+    show: (pet, text) => { showBubble(text); bubbleWho = pet as PetId; },
+    log: (line) => void invoke("duo_log", { line }).catch(() => {}),
+  };
   function enqueueLine(l: Line) {
     if (l.act === "say") presenter.written(l.turnId, l.pet); // written into the talk now, shown when presented below
     syncLog();
@@ -3281,9 +3281,9 @@
     void invoke("chat_trace", { step: `chat gate=${gate} chars=${text.length} day=${data.ai.chat}` }).catch(() => {});
     if (gate !== "ok") {
       chatUser = text;
-      chatReply = gate === "cap" ? ui.capHit[Math.floor(Math.random() * ui.capHit.length)] : ui.err.rate_limit;
+      chatReply = soloLineText({ kind: "gate", gate }, ui, (n) => Math.floor(Math.random() * n)); // the same words as before, for both builds
       chatPhase = "reply";
-      if (duoOn) { void invoke("duo_log", { line: `line peak say to=person (${gate} line, no request) ${chatReply}` }).catch(() => {}); mirrorPeak(text, chatReply); soloSay(chatReply); } // the old chat bubble is not shown with the box: Peak says so in the box and above itself, not nothing
+      if (duoOn) { void invoke("duo_log", { line: `line peak say to=person (${gate} line, no request) ${chatReply}` }).catch(() => {}); soloSay(chatReply, text); } // the old chat bubble is not shown with the box: Peak says so in the box and above itself, not nothing
       resetMenuTimer();
       return;
     }
@@ -3388,8 +3388,8 @@
       history = history.slice(0, -1); // drop the unanswered user turn
       if (k === "invalid_key") brainBad = true;
       if (k === "rate_limit") data = coolDown(data, Date.now());
-      chatReply = ui.err[k];
-      if (duoOn && panel !== "chat") { mirrorPeak(text, ui.err[k]); soloSay(ui.err[k]); } // the box says it too: with the box showing, an error was said nowhere (#18 capture: a slow model left no answer at all)
+      chatReply = soloLineText({ kind: "error", err: k }, ui, () => 0); // the same words as before, for both builds (network: the offline line)
+      if (duoOn && panel !== "chat") { soloSay(chatReply, text); } // the box says it too: with the box showing, an error was said nowhere (#18 capture: a slow model left no answer at all)
       replyMood = "none";
     } finally {
       clearTimeout(slowTimer);
