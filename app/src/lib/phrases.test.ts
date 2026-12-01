@@ -312,6 +312,69 @@ test("ADR-0179 point 1: each send-in wording with each particle and in the typed
   assert.deepEqual(duoCommandFor("đừng cho Paws vào", false), { target: "paws", act: "in" }, "the older Paws modes are unchanged");
 });
 
+// ---------------------------------------------------------------- ADR-0179 point 3 in every form ADR-0177 accepts: a leading @Paws mention is never a command
+
+/** The page's tryDuoFromChat compiled once per presence, its effects recorded (the same stubs as `route`) */
+function fastRouter(pawsIn: boolean) {
+  let ev: string[] = [];
+  const code = `let duoOn = true, pawsMode = "chat", pawsOutNow = ${pawsIn};` + pageRouting() + "; return tryDuoFromChat;";
+  const fn = new Function("initDuo", "parseCallMe", "answerInput", "lt", "parseDuoCommand", "duoCommandFor", "typedCall", "refreshPawsOut", "enterChatVisit", "entries", "closePanel", "enter",
+    "tuckPaws", "endEntry", "membership", "invoke", "talk", "dropPetLines", "soloWork", code)(
+    async () => {}, () => null, () => {}, () => {}, parseDuoCommand, duoCommandFor, typedCall, async () => {},
+    async () => { ev.push("ENTRY"); return { outcome: "committed", g: 1 }; }, { takeHeld: () => true }, () => {}, () => {},
+    async () => { ev.push("TUCK"); return true; }, () => {}, {}, async (_n: string, x: { target: string; act: string }) => { ev.push(`${x.target}:${x.act}`); return true; },
+    { tucked() {} }, () => {}, { cancel() {} });
+  return async (text: string) => { ev = []; const handled = await fn(text); return { handled, ev }; };
+}
+const FULL = (c: string) => String.fromCharCode(c.charCodeAt(0) + 0xFEE0);
+/** Paws's name after `@` in every form ADR-0177 accepts: each capitalisation of the plain letters and of the full-width letters, each mix of plain and
+ *  full-width letters, and パウズ */
+function pawsNames(): string[] {
+  const names = new Set<string>(["パウズ"]);
+  for (let caps = 0; caps < 16; caps++) {
+    for (let width = 0; width < 16; width++) {
+      names.add([..."paws"].map((c, i) => { const l = caps & (1 << i) ? c.toUpperCase() : c; return width & (1 << i) ? FULL(l) : l; }).join(""));
+    }
+  }
+  return [...names];
+}
+const MENTION_BODIES = ["", "send Peak in", "call Peak out", "đừng cất Peak", "Peak vào đi", "gọi Peak ra", "Peakを呼んで", "Paws vào đi", "send Paws in", "gọi Paws", "call Paws",
+  "Paws戻って", "what do you think?"];
+
+test("ADR-0179 point 3: a message that starts with @Paws in any accepted form is a mention, never a command, in the page, both filters and the queue", async () => {
+  const names = pawsNames();
+  assert.equal(names.length, 257);
+  const filters = ["../routes/+page.svelte", "../routes/chatbox/+page.svelte"].map(sendFilter);
+  const routers = { absent: fastRouter(false), present: fastRouter(true) };
+  let n = 0;
+  for (const lead of ["", "  ", "　"]) for (const at of ["@", "＠"]) for (const name of names) for (const after of ["", ",", ":", "!"]) for (const body of MENTION_BODIES) {
+    const m = `${lead}${at}${name}${after}${body ? " " + body : ""}`;
+    assert.equal(duoCommandFor(m, true), null, `${m}: not a command`);
+    for (const f of filters) assert.equal(f(m), true, `${m}: the filter lets the mention go on with no pet out`);
+    const a = await routers.absent(m);
+    assert.ok(!a.handled && a.ev.length === 0, `${m}, Paws not in the group: the page acts on nothing (${a.ev.join(" ")})`);
+    assert.deepEqual(summons(m, solo), ["paws"], `${m}: the mention enters`);
+    assert.equal(isInvitation(m, solo), true, `${m}: the queue holds it as an invitation`);
+    const p = await routers.present(m);
+    assert.ok(!p.handled && p.ev.length === 0, `${m}, Paws in the group: the page acts on nothing (${p.ev.join(" ")})`);
+    assert.equal(isInvitation(m, group), false, `${m}: no invitation with Paws in the group`);
+    assert.ok(addressees(m, group).includes("paws"), `${m}: an ordinary message to Paws (and to Peak when the next words name Peak, as addressees reads it)`);
+    n++;
+  }
+  assert.equal(n, 3 * 2 * 257 * 4 * MENTION_BODIES.length);
+  // not a leading mention of Paws: read as before (a standalone Peak command stays a command, ADR-0179 point 4)
+  for (const m of ["@pawsy send Peak in", "@paws_fan send Peak in", "@ paws send Peak in", "hi @paws send Peak in", "＠Ｐｅａｋ send Peak in"]) {
+    assert.deepEqual(duoCommandFor(m, true), parseDuoCommand(m), `${m}: not a leading mention of Paws, read by the older reader as before`);
+  }
+  for (const m of ["send Peak in", "đừng cất Peak", "@Peak send Peak in", "@everyone send Peak in"]) {
+    assert.equal(duoCommandFor(m, true)?.target, "peak", m);
+    const r = await routers.absent(m);
+    assert.ok(r.handled && r.ev.some((e) => e.startsWith("peak:")), `${m}: Peak's command, unchanged`);
+  }
+  // the older Paws modes read the raw text as before
+  assert.deepEqual(duoCommandFor("@パウズ send Peak in", false), { target: "peak", act: "in" });
+});
+
 // ---------------------------------------------------------------- the hint: its words, where and when it shows
 
 test("ADR-0177 point 3: the hint's words, exactly, in every language; the names are not translated", () => {

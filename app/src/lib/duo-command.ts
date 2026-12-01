@@ -118,6 +118,8 @@ export function sendsPawsIn(raw: string): boolean {
  *  `summons`). Peak's commands, and every command of the older Paws modes, are as `parseDuoCommand` reads them. */
 export function duoCommandFor(raw: string, pawsChat: boolean): DuoCommand | null {
   if (!pawsChat) return parseDuoCommand(raw);
+  // ADR-0179 point 3: a message that starts with an @ mention of Paws, in any form `summons` reads, is a mention, never a command (Peak's included)
+  if (leadingMentions(raw)[0] === "paws") return null;
   if (typedCall(raw)) return { target: "paws", act: "out" };
   if (sendsPawsIn(raw)) return { target: "paws", act: "in" };
   const c = parseDuoCommand(raw);
@@ -132,13 +134,18 @@ export function isDuoCommand(raw: string, pawsChat: boolean): boolean {
  *  A mention is a call, as in common chat applications, and the same as `/call`. A name without the `@`, and a name in the middle of a sentence, call nobody.
  *  Paws's name after `@` is also read in its Japanese input forms (ADR-0177 point 6). */
 export function summons(raw: string, out: Out): PetId[] {
+  return leadingMentions(raw).filter((p) => !out[p]);
+}
+/** The `@` mentions at the start of a message, in order, whoever is out: the reading `summons` and `duoCommandFor` share (Paws's name in every form ADR-0177
+ *  accepts after `@`, any capitals, leading spaces, a mention ends where a letter, digit or `_` does not follow). */
+export function leadingMentions(raw: string): PetId[] {
   const names: PetId[] = [];
   let rest = foldAtPaws(raw);
   for (;;) {
     const m = /^\s*@(peak|paws)(?![\p{L}\p{N}_])[\s,&]*(?:và|and|với)?[\s,]*/iu.exec(rest);
     if (!m) break;
     const p = m[1].toLowerCase() as PetId;
-    if (!out[p] && !names.includes(p)) names.push(p);
+    if (!names.includes(p)) names.push(p);
     rest = rest.slice(m[0].length);
   }
   return names;
