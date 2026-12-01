@@ -90,7 +90,11 @@ test("ADR-0167 decision 3 and ADR-0177 point 7: with Paws in the group, a bare @
     assert.deepEqual(addressees(m, group), ["paws"], `${m} goes to Paws`);
     assert.deepEqual(summons(m, group), [], `${m} calls nobody out`);
   }
-  assert.ok(isDuoCommand("gọi Paws vào đây", true) && parseDuoCommand("gọi Paws vào đây")?.act === "in", "\"gọi Paws vào đây\" with Paws in keeps its older reading (asked)");
+  for (const m of ["gọi Paws vào đây", "goi paws vao day", "Ｇｏｉ　Ｐａｗｓ　ｖａｏ　ｄａｙ", "gọi Paws đây"]) {
+    assert.equal(isInvitation(m, group), false, m);
+    assert.deepEqual(addressees(m, group), ["paws"], `ADR-0178: ${m} with Paws in the group goes to Paws`);
+  }
+  assert.deepEqual(addressees("Paws vào đi", group), ["paws"], "a send-in command is addressed as before (it is acted on as a command first)");
 });
 
 // ---------------------------------------------------------------- the queue: the hold of ADR-0176 follows the narrowed rule
@@ -149,8 +153,15 @@ test("the page's own routing (tryDuoFromChat as written): who enters, what is an
     assert.equal(r.handled, false, `${m} with Paws in the group: an ordinary message (to Paws, by addressees)`);
     assert.deepEqual(r.ev, [], m);
   }
-  const into = await route("gọi Paws vào đây", true);
-  assert.ok(into.handled && into.ev.includes("TUCK paws"), "with Paws in, \"gọi Paws vào đây\" keeps its older effect (asked)");
+  for (const m of ["gọi Paws vào đây", "goi paws vao day", "Ｇｏｉ　Ｐａｗｓ　ｖａｏ　ｄａｙ", "gọi Paws đây", "gọi Paws vào đây nhé"]) {
+    const into = await route(m, true);
+    assert.equal(into.handled, false, `ADR-0178: ${m} with Paws in the group is an ordinary message`);
+    assert.deepEqual(into.ev, [], `${m}: Paws is not sent in and nothing else happens`);
+  }
+  for (const m of ["Paws vào đi", "send Paws in", "Pawsを戻して"]) {
+    const r = await route(m, true);
+    assert.ok(r.handled && r.ev.includes("TUCK paws"), `${m}: sending Paws in is unchanged`);
+  }
   const peak = await route("gọi Peak ra", false);
   assert.ok(peak.handled && peak.ev.includes("duo_command peak out"), "Peak's command is unchanged");
   const tuck = await route("Paws vào đi", true);

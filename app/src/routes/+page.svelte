@@ -2383,9 +2383,9 @@
         closePanel(); enter("nod");
         return true;
       }
-      // point 7: with Paws in the group the typed call is an ordinary message to Paws; "gọi Paws vào đây", which also reads as sending Paws in, keeps that
-      // older effect while Paws is in (not settled by ADR-0177: asked)
-      if (parseDuoCommand(text)?.act !== "in") return false;
+      // ADR-0177 point 7 and ADR-0178: with Paws in the group the typed call, "gọi Paws vào đây" included, is an ordinary message to Paws, and Paws stays;
+      // the commands that send a pet in ("Paws vào đi") are not typed calls and go on below, unchanged
+      return false;
     }
     const c = parseDuoCommand(text);
     if (!c) return false;
