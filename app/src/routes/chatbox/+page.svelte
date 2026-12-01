@@ -8,11 +8,12 @@
   import { nfc } from "$lib/clip";
   import { RestoreInbox } from "$lib/entry";
   import { parseCallMe } from "$lib/callme";
-  import { addressees, parseDuoCommand, summons } from "$lib/duo-command";
+  import { addressees, isDuoCommand, summons } from "$lib/duo-command";
   import { EMPTY_VIEW, applyMention, groupTurns, mentionItems, mentionToken, mentionsIn, recallStep, settled, slashItems, timeLabel, withMention, type BoxAction, type BoxView, type MentionItem, type PetKey, type SlashItem } from "$lib/chatbox";
 
   let view = $state<BoxView>(EMPTY_VIEW);
   let presence = $state({ peak: true, paws: false });
+  let pawsMode = $state("walk");
   let pinned = $state(false); // not pinned (the default): the box fades away after the person has been in another program for a while; pinned (`/pin`): it stays until hidden (ADR-0147)
   let fade = $state(1); // the opacity the program asks for while the box fades away; the pointer on it brings it back
   let engaged = $state(false); // the box takes clicks and keys (shortcut, tray, double click, or the pointer resting on it); else the same box lets the mouse through. The layout never changes between the two
@@ -40,7 +41,8 @@
   const NAME = $derived({ peak: "Peak", paws: "Paws", person: t.you } as const);
   const anyOut = $derived(presence.peak || presence.paws);
   // who hears is who is out (ADR-0145); the field says one simple line (the pets on the screen show who is out)
-  const placeholder = $derived(!view.canChat ? t.noBrain : !anyOut ? t.bothResting : t.say);
+  // ADR-0177: while Paws is not in the group the empty field says how to invite it (the hint moves to the bubble's chat input with T3b)
+  const placeholder = $derived(!view.canChat ? t.noBrain : !anyOut ? t.bothResting : pawsMode === "chat" && !presence.paws ? t.sayInvite : t.say);
 
   const sent = $derived(view.turns.filter((t) => t.who === "person").map((t) => t.text).slice(-30));
   const slash = $derived<SlashItem[]>(!slashOff && settledDraft.startsWith("/") && !settledDraft.includes(String.fromCharCode(10)) ? slashItems(settledDraft.slice(1), presence, pinned) : []);
@@ -72,7 +74,7 @@
     const text = draft.trim();
     if (!text) return;
     // with both pets in only a local command goes ("call Paws out", "call me ..."): anything else stays in the field and the placeholder says why
-    if (!anyOut && !parseDuoCommand(text) && !parseCallMe(text) && summons(text, presence).length === 0) return; // an @ mention calls the pet out (ADR-0157)
+    if (!anyOut && !isDuoCommand(text, pawsMode === "chat") && !parseCallMe(text) && summons(text, presence).length === 0) return; // an @ mention calls the pet out (ADR-0157); the commands as ADR-0177 reads them
     act({ type: "send", text, mid: newMid(), at: Date.now() });
     draft = "";
     settledDraft = "";
@@ -131,7 +133,6 @@
   }
   // #17: Paws as a member of the chat. One small group indicator beside the field: the faces of who is in this chat, the ones who will hear the next message
   // lit and the others dimmed, and their names after "to". It is derived from the same saved state as the routing (`duo_presence`, `addressees`).
-  let pawsMode = $state("walk");
   const nextTo = $derived.by(() => {
     if (pawsMode !== "chat") return [] as ("peak" | "paws")[];
     const d = settledDraft.startsWith("/") ? "" : settledDraft;

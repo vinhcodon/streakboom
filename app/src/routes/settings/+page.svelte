@@ -522,6 +522,7 @@
     <section id="sec-shortcuts" class="card">
       <h2>{ui.shortcutsTitle}</h2>
       <p class="muted">{ui.shortcutsIntro}</p>
+      <p class="muted">{ui.shortcutInvite}</p> <!-- ADR-0177: the help's line on inviting Paws; this card shows with the experiment only -->
       {#each [["box", ui.shortcutBox]] as [id, label] (id)} <!-- one shortcut (ADR-0159) -->
         {@const k = id === "box" ? keys.box : keys.all}
         <div class="row">

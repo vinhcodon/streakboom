@@ -71,6 +71,7 @@ export interface UiStrings {
   memCallMe: string;
   shortcutsTitle: string;
   shortcutsIntro: string;
+  shortcutInvite: string; // ADR-0177: the help's one line on inviting Paws (the Shortcuts card, shown with the experiment only)
   shortcutBox: string;
   shortcutPress: string;
   shortcutReset: string;
@@ -276,6 +277,7 @@ export const UI: Record<Lang, UiStrings> = {
     memCallMe: "Call me",
     shortcutsTitle: "Shortcuts",
     shortcutsIntro: "One shortcut works from any program while Streakboom runs: it opens the chat box. Streakboom learns only that this combination was pressed, never any other key. Press the keys to change it; Esc cancels.",
+    shortcutInvite: "To bring Paws into the chat, start a message with @Paws or type “call Paws”.",
     shortcutBox: "Open the chat box",
     shortcutPress: "Press the keys…",
     shortcutReset: "Back to the defaults",
@@ -533,6 +535,7 @@ export const UI: Record<Lang, UiStrings> = {
     memCallMe: "Hãy gọi tôi là",
     shortcutsTitle: "Phím tắt",
     shortcutsIntro: "Một phím tắt hoạt động từ mọi chương trình khi Streakboom đang chạy: nó mở hộp chat. Streakboom chỉ biết tổ hợp này vừa được bấm, không biết phím nào khác. Nhấn tổ hợp mới để đổi; Esc để hủy.",
+    shortcutInvite: "Để rủ Paws vào trò chuyện, bắt đầu tin nhắn bằng @Paws hoặc gõ “gọi Paws”.",
     shortcutBox: "Mở hộp chat",
     shortcutPress: "Nhấn tổ hợp phím…",
     shortcutReset: "Về mặc định",
@@ -790,6 +793,7 @@ export const UI: Record<Lang, UiStrings> = {
     memCallMe: "わたしの呼び方",
     shortcutsTitle: "ショートカット",
     shortcutsIntro: "Streakboomの実行中は、どのプログラムからでも使えるショートカットが1つあります。チャットボックスを開きます。Streakboomが知るのはこの組み合わせが押されたことだけで、ほかのキーは一切見ません。変えるにはキーを押してください。Escで取り消し。",
+    shortcutInvite: "Pawsをチャットに呼ぶには、メッセージを@Pawsで始めるか「Pawsを呼んで」と入力してね。",
     shortcutBox: "チャットボックスを開く",
     shortcutPress: "キーを押してください…",
     shortcutReset: "初期設定に戻す",

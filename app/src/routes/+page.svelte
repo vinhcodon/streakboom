@@ -14,7 +14,7 @@
   import { gatesPass, pickLine as pickFromPool, runSteps, type Host } from "$lib/skill-run";
   import { ASIDE_SKILL, LEAVE_SKILL, SEAT_HERE_SKILL, SEAT_SKILL } from "$lib/skills";
   import { seatFraction, seatMove, seatWalkMs } from "$lib/seat";
-  import { addressees, isInvitation, parseDuoCommand, parseRelay, summons } from "$lib/duo-command";
+  import { addressees, isDuoCommand, isInvitation, parseDuoCommand, parseRelay, summons, typedCall } from "$lib/duo-command";
   import { parseCallMe } from "$lib/callme";
   import { Presenter } from "$lib/presentation";
   import { SendQueue } from "$lib/send-queue";
@@ -2368,9 +2368,9 @@
     // "call me Vinh": what the pets call the person, understood on the device (ADR-0144); both pets use it
     const callMe = parseCallMe(text);
     if (callMe) { lt("command_call_me"); answerInput("callMe", callMe); return true; }
-    const c = parseDuoCommand(text);
-    if (!c) return false;
-    if (c.target === "paws" && c.act === "out" && pawsMode === "chat") {
+    // ADR-0177: only the typed call as the whole message invites ("gọi Paws", "call Paws", "Pawsを呼んで" with small particles, also unaccented, full-width or
+    // with パウズ); any other wording that called Paws out is an ordinary message. Peak's commands and sending a pet in are unchanged
+    if (pawsMode === "chat" && typedCall(text)) {
       await refreshPawsOut();
       if (!pawsOutNow) {
         // T2a: "call Paws" is an invitation too (ADR-0165 point 5): it enters through the entry
@@ -2383,7 +2383,13 @@
         closePanel(); enter("nod");
         return true;
       }
+      // point 7: with Paws in the group the typed call is an ordinary message to Paws; "gọi Paws vào đây", which also reads as sending Paws in, keeps that
+      // older effect while Paws is in (not settled by ADR-0177: asked)
+      if (parseDuoCommand(text)?.act !== "in") return false;
     }
+    const c = parseDuoCommand(text);
+    if (!c) return false;
+    if (pawsMode === "chat" && c.target === "paws" && c.act === "out") return false; // ADR-0177 point 4: an ordinary message
     // Paws sent in during an entry or a visit (T2a second return): the entry or the committed visit ends first, and the tuck goes through the Membership chain
     const ok = c.target === "paws" && c.act === "in" && pawsMode === "chat" ? await tuckPaws(endEntry, membership)
       : await invoke<boolean>("duo_command", { target: c.target, act: c.act }).catch(() => false);
@@ -3257,7 +3263,7 @@
       await refreshPawsOut();
       const out = outNow();
       // with both pets in only a local command goes on; anything else is not sent (ADR-0145)
-      if (!out.peak && !out.paws && !parseDuoCommand(text) && !parseCallMe(text) && summons(text, out).length === 0) return; // an @ mention calls the pet out (ADR-0157)
+      if (!out.peak && !out.paws && !isDuoCommand(text, pawsMode === "chat") && !parseCallMe(text) && summons(text, out).length === 0) return; // an @ mention calls the pet out (ADR-0157); the commands as ADR-0177 reads them
       const rel = out.peak && out.paws ? parseRelay(text) : null;
       const eff = { ...out }; // a mention calls the pet out first (ADR-0157): the turn is filed for the pet that will answer, not for whoever is out now
       for (const p of summons(text, out)) eff[p] = true;

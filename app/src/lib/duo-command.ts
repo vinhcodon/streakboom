@@ -47,7 +47,8 @@ export function addressees(raw: string, out: Out): PetId[] {
   const here = PETS.filter((p) => out[p]);
   if (here.length === 0) return [];
   if (here.length === 1) return here;
-  const text = raw.toLowerCase();
+  if (out.paws && typedCall(raw)) return ["paws"]; // ADR-0177 point 7: a typed call with Paws in the group is an ordinary message to Paws
+  const text = foldAtPaws(raw).toLowerCase(); // "@パウズ", "＠Ｐａｗｓ" read as "@paws" (ADR-0177 point 6); any other name as it was
   const names = text.includes("paws") && text.includes("peak");
   // a message that opens with one name ("Peak, what do you think of Paws?", "@Paws ...") is for that pet, unless the next words name the other one too
   const lead = /^\s*@?(peak|paws)/.exec(text);
@@ -60,11 +61,56 @@ export function addressees(raw: string, out: Out): PetId[] {
   return here;
 }
 
+// ---------------------------------------------------------------- ADR-0177: the Japanese input forms of Paws's name, and the typed call
+
+const PAWS_FORMS = String.raw`(?:[pPｐＰ][aAａＡ][wWｗＷ][sSｓＳ]|パウズ)`;
+/** ADR-0177 point 6, after `@`: a full-width `＠`, full-width letters and パウズ are read as `@Paws`. Only Paws's name is folded; any other mention (Peak's)
+ *  is read as it was. */
+export function foldAtPaws(raw: string): string {
+  return raw.normalize("NFC").replace(new RegExp(`[@＠]${PAWS_FORMS}`, "gu"), "@Paws");
+}
+/** The whole message as a typed call reads it: NFC, full-width forms as plain, パウズ as paws, lower case, commas as spaces, spaces collapsed, closing
+ *  punctuation (not a question mark) dropped. */
+function callText(raw: string): string {
+  return raw.normalize("NFC")
+    .replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/　/g, " ")
+    .replace(/パウズ/g, "paws").toLowerCase()
+    .replace(/[,、]/g, " ").replace(/\s+/g, " ").trim()
+    .replace(/[.!~…。]+$/u, "").trim();
+}
+/** The small particles a typed call may carry (ADR-0177 point 4), as whole words after the name; "vào đây" is point 8. */
+export const CALL_PARTICLES = {
+  vi: ["ra", "đi", "di", "nhé", "nhe", "nha", "với", "voi", "nào", "nao", "đây", "day", "vào đây", "vao day"],
+  en: ["out", "please", "pls", "now", "here", "over"],
+  ja: ["ください", "下さい", "ね", "よ"],
+} as const;
+const alt = (xs: readonly string[]) => xs.join("|");
+const VI_CALL = new RegExp(`^(?:gọi|goi) paws(?: (?:${alt(CALL_PARTICLES.vi)}))*$`, "u");
+const EN_CALL = new RegExp(`^(?:please )?call paws(?: (?:${alt(CALL_PARTICLES.en)}))*$`, "u");
+const JA_CALL = new RegExp(`^paws ?を ?呼んで(?:${alt(CALL_PARTICLES.ja)})*$`, "u");
+/** ADR-0177 points 4 to 6 and 8: the whole message is the typed call of Paws ("gọi Paws", "call Paws", "Pawsを呼んで"), with small particles at most, also
+ *  without Vietnamese diacritics, in full-width characters or with パウズ. A message with other words, a negative or a question is not a call. */
+export function typedCall(raw: string): boolean {
+  const t = callText(raw);
+  return VI_CALL.test(t) || EN_CALL.test(t) || JA_CALL.test(t);
+}
+
+/** Whether a message is acted on as a command rather than said (ADR-0177). With Paws as a chat member (`pawsChat`), the typed call counts and any other wording
+ *  that calls Paws out ("mời Paws", "bring Paws", "don't call Paws") is an ordinary message. Peak's commands, sending a pet in, and every command of the older
+ *  Paws modes are as `parseDuoCommand` reads them. */
+export function isDuoCommand(raw: string, pawsChat: boolean): boolean {
+  if (pawsChat && typedCall(raw)) return true;
+  const c = parseDuoCommand(raw);
+  if (!c) return false;
+  return !(pawsChat && c.target === "paws" && c.act === "out");
+}
+
 /** The pets a message calls out (ADR-0157): the pets named by an `@` mention at the start of the message that are not out ("@Paws what do you think", "@Peak @Paws hi").
- *  A mention is a call, as in common chat applications, and the same as `/call`. A name without the `@`, and a name in the middle of a sentence, call nobody. */
+ *  A mention is a call, as in common chat applications, and the same as `/call`. A name without the `@`, and a name in the middle of a sentence, call nobody.
+ *  Paws's name after `@` is also read in its Japanese input forms (ADR-0177 point 6). */
 export function summons(raw: string, out: Out): PetId[] {
   const names: PetId[] = [];
-  let rest = raw;
+  let rest = foldAtPaws(raw);
   for (;;) {
     const m = /^\s*@(peak|paws)(?![\p{L}\p{N}_])[\s,&]*(?:và|and|với)?[\s,]*/iu.exec(rest);
     if (!m) break;
@@ -75,12 +121,11 @@ export function summons(raw: string, out: Out): PetId[] {
   return names;
 }
 
-/** An invitation of Paws into the group (ADR-0165 point 5, ADR-0164 point 3): an `@paws` mention at the start, or the typed command to call Paws out, while
- *  Paws is not out. With Paws out, a bare `@paws` is an ordinary message to Paws (ADR-0167 decision 3), not an invitation. */
+/** An invitation of Paws into the group (ADR-0165 point 5, ADR-0164 point 3, ADR-0177): an `@paws` mention at the start, or the typed call as the whole
+ *  message, while Paws is not out. With Paws out, a bare `@paws` or a typed call is an ordinary message to Paws (ADR-0167 decision 3, ADR-0177 point 7). */
 export function isInvitation(raw: string, out: Out): boolean {
   if (out.paws) return false;
-  const c = parseDuoCommand(raw);
-  return (c !== null && c.target === "paws" && c.act === "out") || summons(raw, out).includes("paws");
+  return typedCall(raw) || summons(raw, out).includes("paws");
 }
 
 const RELAY = [/\bhỏi\s+(paws|peak)\b/, /\bask\s+(paws|peak)\b/, /(paws|peak)\s*に\s*(聞い|きい|尋ね|たずね)/];
