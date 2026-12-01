@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0178](0178-goi-paws-vao-day-with-paws-in-the-group-is-a-message-and-no-further-spellings-for-now.md) | "gọi Paws vào đây" with Paws in the group is a message to Paws; no further spellings for now (adds to 0177) | accepted for the prototype | 2026-12-01 |
 | [0177](0177-the-hint-that-paws-can-be-invited-and-the-typed-call-is-the-whole-message.md) | The hint that Paws can be invited (chat box and Shortcuts card, short words); a typed call is the whole message, looser spellings accepted (adds to 0165 and 0167) | accepted for the prototype | 2026-12-01 |
 | [0176](0176-only-an-invitation-and-what-waits-behind-it-wait-for-peaks-solo-line-to-be-read.md) | Only an invitation and what waits behind it wait for Peak's solo line to be read; plain messages do not (adds to 0167, corrects the context of 0175) | accepted for the prototype | 2026-11-29 |
 | [0175](0175-t2b-is-built-without-relying-on-a4-and-the-bubble-composition-guard-is-only-in-the-experiment.md) | T2b is built without relying on A4 (row 3 while the reply shows stays open); its composition guard in the bubble input is only in the experiment (amends 0167 and 0168) | accepted for the prototype | 2026-11-29 |

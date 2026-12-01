@@ -1,6 +1,6 @@
 # ADR-0177: The hint that Paws can be invited, and what counts as the typed call
 
-- **Status:** accepted on 2026-12-01 for the duo experiment. It authorises the T2c work; no merge, release, key use or art, and it does not start T3a. Adds to ADR-0165 (point 5) and to ADR-0167 (decision 3).
+- **Status:** (added to by ADR-0178, 2026-12-01: two open cases) accepted on 2026-12-01 for the duo experiment. It authorises the T2c work; no merge, release, key use or art, and it does not start T3a. Adds to ADR-0165 (point 5) and to ADR-0167 (decision 3).
 - **Date:** 2026-12-01
 - **Decided by:** Vinh (author): "Giao T2c" on the app session's next-step question, then eight multiple-choice questions, each answered with the recommended option. Recorded by Claude (the app session).
 
