@@ -1,6 +1,6 @@
 # ADR-0178: "gọi Paws vào đây" with Paws in the group is a message to Paws, and no further spellings for now
 
-- **Status:** accepted on 2026-12-01 for the duo experiment. It authorises the change inside T2c; no merge, release, key use or art. Adds to ADR-0177.
+- **Status:** (amended by ADR-0179, 2026-12-01: the send-in commands for Paws) accepted on 2026-12-01 for the duo experiment. It authorises the change inside T2c; no merge, release, key use or art. Adds to ADR-0177.
 - **Date:** 2026-12-01
 - **Decided by:** Vinh (author): two multiple-choice questions, each answered with the recommended option. Recorded by Claude (the app session).
 

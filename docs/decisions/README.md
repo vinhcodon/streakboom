@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0179](0179-a-send-in-command-for-paws-in-the-chat-is-the-whole-message-and-a-leading-mention-is-never-a-command.md) | A command that sends Paws in is the whole message; a leading @paws is never a command; Peak's commands unchanged for now (amends 0177 and 0178) | accepted for the prototype | 2026-12-01 |
 | [0178](0178-goi-paws-vao-day-with-paws-in-the-group-is-a-message-and-no-further-spellings-for-now.md) | "gọi Paws vào đây" with Paws in the group is a message to Paws; no further spellings for now (adds to 0177) | accepted for the prototype | 2026-12-01 |
 | [0177](0177-the-hint-that-paws-can-be-invited-and-the-typed-call-is-the-whole-message.md) | The hint that Paws can be invited (chat box and Shortcuts card, short words); a typed call is the whole message, looser spellings accepted (adds to 0165 and 0167) | accepted for the prototype | 2026-12-01 |
 | [0176](0176-only-an-invitation-and-what-waits-behind-it-wait-for-peaks-solo-line-to-be-read.md) | Only an invitation and what waits behind it wait for Peak's solo line to be read; plain messages do not (adds to 0167, corrects the context of 0175) | accepted for the prototype | 2026-11-29 |
