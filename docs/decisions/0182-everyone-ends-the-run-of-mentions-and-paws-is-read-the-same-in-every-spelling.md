@@ -1,6 +1,6 @@
 # ADR-0182: @everyone, @all and @both are not part of the run of mentions, and Paws is read the same in every spelling
 
-- **Status:** accepted on 2026-12-01 for the duo experiment. It authorises the change inside T2c; no merge, release, key use or art. Adds to ADR-0181.
+- **Status:** (added to by ADR-0183, 2026-12-01: forms without @) accepted on 2026-12-01 for the duo experiment. It authorises the change inside T2c; no merge, release, key use or art. Adds to ADR-0181.
 - **Date:** 2026-12-01
 - **Decided by:** Vinh (author): one multiple-choice question, answered with the recommended option. Recorded by Claude (the app session).
 

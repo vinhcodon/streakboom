@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0183](0183-pawss-japanese-forms-without-at-stay-as-they-are-before-peaks-commands.md) | Paws's full-width and katakana forms without @ stay unchanged before Peak's commands are read (adds to 0182) | accepted for the prototype | 2026-12-01 |
 | [0182](0182-everyone-ends-the-run-of-mentions-and-paws-is-read-the-same-in-every-spelling.md) | @everyone, @all, @both end the run of mentions; Paws is read the same in every spelling (adds to 0181) | accepted for the prototype | 2026-12-01 |
 | [0181](0181-a-run-of-leading-mentions-that-names-paws-is-never-a-command.md) | A run of leading mentions that names Paws is never a command; leading @Peak or @everyone Peak commands stay (adds to 0179) | accepted for the prototype | 2026-12-01 |
 | [0180](0180-the-send-in-table-is-read-as-built.md) | The send-in table is read as built: no leading "please", ten pairs, three wordings left out (adds to 0179) | accepted for the prototype | 2026-12-01 |
