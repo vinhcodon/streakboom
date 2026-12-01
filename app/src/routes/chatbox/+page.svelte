@@ -200,6 +200,7 @@
       })); // #19: waiting messages not sent (the visit was dismissed) come back to the field
       pawsMode = await invoke<string>("duo_paws_mode").catch(() => "walk");
       offs.push(await listen<number>("chatbox-fade", (e) => { fade = e.payload; }));
+      offs.push(await listen<string>("chatbox-dev-draft", (e) => { draft = e.payload; settledDraft = e.payload; })); // a test aid (T3a): a draft without a key
       engaged = await invoke<boolean>("chatbox_mode").catch(() => false);
       void invoke("chatbox_pin", { on: pinned });
       offs.push(await listen("chatbox-open", () => { void refreshPresence(); setTimeout(() => input?.focus(), 30); void takePrefill(); }));

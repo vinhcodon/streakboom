@@ -257,6 +257,9 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
                 "hotbox" => chatbox_toggle(&app), // what the global shortcuts do, without the keys
                 "boxclose" => chatbox_hide(app.clone()), // an explicit close of the box (its Esc), without the key (T2a: a close during an entry)
                 "hotall" => tray(&app),
+                // T3a test aids: the box gives the keyboard back as on a blur (the native path), and a draft in the box's own field, without a key
+                "boxleave" => { if let Some(w) = app.get_webview_window(BOX_LABEL) { if w.is_visible().unwrap_or(false) { leave_engaged(&app, &w); } } }
+                l if l.starts_with("draft:") => { let _ = app.emit_to(BOX_LABEL, "chatbox-dev-draft", l[6..].to_string()); }
                 "pinbox" => chatbox_pin(true), // the pin without a click: the person's own windows may take the focus while a script runs
                 "unpinbox" => chatbox_pin(false),
                 "traysingle" => tray_single(&app), // the tray clicks without the mouse (the real tray is for the person to try)
@@ -1118,10 +1121,11 @@ const BLUR_TOGGLE_MS: u64 = 900; // a tray click this soon after a blur-hide is 
 // Two modes (ADR-0147): AMBIENT (transparent, click-through, no focus: only the pills of the recent messages) and ENGAGED (solid, with the field, the
 // keyboard). Pinned (the default) keeps the ambient window between messages; unpinned, the page hides it when no message is alive.
 static BOX_PINNED: AtomicBool = AtomicBool::new(false); // pinned: the box never fades away (`/pin`); not pinned (the default): it fades after the person has been elsewhere for a while
-static BOX_IDLE_SINCE: AtomicU64 = AtomicU64::new(0); // since when nothing has made the box matter (0: it matters now): no keyboard, no pointer on it, no draft, no new message
+// T3a: the clock of the automatic fade (`fade.rs`): since when nothing has made the box matter, and the completion the pet page is asked about
+static FADE: Mutex<crate::fade::FadeClock> = Mutex::new(crate::fade::FadeClock { idle_since: 0, round: 0, asked: None, held: false, held_seq: 0 });
+/// The box matters again (a show, a new line, the pin, a close): the fade is called off, and a question already asked about a completion is void.
+fn fade_reset() { FADE.lock().unwrap().reset(); }
 static BOX_FADE_PERMILLE: AtomicU64 = AtomicU64::new(1000); // the opacity the page was last told (1000 = whole)
-const FADE_AFTER_MS: u64 = 20_000; // the person has been in another program this long: the box begins to fade (not sooner: it must not go while it may still be read)
-const FADE_MS: u64 = 4_000; // and goes slowly, so that it is never a jolt; the pointer on it, a new message or the keyboard brings it back at once
 static BOX_ENGAGED: AtomicBool = AtomicBool::new(false);
 static BOX_CUR_H: AtomicU64 = AtomicU64::new(120); // the height the page asked for (logical px): the window is as tall as the stack
 static BOX_DRAFT_EMPTY: AtomicBool = AtomicBool::new(true); // the page tells: the field is empty (the pointer leaving may then take the box back to reading)
@@ -1138,7 +1142,7 @@ pub fn tray_single(app: &AppHandle) {
     dismiss_tray_flyout();
     TRAY_GEN.fetch_add(1, Ordering::SeqCst);
     let app = app.clone();
-    std::thread::spawn(move || chatbox_toggle(&app)); // no double click any more (ADR-0160): no wait to tell the two apart
+    std::thread::spawn(move || box_toggle(&app, true)); // no double click any more (ADR-0160): no wait to tell the two apart
 }
 
 /// A double click on the tray (with the flag): it cancels the single click that came with it, then everyone goes in or the last one comes out.
@@ -1183,7 +1187,7 @@ fn emit_fade(app: &AppHandle, permille: u64) {
 
 fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
     HIDE_GEN.fetch_add(1, Ordering::SeqCst); // a fade on the way out is called off
-    BOX_IDLE_SINCE.store(0, Ordering::SeqCst); emit_fade(app, 1000);
+    fade_reset(); emit_fade(app, 1000);
     let (x, y) = box_position(app);
     let _ = win.set_position(PhysicalPosition::new(x, y));
     BOX_ENGAGED.store(false, Ordering::SeqCst);
@@ -1197,7 +1201,7 @@ fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
 /// Engaged: solid, takes clicks and the keyboard (the tray, the shortcut and a double click on a pet open it).
 fn show_box(app: &AppHandle, win: &tauri::WebviewWindow) {
     HIDE_GEN.fetch_add(1, Ordering::SeqCst); // a fade on the way out is called off
-    BOX_IDLE_SINCE.store(0, Ordering::SeqCst); emit_fade(app, 1000);
+    fade_reset(); emit_fade(app, 1000);
     let (x, y) = box_position(app);
     let _ = win.set_position(PhysicalPosition::new(x, y));
     BOX_SHOWN_AT.store(now_ms(), Ordering::SeqCst);
@@ -1358,7 +1362,7 @@ pub fn duo_entry_show(app: AppHandle, g: u64) {
     if !enabled() { return; }
     std::thread::spawn(move || {
         let done = ENTRY.guarded(g, false, || match app.get_webview_window(BOX_LABEL) {
-            Some(win) => { BOX_IDLE_SINCE.store(0, Ordering::SeqCst); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) { show_ambient(&app, &win); } }
+            Some(win) => { fade_reset(); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) { show_ambient(&app, &win); } }
             None => make_box(&app, false),
         });
         if !done { log(&app, &format!("entry g={g}: the box is not shown, the entry ended")); }
@@ -1399,19 +1403,27 @@ fn open_box_now(app: &AppHandle) {
 }
 
 /// Show the box, or hide it if it is showing. The window is made the first time and kept after that.
-pub fn chatbox_toggle(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window(BOX_LABEL) {
-        if win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win) {
-            hide_box_soft(app, &win); // the person is writing in it and asks again: off the screen. Showing and hiding are all there is
-        } else if win.is_visible().unwrap_or(false) {
-            // showing but the mouse goes through it: the shortcut gives it the keyboard; but a click on the tray that has just taken the keyboard away from it asks to hide it
-            if now_ms().saturating_sub(BOX_BLUR_HID_AT.load(Ordering::SeqCst)) <= BLUR_TOGGLE_MS { hide_box_soft(app, &win); } else { show_box(app, &win); }
-        } else if now_ms().saturating_sub(BOX_BLUR_HID_AT.load(Ordering::SeqCst)) > BLUR_TOGGLE_MS {
-            show_box(app, &win);
-        }
-        return;
+pub fn chatbox_toggle(app: &AppHandle) { box_toggle(app, false); }
+
+/// Paws is a member of the chat now (the chat-member mode with Paws out): a visit is open.
+fn visit_open(app: &AppHandle) -> bool {
+    chat_member() && app.try_state::<Duo>().is_some_and(|d| d.state.lock().unwrap().pets.paws.out)
+}
+
+/// The tray and the shortcut on the box (`fade::tray_act`): the person writing in it asks again, off the screen; showing but the mouse goes through it, it takes
+/// the keyboard, unless a click on the tray has just taken the keyboard away from it; hidden, shown. `tray`: during a visit a tray click hides the box in any mode
+/// and the visit ends (ADR-0184 decision 3, once switched on); the shortcut never hides it (ADR-0159 point 3) and is T3b's.
+fn box_toggle(app: &AppHandle, tray: bool) {
+    let win = app.get_webview_window(BOX_LABEL);
+    let (visible, kb) = win.as_ref().map(|w| (w.is_visible().unwrap_or(false), BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(w))).unwrap_or((false, false));
+    let blurred = now_ms().saturating_sub(BOX_BLUR_HID_AT.load(Ordering::SeqCst)) <= BLUR_TOGGLE_MS;
+    let act = crate::fade::tray_act(win.is_some(), visible, kb, blurred, tray && visit_open(app), crate::fade::TRAY_HIDES_IN_VISIT);
+    match (act, win) {
+        (crate::fade::TrayAct::Hide, Some(w)) => hide_box_soft(app, &w),
+        (crate::fade::TrayAct::Show, Some(w)) => show_box(app, &w),
+        (crate::fade::TrayAct::Show, None) => make_box(app, true),
+        _ => {}
     }
-    make_box(app, true);
 }
 
 /// The pointer rests on the reading log: the same window starts to take clicks and keys (the scroll, the field) without taking the keyboard from the program
@@ -1454,7 +1466,7 @@ fn spawn_hover(app: AppHandle) {
         loop {
             std::thread::sleep(Duration::from_millis(100));
             let Some(win) = app.get_webview_window(BOX_LABEL) else { continue };
-            if !win.is_visible().unwrap_or(false) { inside_since = None; outside_since = None; BOX_IDLE_SINCE.store(0, Ordering::SeqCst); continue; }
+            if !win.is_visible().unwrap_or(false) { inside_since = None; outside_since = None; fade_reset(); continue; }
             let (Some((px, py)), Ok(pos), Ok(size)) = (cursor_pos(), win.outer_position(), win.outer_size()) else { continue };
             let m = (HOVER_MARGIN * scale(&app)).round() as i32;
             let inside = px >= pos.x - m && px <= pos.x + size.width as i32 + m && py >= pos.y + (BOX_FADE_HEAD * scale(&app)).round() as i32 - m && py <= pos.y + size.height as i32 + m;
@@ -1466,19 +1478,11 @@ fn spawn_hover(app: AppHandle) {
             let matters = inside || has_keyboard(&win) || !BOX_DRAFT_EMPTY.load(Ordering::SeqCst) || BOX_PINNED.load(Ordering::SeqCst);
             static LAST_MATTERS: AtomicBool = AtomicBool::new(true);
             if LAST_MATTERS.swap(matters, Ordering::SeqCst) != matters { log(&app, &format!("box matters={matters} inside={inside} keyboard={} draft_empty={} pinned={} cursor=({px},{py}) box=({},{} {}x{})", has_keyboard(&win), BOX_DRAFT_EMPTY.load(Ordering::SeqCst), BOX_PINNED.load(Ordering::SeqCst), pos.x, pos.y, size.width, size.height)); }
-            if matters {
-                BOX_IDLE_SINCE.store(0, Ordering::SeqCst);
-                emit_fade(&app, 1000);
-            } else {
-                let mut since = BOX_IDLE_SINCE.load(Ordering::SeqCst);
-                if since == 0 { since = now; BOX_IDLE_SINCE.store(now, Ordering::SeqCst); }
-                let idle = now.saturating_sub(since);
-                if idle > FADE_AFTER_MS {
-                    let p = ((idle - FADE_AFTER_MS) as f64 / FADE_MS as f64).min(1.0);
-                    emit_fade(&app, ((1.0 - p) * 1000.0).round() as u64);
-                    if p >= 1.0 { ENTRY.set_now(0); let _ = app.emit_to("main", "chatbox-closed", ()); portrait_dismiss(&app); hide_box(&win); BOX_IDLE_SINCE.store(0, Ordering::SeqCst); emit_fade(&app, 1000); log(&app, "box faded away"); continue; }
-                }
-            }
+            // T3a: the clock decides (`fade.rs`); at a completed fade the pet page, which owns the pending work and the visit, is asked, and only its answer for that
+            // completion ends the visit (`chatbox_end`): activity, a show or held work meanwhile voids the question (rows 16 to 19)
+            let t = FADE.lock().unwrap().tick(matters, crate::fade::HOLD_ACTS_ON_FADE, now);
+            emit_fade(&app, t.permille);
+            if let Some(g) = t.ask { log(&app, &format!("box fade complete: asking the page (completion {g})")); let _ = app.emit_to("main", "chatbox-fade-done", g); }
             if !BOX_ENGAGED.load(Ordering::SeqCst) {
                 outside_since = None;
                 if inside && BOX_HAS_CONTENT.load(Ordering::SeqCst) {
@@ -1526,6 +1530,7 @@ fn hide_box_soft(app: &AppHandle, win: &tauri::WebviewWindow) {
     // an explicit close ends the native side of an entry at once (no worker checks in after this); a worker already inside its show or focus finishes, and the
     // hide below waits for it and then hides even if that worker's show called the fade off: the close wins
     let effects_before = ENTRY.effects();
+    fade_reset(); // a completed fade still asked about is void: the close is the end (row 30b: no second end)
     ENTRY.set_now(0);
     let _ = app.emit_to("main", "chatbox-closed", ()); // T2a (note 3): an explicit close ends an entry in progress at this instant, even while the box still fades
     let g = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1618,7 +1623,7 @@ pub fn duo_box_ambient(app: AppHandle) {
     // arrived before the box had ever been made: nothing answered any more)
     std::thread::spawn(move || {
         match app.get_webview_window(BOX_LABEL) {
-            Some(win) => { BOX_IDLE_SINCE.store(0, Ordering::SeqCst); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) { show_ambient(&app, &win); } } // a new message: the box matters again
+            Some(win) => { fade_reset(); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) { show_ambient(&app, &win); } } // a new message: the box matters again
             None => make_box(&app, false),
         }
     });
@@ -1646,7 +1651,24 @@ pub fn chatbox_hide(app: AppHandle) {
 
 /// The pin of the box: pinned, it stays when it loses focus.
 #[tauri::command]
-pub fn chatbox_pin(on: bool) { BOX_PINNED.store(on, Ordering::SeqCst); BOX_IDLE_SINCE.store(0, Ordering::SeqCst); }
+pub fn chatbox_pin(on: bool) { BOX_PINNED.store(on, Ordering::SeqCst); fade_reset(); }
+
+/// T3a: the pet page's report of pending work (P of ADR-0167), numbered; it holds the fade once the hold acts (`fade::HOLD_ACTS_ON_FADE`).
+#[tauri::command]
+pub fn chatbox_hold(held: bool, seq: u64) { FADE.lock().unwrap().report(held, seq); }
+
+/// T3a: the pet page answers a completed fade with "end" for that completion (row 19): the visit ends once, and only if nothing has called the fade off since.
+#[tauri::command]
+pub fn chatbox_end(app: AppHandle, round: u64) {
+    if !FADE.lock().unwrap().end(round) { log(&app, &format!("box fade completion {round}: no longer current, nothing ends")); return; }
+    let Some(win) = app.get_webview_window(BOX_LABEL) else { return };
+    ENTRY.set_now(0);
+    let _ = app.emit_to("main", "chatbox-closed", ());
+    portrait_dismiss(&app);
+    hide_box(&win);
+    emit_fade(&app, 1000);
+    log(&app, &format!("box faded away (completion {round})"));
+}
 
 /// Who is out now, for the dots of the box.
 #[tauri::command]

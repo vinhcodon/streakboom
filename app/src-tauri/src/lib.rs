@@ -5,6 +5,7 @@ mod ground;
 mod platform;
 mod spike; // the duo render spike (exp/duo-prototype only)
 mod duo;
+mod fade; // T3a: the clock of the chat box's automatic fade and the tray's act on the box (pure)
 mod duo_keys; // the duo prototype, behind STREAKBOOM_DUO=1 (exp/duo-prototype only)
 mod openai;
 mod picture;
@@ -2078,6 +2079,8 @@ pub fn run() {
             duo_keys::duo_keys_reset,
             duo::chatbox_hide,
             duo::chatbox_pin,
+            duo::chatbox_hold,
+            duo::chatbox_end,
             duo::chatbox_mode,
             duo::chatbox_state,
             duo::chatbox_fit,

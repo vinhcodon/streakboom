@@ -140,6 +140,7 @@
   import { EVENTS, type EventId } from "$lib/events";
   import { escapeRow, initialLane, stepLane, type LaneOut } from "$lib/lane";
   import { engage as engagePure, markShown as markShownPure, minuteIncrement, noShown, type DayCounter, type DayStat } from "$lib/bond";
+  import { HOLD_ACTS_ON_FADE, HoldReporter, answerFadeDone, held as fadeHeld, type Pending as FadePending } from "$lib/fade";
 
   // Pet window layout (logical px) - keep in sync with src-tauri/src/lib.rs.
   const PET_LEFT = 10;
@@ -2522,7 +2523,7 @@
         return chargedRequest(duoQuota, async () => {
         void invoke("duo_log", { line: `call ${pet} ${role}` }).catch(() => {}); // the record of who was asked, written when the request is issued (after its charge is saved)
         if (duoFake) {
-          await pause(400);
+          await pause(lastPerson?.text.includes("[fake:slow]") ? 6000 : 400); // the developer channel: a slow canned reply, to see the fade held while a call is pending (T3a)
           const fail = /\[fake:(rate_limit|network)\]/.exec(lastPerson?.text ?? ""); // the developer channel: a canned failure, to see a charge and the cooldown without a provider
           if (fail) { void invoke("duo_log", { line: `brain_failed ${pet} ${fail[1]} (canned)` }).catch(() => {}); throw { kind: fail[1] }; }
           return fakeReply(pet, role, lastPerson?.text ?? "");
@@ -2648,6 +2649,12 @@
   }
   let lineGen = 0;
   let lineChain: Promise<void> = Promise.resolve();
+  let chainSteps = 0; // T3a: steps of the line chain not finished (a line to present, its read beat): pending work that holds the fade
+  /** T3a: the page's pending work (P of ADR-0167), what holds the automatic fade of the box (lib/fade.ts) */
+  function fadePending(): FadePending {
+    return { queued: sendQueue.waiting().length, entering: entries.busy(), turns: busy ? 1 : 0, chain: chainSteps, deliveries: deliveries.pending(), thinking: chatPhase === "thinking" };
+  }
+  const holdReporter = new HoldReporter((h, seq) => void invoke("chatbox_hold", { held: h, seq }).catch(() => {}));
   const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   /** Say a line in a pet's bubble. `wanted` is the caller's own test (a queued line passes its turn: `() => g === lineGen`); it is asked after the bubble window
    *  has moved, with Quiet and away, so that nothing cancelled during that await comes back (#11). The log says "shown" only for a line that was shown. */
@@ -2667,6 +2674,7 @@
     syncLog();
     void invoke("duo_log", { line: `line ${l.pet} ${l.act} to=${l.to.join("+")} ${l.text}` }).catch(() => {});
     const g = lineGen;
+    chainSteps++;
     lineChain = lineChain
       .then(async () => {
         if (g !== lineGen) return; // a step of an older turn: its line already left the talk; it touches nothing of the new turn
@@ -2699,7 +2707,8 @@
           await pause(700);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { chainSteps--; });
   }
   /** A touch, or the pet going in: the lines still waiting are thrown away and a line being written is dropped. */
   /** `reason`: "clear" and "visit-end" also end an entry in progress or a committed visit whose words are not sent yet (R3); Quiet and a touch do not
@@ -3898,6 +3907,17 @@
         boxComposing = e.payload;
         if (boxComposing) void invoke("duo_entry_disarm").catch(() => {}); // no focus while a word is being composed
         if (!boxComposing) { const w = compositionWaiters; compositionWaiters = []; for (const r of w) r(); }
+      }));
+      // T3a (rows 16 to 19): the page tells the native clock when its pending work changes, and answers a completed fade for that completion only: end it,
+      // or (once the hold acts) hold it, the guards rechecked here in the same step as the answer
+      const holdTimer = setInterval(() => { if (duoOn) holdReporter.report(fadeHeld(fadePending())); }, 200);
+      cleanups.push(() => clearInterval(holdTimer));
+      cleanups.push(await win.listen<number>("chatbox-fade-done", (e) => {
+        const pending = fadeHeld(fadePending());
+        const a = answerFadeDone(e.payload, pending, HOLD_ACTS_ON_FADE);
+        void invoke("duo_log", { line: `box fade completion ${e.payload}: ${a.end ? "end" : "held"} (pending ${pending})` }).catch(() => {});
+        if (a.end) void invoke("chatbox_end", { round: a.gen }).catch(() => {});
+        else { holdReporter.forget(); holdReporter.report(true); }
       }));
       cleanups.push(await win.listen("chatbox-closed", () => {
         // an explicit close (Esc, the tray, its button) or the end of the fade: an entry in progress ends at this instant (note 3; row 9)
