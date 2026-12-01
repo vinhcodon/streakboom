@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0182](0182-everyone-ends-the-run-of-mentions-and-paws-is-read-the-same-in-every-spelling.md) | @everyone, @all, @both end the run of mentions; Paws is read the same in every spelling (adds to 0181) | accepted for the prototype | 2026-12-01 |
 | [0181](0181-a-run-of-leading-mentions-that-names-paws-is-never-a-command.md) | A run of leading mentions that names Paws is never a command; leading @Peak or @everyone Peak commands stay (adds to 0179) | accepted for the prototype | 2026-12-01 |
 | [0180](0180-the-send-in-table-is-read-as-built.md) | The send-in table is read as built: no leading "please", ten pairs, three wordings left out (adds to 0179) | accepted for the prototype | 2026-12-01 |
 | [0179](0179-a-send-in-command-for-paws-in-the-chat-is-the-whole-message-and-a-leading-mention-is-never-a-command.md) | A command that sends Paws in is the whole message; a leading @paws is never a command; Peak's commands unchanged for now (amends 0177 and 0178) | accepted for the prototype | 2026-12-01 |

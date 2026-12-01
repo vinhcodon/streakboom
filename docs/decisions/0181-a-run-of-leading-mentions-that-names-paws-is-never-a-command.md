@@ -1,6 +1,6 @@
 # ADR-0181: A run of leading mentions that names Paws is never a command
 
-- **Status:** accepted on 2026-12-01 for the duo experiment. It authorises the change inside T2c; no merge, release, key use or art. Adds to ADR-0179 (decision 3).
+- **Status:** (added to by ADR-0182, 2026-12-01: @everyone and spellings) accepted on 2026-12-01 for the duo experiment. It authorises the change inside T2c; no merge, release, key use or art. Adds to ADR-0179 (decision 3).
 - **Date:** 2026-12-01
 - **Decided by:** Vinh (author): two multiple-choice questions, each answered with the recommended option. Recorded by Claude (the app session).
 
