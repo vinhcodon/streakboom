@@ -444,18 +444,20 @@ test("ADR-0182: @everyone, @all and @both end the run; Paws's name after @ in ev
 
 // ---------------------------------------------------------------- the hint: its words, where and when it shows
 
-test("ADR-0177 point 3: the hint's words, exactly, in every language; the names are not translated", () => {
-  assert.equal(BOX_UI.en.sayInvite, "Say something… or @Paws to invite Paws");
-  assert.equal(BOX_UI.vi.sayInvite, "Nói gì đó đi… hoặc gõ @Paws để mời Paws");
-  assert.equal(BOX_UI.ja.sayInvite, "なにか話しかけてね…@PawsでPawsも呼べるよ");
+test("ADR-0177 point 3 and ADR-0185: the help line's words, exactly, in every language; the field's own words are the plain line, with no invitation hint", () => {
+  assert.equal(BOX_UI.en.say, "Say something…");
+  assert.equal(BOX_UI.vi.say, "Nói gì đó đi…");
+  assert.equal(BOX_UI.ja.say, "なにか話しかけてね…");
+  for (const l of ["en", "vi", "ja"] as const) assert.ok(!("sayInvite" in BOX_UI[l]), `${l}: no invitation hint in the field (ADR-0185)`);
   assert.equal(UI.en.shortcutInvite, "To bring Paws into the chat, start a message with @Paws or type “call Paws”.");
   assert.equal(UI.vi.shortcutInvite, "Để rủ Paws vào trò chuyện, bắt đầu tin nhắn bằng @Paws hoặc gõ “gọi Paws”.");
   assert.equal(UI.ja.shortcutInvite, "Pawsをチャットに呼ぶには、メッセージを@Pawsで始めるか「Pawsを呼んで」と入力してね。");
 });
 
-test("ADR-0177 points 1 and 2: the box's empty field shows the hint while Paws is not in the group; the Shortcuts card, shown with the experiment only, has the line", () => {
+test("ADR-0185 and ADR-0177 point 2: the box's empty field shows the plain line whether Paws is in the group or not; the Shortcuts card, shown with the experiment only, has the line", () => {
   const box = readFileSync(new URL("../routes/chatbox/+page.svelte", import.meta.url), "utf8");
-  assert.ok(box.includes('const placeholder = $derived(!view.canChat ? t.noBrain : !anyOut ? t.bothResting : pawsMode === "chat" && !presence.paws ? t.sayInvite : t.say);'));
+  assert.ok(box.includes('const placeholder = $derived(!view.canChat ? t.noBrain : !anyOut ? t.bothResting : t.say);'));
+  assert.ok(!box.includes("sayInvite"), "no trace of the invitation hint in the box");
   assert.ok(box.includes('!isDuoCommand(text, pawsMode === "chat")'), "the box's filter reads the commands as ADR-0177 does");
   const settings = readFileSync(new URL("../routes/settings/+page.svelte", import.meta.url), "utf8");
   const card = settings.slice(settings.indexOf('{#if page === "general" && duoOn && keys}'));

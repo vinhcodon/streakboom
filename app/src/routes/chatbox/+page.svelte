@@ -41,8 +41,8 @@
   const NAME = $derived({ peak: "Peak", paws: "Paws", person: t.you } as const);
   const anyOut = $derived(presence.peak || presence.paws);
   // who hears is who is out (ADR-0145); the field says one simple line (the pets on the screen show who is out)
-  // ADR-0177: while Paws is not in the group the empty field says how to invite it (the hint moves to the bubble's chat input with T3b)
-  const placeholder = $derived(!view.canChat ? t.noBrain : !anyOut ? t.bothResting : pawsMode === "chat" && !presence.paws ? t.sayInvite : t.say);
+  // ADR-0185: the empty field says the plain line whether Paws is in the group or not (the invitation hint is only the Shortcuts card's line, ADR-0177 point 3)
+  const placeholder = $derived(!view.canChat ? t.noBrain : !anyOut ? t.bothResting : t.say);
 
   const sent = $derived(view.turns.filter((t) => t.who === "person").map((t) => t.text).slice(-30));
   const slash = $derived<SlashItem[]>(!slashOff && settledDraft.startsWith("/") && !settledDraft.includes(String.fromCharCode(10)) ? slashItems(settledDraft.slice(1), presence, pinned) : []);

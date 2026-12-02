@@ -1,9 +1,10 @@
-﻿# T2c (ADR-0165 point 5, ADR-0177): the hint that Paws can be invited, read from the running program, on a RELEASE duo build with canned replies
+﻿# T2c (ADR-0165 point 5, ADR-0177; ADR-0185): the box's field and the help line on inviting Paws, read from the running program, on a RELEASE duo build with canned replies
 # (STREAKBOOM_DUO=1, STREAKBOOM_DUO_FAKE=1), Paws as a chat member (STREAKBOOM_PAWS_CHAT=1), no key. A test-only harness, separate from the product code.
 #
 # It makes no click and sends no key. The box is shown by the developer command `traysingle`, Paws is invited by `type:@paws`, Settings is opened by
 # `opensettings`; the texts are read with UI Automation (the box's field carries its placeholder as its accessible name). Judged:
-#   1. while Paws is not in the group, the box's empty field shows the hint (BOX_UI.sayInvite in the test data's language);
+#   1. while Paws is not in the group, the box's empty field shows the plain line (BOX_UI.say; ADR-0185 removed the hint from the field; the T2c run of
+#      2026-12-01 saw the hint as it was then);
 #   2. once Paws is in the group, the field shows the plain placeholder (BOX_UI.say);
 #   3. the Shortcuts card of Settings has the help line (UI.shortcutInvite).
 # The run's boundaries come from the harness's own clock; only well-formed lines of this run are read from the program's log; a malformed or older line fails
@@ -22,9 +23,9 @@ function Check([bool]$ok, [string]$text) { if ($ok) { Note "PASS" $text } else {
 # the words of ADR-0177 and the plain placeholder, as the product has them (the dry run compares these with the product's own source); in single quotes,
 # since PowerShell reads the curly quotes of “call Paws” as string quotes
 $WORDS = @{
-  en = @{ invite = "Say something… or @Paws to invite Paws"; say = "Say something…"; help = 'To bring Paws into the chat, start a message with @Paws or type “call Paws”.' }
-  vi = @{ invite = "Nói gì đó đi… hoặc gõ @Paws để mời Paws"; say = "Nói gì đó đi…"; help = 'Để rủ Paws vào trò chuyện, bắt đầu tin nhắn bằng @Paws hoặc gõ “gọi Paws”.' }
-  ja = @{ invite = "なにか話しかけてね…@PawsでPawsも呼べるよ"; say = "なにか話しかけてね…"; help = "Pawsをチャットに呼ぶには、メッセージを@Pawsで始めるか「Pawsを呼んで」と入力してね。" }
+  en = @{ say = "Say something…"; help = 'To bring Paws into the chat, start a message with @Paws or type “call Paws”.' }
+  vi = @{ say = "Nói gì đó đi…"; help = 'Để rủ Paws vào trò chuyện, bắt đầu tin nhắn bằng @Paws hoặc gõ “gọi Paws”.' }
+  ja = @{ say = "なにか話しかけてね…"; help = "Pawsをチャットに呼ぶには、メッセージを@Pawsで始めるか「Pawsを呼んで」と入力してね。" }
 }
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -91,8 +92,8 @@ Note "INFO" "started pid $($p.Id)"
 try {
   Start-Sleep 9
   Cmd "traysingle"; Start-Sleep -Milliseconds 1500
-  $n1 = WaitName $w.invite 4000
-  Check ($n1 -eq $w.invite) "1. with Paws not in the group the box's empty field shows the hint (read: '$n1')"
+  $n1 = WaitName $w.say 4000
+  Check ($n1 -eq $w.say) "1. with Paws not in the group the box's empty field shows the plain line, no hint (ADR-0185; read: '$n1')"
   Cmd "type:@paws"
   $com = WaitLine '^entry g=\d+: committed' 10000
   Check ($null -ne $com) "Paws joined through the entry ($(if ($com) { $com.t } else { 'no commit in 10 s' }))"
