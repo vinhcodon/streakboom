@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0185](0185-the-chat-boxs-empty-field-says-only-the-plain-line-the-invite-hint-leaves-the-input.md) | The chat box's empty field says only the plain line; the invitation hint leaves the input, the help line stays (amends 0177) | accepted for the prototype | 2026-12-02 |
 | [0184](0184-the-fade-and-the-end-of-a-visit-no-cue-while-held-the-tray-hides-the-box-no-note-old-paths-and-the-pin-unchanged.md) | The fade and end of a visit: no cue while held, a tray click hides the box, no note, old paths and pin unchanged (adds to 0165-0167) | accepted for the prototype | 2026-12-01 |
 | [0183](0183-pawss-japanese-forms-without-at-stay-as-they-are-before-peaks-commands.md) | Paws's full-width and katakana forms without @ stay unchanged before Peak's commands are read (adds to 0182) | accepted for the prototype | 2026-12-01 |
 | [0182](0182-everyone-ends-the-run-of-mentions-and-paws-is-read-the-same-in-every-spelling.md) | @everyone, @all, @both end the run of mentions; Paws is read the same in every spelling (adds to 0181) | accepted for the prototype | 2026-12-01 |
