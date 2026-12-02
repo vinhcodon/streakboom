@@ -12,9 +12,18 @@
 #   tray      a tray click on the box that lets the mouse through, during a visit, ends the visit at once (no fade completion)
 #   old       with the trial flags the old paths create no Paws window and no ball (call, scene, the tray's double click, /call)
 # A script error, or the pointer resting on the box (the harness cannot move it), makes the run VOID (exit 2); a FAIL exits 1.
+#
+# The idle precondition (T3a's first live check, 2026-12-02: the box was refused the keyboard at the entry while the person was using another program). Windows
+# lets a program in the background take the foreground only when the person has given no input for longer than the foreground lock timeout (an inference from
+# that check, not shown). So before each entry the harness reads, without sending anything, how long there has been no input (GetLastInputInfo) and the lock
+# timeout (SPI_GETFOREGROUNDLOCKTIMEOUT), and waits until the idle time exceeds the timeout plus a margin, at most -IdleCapSec seconds. Not met: the run is
+# VOID with that reason, never a FAIL. After the entry it notes whether the box became the foreground (yes or no, no titles), from the program's own log; a box
+# refused the foreground although the person was idle is VOID too (the visit the plan needs does not exist), with its own reason. -IdleFile is for the dry
+# run only: a file holding "<idle ms> <timeout ms>", where the idle grows with the time since the first reading, or -1 for a person who keeps giving input.
 param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Out,
       [Parameter(Mandatory = $true)][ValidateSet("whole", "held", "interrupt", "tray", "old")][string]$Plan,
-      [string]$Data = "$env:APPDATA\com.streakboom.duospike")
+      [string]$Data = "$env:APPDATA\com.streakboom.duospike",
+      [int]$IdleCapSec = 360, [int]$IdleMarginMs = 10000, [string]$IdleFile = "")
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force $Out | Out-Null
 $logFile = Join-Path $Out "duo-fadeend-log.txt"
@@ -48,10 +57,56 @@ function PointerCheck([long]$after) {
   Check $false "the box stopped mattering after boxleave ($(if ($m) { $m.t } else { 'no matters line' }))"
 }
 
+# how long the person has given no input, and the foreground lock timeout, both in ms; read only
+$script:idleFirst = $null
+function IdleNow {
+  if ($IdleFile) {
+    $v = @((Get-Content $IdleFile -TotalCount 1).Trim() -split '\s+' | ForEach-Object { [long]$_ })
+    if ($null -eq $script:idleFirst) { $script:idleFirst = NowMs }
+    $idle = if ($v[0] -lt 0) { 0 } else { $v[0] + (NowMs) - $script:idleFirst }
+    return [pscustomobject]@{ idle = [long]$idle; timeout = [long]$v[1] }
+  }
+  if (-not ("Fadeend.Idle" -as [type])) {
+    Add-Type -Namespace Fadeend -Name Idle -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] public struct LII { public uint cbSize; public uint dwTime; }
+[DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII i);
+[DllImport("kernel32.dll")] static extern uint GetTickCount();
+[DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, ref uint c, uint d);
+public static long IdleMs() { LII i = new LII(); i.cbSize = (uint)Marshal.SizeOf(i); if (!GetLastInputInfo(ref i)) return -1; return unchecked(GetTickCount() - i.dwTime); }
+public static long LockMs() { uint v = 0; if (!SystemParametersInfo(0x2000, 0, ref v, 0)) return -1; return v; }
+'@
+  }
+  $idle = [Fadeend.Idle]::IdleMs(); $lock = [Fadeend.Idle]::LockMs()
+  if ($idle -lt 0 -or $lock -lt 0) { throw "the idle time or the foreground lock timeout could not be read: the entry cannot be judged" }
+  return [pscustomobject]@{ idle = [long]$idle; timeout = [long]$lock }
+}
+# waits until the person has been idle longer than the lock timeout plus the margin; VOID (a thrown error) if not within the cap
+function WaitIdle {
+  $start = Get-Date; $first = IdleNow
+  $need = $first.timeout + $IdleMarginMs
+  Note "INFO" ("idle precondition: {0} ms without input, the foreground lock timeout {1} ms, needed {2} ms (at most {3} s of waiting)" -f $first.idle, $first.timeout, $need, $IdleCapSec)
+  $s = $first
+  while ($s.idle -lt $need) {
+    if (((Get-Date) - $start).TotalSeconds -ge $IdleCapSec) { throw ("the person was not idle long enough within {0} s ({1} ms without input, {2} needed): Windows would refuse the box the foreground; not a result" -f $IdleCapSec, $s.idle, $need) }
+    Start-Sleep -Milliseconds 500
+    $s = IdleNow
+  }
+  Note "INFO" ("idle precondition met: {0} ms without input after {1:N0} s of waiting" -f $s.idle, ((Get-Date) - $start).TotalSeconds)
+}
+
 # Paws invited and in the group, its canned greeting delivered, the box given the keyboard back; returns when the box last mattered
 function Visit {
+  WaitIdle
   $t = Cmd "type:@paws"
   $c = WaitLine $t '^entry g=\d+: committed' 10000
+  $fg = @(LinesAfter $t '^entry g=\d+: (the box shown and focused at the commit|not focused)')
+  $after = IdleNow
+  if ($fg.Count -gt 0) { Note "INFO" ("entry: the box became the foreground: {0} ({1} ms without input just after)" -f $(if (@($fg | Where-Object { $_.t -match 'focused at the commit' }).Count -gt 0) { "yes" } else { "no" }), $after.idle) }
+  else { Note "INFO" ("entry: no focus line in the program's log ({0} ms without input just after)" -f $after.idle) }
+  if (-not $c -and @($fg | Where-Object { $_.t -match 'not focused' }).Count -gt 0) {
+    $why = if ($after.idle -lt (NowMs) - $t) { "input came during the entry" } else { "although the person was idle" }
+    throw "the box was refused the foreground at the entry, $($why): no visit, the plan cannot go on; not a result"
+  }
   Check ($null -ne $c) "Paws joined through the entry ($(if ($c) { $c.t } else { 'no commit in 10 s' }))"
   if (-not $c) { throw "no visit: the plan cannot go on" }
   $rel = WaitLine $c.ms '^box hold false' 20000 # the greeting's line and its read beat held the fade; then released
