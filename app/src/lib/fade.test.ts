@@ -24,11 +24,11 @@ function withBits(bits: number): Pending {
   return p;
 }
 
-test("the switch is off in the committed code (the motion rule: on only after the author has looked), here and in fade.rs", () => {
-  assert.equal(HOLD_ACTS_ON_FADE, false);
+test("the switch is on (after the author has looked: the motion rule), here and in fade.rs", () => {
+  assert.equal(HOLD_ACTS_ON_FADE, true);
   const rs = readFileSync(new URL("../../src-tauri/src/fade.rs", import.meta.url), "utf8");
-  assert.ok(rs.includes("pub const HOLD_ACTS_ON_FADE: bool = false;"));
-  assert.ok(rs.includes("pub const TRAY_HIDES_IN_VISIT: bool = false;"));
+  assert.ok(rs.includes("pub const HOLD_ACTS_ON_FADE: bool = true;"));
+  assert.ok(rs.includes("pub const TRAY_HIDES_IN_VISIT: bool = true;"));
 });
 
 test("P: each kind of pending work alone holds, every combination holds, and nothing pending does not (64 combinations)", () => {

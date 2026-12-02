@@ -2,9 +2,9 @@
 // native side says the fade has completed. The pet page owns the pending work (P) and the visit, so it decides the end; the native side owns the clock and the
 // window. Pure: the page passes its own state in.
 
-/** Whether the hold acts on the fade. The motion rule of the project: the author sees a test build before a change he can see is committed, so this is
- *  switched on (here and in `duo.rs`) only after he has looked. Off, the page still reports P and answers the native side, and the fade behaves as before. */
-export const HOLD_ACTS_ON_FADE = false;
+/** Whether the hold acts on the fade. The motion rule of the project: the author sees a test build before a visible change is committed, so this is
+ *  switched on (here and in `fade.rs`) only after the author has looked. Off, the page still reports P and answers the native side, and the fade behaves as before. */
+export const HOLD_ACTS_ON_FADE = true;
 
 /** The page's pending work, as P of ADR-0167: a message queued; an entry in progress; a pet's turn running (a call not settled, the beats between its lines);
  *  a line of the group still to be presented or in its read beat; one of Peak's solo lines not yet delivered (presented and read); Peak's solo call. */

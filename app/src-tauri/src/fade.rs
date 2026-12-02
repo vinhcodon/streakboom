@@ -3,10 +3,10 @@
 // completed fade the clock asks it (`ask`), and only its answer for that same completion ends anything (`end`).
 
 /// Whether the page's report of pending work holds the fade. Switched on (here and in `fade.ts`) only after the author has seen a test build (the motion rule).
-pub const HOLD_ACTS_ON_FADE: bool = false;
+pub const HOLD_ACTS_ON_FADE: bool = true;
 /// ADR-0184 decision 3: a tray click during a visit hides the box, also while it lets the mouse through, and the visit ends. A change the person sees, so it is
 /// switched on with the hold, after the author has looked.
-pub const TRAY_HIDES_IN_VISIT: bool = false;
+pub const TRAY_HIDES_IN_VISIT: bool = true;
 
 pub const FADE_AFTER_MS: u64 = 20_000; // the person has been elsewhere this long: the box begins to fade
 pub const FADE_MS: u64 = 4_000; // and fades this slowly
