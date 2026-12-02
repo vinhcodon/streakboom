@@ -2,8 +2,8 @@
 # (STREAKBOOM_DUO=1, STREAKBOOM_DUO_FAKE=1), Paws as a chat member (STREAKBOOM_PAWS_CHAT=1), no key. A test-only harness, separate from the product code.
 # (duo-fade.ps1 is an older look test of the box, with clicks; this one is not.)
 #
-# It makes no click and sends no key. Everything goes through the developer command file: `type:` (a message as the box sends it), `boxleave` (the box gives the
-# keyboard back, the native path of a blur), `pinbox`/`unpinbox`, `draft:` (a draft in the box's own field), `traysingle` (the tray click), `call`, `scene`,
+# It makes no click and sends no key. Everything goes through the developer command file: `type:` (a message as the box sends it), `boxleave:<hwnd>` (the box gives the
+# foreground to the test's own stand-in window, and the native path of a blur runs), `pinbox`/`unpinbox`, `draft:` (a draft in the box's own field), `traysingle` (the tray click), `call`, `scene`,
 # `traydouble`, `dump`. Judged from the program's own log (only well-formed lines of this run) and its window dump. Plans:
 #   whole     the fade begins 20 s after the box last mattered (the keyboard given back, the last hold released), completes 4 s later, the page answers "end"
 #             for that completion, the visit ends once, and the next message goes to Peak alone
@@ -20,11 +20,20 @@
 # VOID with that reason, never a FAIL. After the entry it notes whether the box became the foreground (yes or no, no titles), from the program's own log; a box
 # refused the foreground although the person was idle is VOID too (the visit the plan needs does not exist), with its own reason. -IdleFile is for the dry
 # run only: a file holding "<idle ms> <timeout ms>", where the idle grows with the time since the first reading, or -1 for a person who keeps giving input.
+#
+# The leave (after T3a's second live check, 2026-12-02: the plain `boxleave` left the hidden-and-shown box in front, so it never stopped mattering): every
+# plan with a visit starts a small window of the test's own (leave-standin.ps1, window class StreakboomLeaveStandIn, shown without the foreground, no input),
+# and leaves the box with `boxleave:<its handle>`: the test build gives that window the foreground and the box's own blur runs, as when a person goes to
+# another program. No window of anyone else is touched (the test build refuses any other class). The program logs whether the stand-in took the foreground
+# and whether the box still has the keyboard; the harness also reads which window is in front (yes or no, no titles). No answer, a refusal, or the box still
+# having the keyboard makes the run VOID ("the test aid did not take the keyboard away"), never a FAIL.
 param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Out,
       [Parameter(Mandatory = $true)][ValidateSet("whole", "held", "interrupt", "tray", "old")][string]$Plan,
       [string]$Data = "$env:APPDATA\com.streakboom.duospike",
-      [int]$IdleCapSec = 360, [int]$IdleMarginMs = 10000, [string]$IdleFile = "")
+      [int]$IdleCapSec = 360, [int]$IdleMarginMs = 10000, [string]$IdleFile = "",
+      [string]$StandIn = "")
 $ErrorActionPreference = "Stop"
+if (-not $StandIn) { $StandIn = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "leave-standin.ps1" } # $PSScriptRoot is empty in a default of PowerShell 5.1
 New-Item -ItemType Directory -Force $Out | Out-Null
 $logFile = Join-Path $Out "duo-fadeend-log.txt"
 "" | Set-Content -Encoding utf8 $logFile
@@ -94,6 +103,24 @@ function WaitIdle {
   Note "INFO" ("idle precondition met: {0} ms without input after {1:N0} s of waiting" -f $s.idle, ((Get-Date) - $start).TotalSeconds)
 }
 
+# the test's own stand-in window for "another program"; its handle, and which window is in front (read only)
+$script:standinProc = $null; $script:standinHwnd = $null
+function StartStandIn {
+  $hf = Join-Path $Out "standin-hwnd.txt"; Remove-Item $hf -ErrorAction SilentlyContinue
+  $script:standinProc = Start-Process powershell -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $Out "standin-err.txt") -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$StandIn`"", "-HwndFile", "`"$hf`"")
+  $end = (Get-Date).AddSeconds(20); while (-not (Test-Path $hf) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200 }
+  $v = if (Test-Path $hf) { (Get-Content $hf -TotalCount 1).Trim() } else { "" }
+  if ($v -notmatch '^\d+$') { throw "the stand-in window did not start: the leave cannot be made; not a result" }
+  $script:standinHwnd = $v
+  Note "INFO" "the stand-in window is up (pid $($script:standinProc.Id))"
+}
+function FrontIsStandIn {
+  try {
+    if (-not ("Fadeend.Front" -as [type])) { Add-Type -Namespace Fadeend -Name Front -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();' }
+    if ([int64][Fadeend.Front]::GetForegroundWindow() -eq [int64]$script:standinHwnd) { "yes" } else { "no" }
+  } catch { "unknown" }
+}
+
 # Paws invited and in the group, its canned greeting delivered, the box given the keyboard back; returns when the box last mattered
 function Visit {
   WaitIdle
@@ -111,7 +138,13 @@ function Visit {
   if (-not $c) { throw "no visit: the plan cannot go on" }
   $rel = WaitLine $c.ms '^box hold false' 20000 # the greeting's line and its read beat held the fade; then released
   Start-Sleep -Milliseconds 300
-  $leave = Cmd "boxleave"
+  $leave = Cmd "boxleave:$($script:standinHwnd)"
+  $ans = WaitLine $leave '^boxleave: ' 4000
+  Note "INFO" ("after the leave, the stand-in is the window in front (read by the harness): {0}" -f (FrontIsStandIn))
+  if (-not $ans) { throw "the test aid gave no answer: the leave cannot be judged; not a result" }
+  Note "INFO" "the test aid: $($ans.t)"
+  if ($ans.t -match '^boxleave: (refused|no box)') { throw "the test aid refused the leave: not a result" }
+  if ($ans.t -match 'the box has the keyboard now: yes') { throw "the test aid did not take the keyboard away: not a result" }
   Start-Sleep -Milliseconds 400
   PointerCheck $leave
   $base = if ($rel -and $rel.ms -gt $leave) { $rel.ms } else { $leave }
@@ -143,6 +176,7 @@ $runStart = NowMs
 $p = Start-Process $Exe -PassThru
 Note "INFO" "started pid $($p.Id)"
 try {
+  if ($Plan -ne "old") { StartStandIn }
   Start-Sleep 9
   switch ($Plan) {
     "whole" {
@@ -213,6 +247,7 @@ try {
   Note "VOID" ("a script error ends the run, which is void: {0} (line {1})" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber)
 } finally {
   Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+  if ($script:standinProc) { Stop-Process -Id $script:standinProc.Id -Force -ErrorAction SilentlyContinue }
   Remove-Item Env:STREAKBOOM_DUO, Env:STREAKBOOM_DUO_FAKE, Env:STREAKBOOM_PAWS_CHAT -ErrorAction SilentlyContinue
   Copy-Item (Join-Path $Data "duo-log.txt") (Join-Path $Out "duo-log.txt") -ErrorAction SilentlyContinue
   if ($script:err) { Note "INFO" "done: VOID, a script error ($($script:passes) PASS, $($script:fails) FAIL before it)" }

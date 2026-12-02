@@ -259,6 +259,9 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
                 "hotall" => tray(&app),
                 // T3a test aids: the box gives the keyboard back as on a blur (the native path), and a draft in the box's own field, without a key
                 "boxleave" => { if let Some(w) = app.get_webview_window(BOX_LABEL) { if w.is_visible().unwrap_or(false) { leave_engaged(&app, &w); } } }
+                // the faithful form (T3a's second live check: the plain form calls leave_engaged while the box has the keyboard, and the box stays in front):
+                // the box gives the foreground to the test's own stand-in window, and the native blur path runs as when a person goes to another program
+                l if l.starts_with("boxleave:") => leave_to_standin(&app, &l[9..]),
                 l if l.starts_with("draft:") => { let _ = app.emit_to(BOX_LABEL, "chatbox-dev-draft", l[6..].to_string()); }
                 "pinbox" => chatbox_pin(true), // the pin without a click: the person's own windows may take the focus while a script runs
                 "unpinbox" => chatbox_pin(false),
@@ -1567,6 +1570,47 @@ fn hide_box(win: &tauri::WebviewWindow) {
     }
 }
 static PREV_FRONT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// T3a test aid (`boxleave:<hwnd>`, the developer command file, experiment only): a person leaving the box for another program, without a key or a click.
+/// The harness opens a small window of its own in another process (window class `StreakboomLeaveStandIn`) and passes its handle; the box, which has the
+/// foreground and so may give it, gives it to that window, and the box's own blur event runs the native path. Any other window is refused, so only the test's
+/// stand-in is ever activated. The result is logged as yes or no, never a title.
+const STANDIN_CLASS: &str = "StreakboomLeaveStandIn";
+fn leave_to_standin(app: &AppHandle, arg: &str) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            System::Threading::GetCurrentProcessId,
+            UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, IsWindowVisible, SetForegroundWindow},
+        };
+        let yn = |b: bool| if b { "yes" } else { "no" };
+        let Ok(n) = arg.trim().parse::<isize>() else { log(app, "boxleave: refused, not a window handle"); return };
+        let h = n as windows_sys::Win32::Foundation::HWND;
+        // SAFETY: plain calls with a window handle and a buffer of ours; a handle that is not a window makes them fail, which is checked
+        let standin = unsafe {
+            let mut buf = [0u16; 64];
+            let len = GetClassNameW(h, buf.as_mut_ptr(), buf.len() as i32);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, &mut pid);
+            IsWindow(h) != 0 && IsWindowVisible(h) != 0 && len > 0 && String::from_utf16_lossy(&buf[..len as usize]) == STANDIN_CLASS
+                && pid != 0 && pid != GetCurrentProcessId()
+        };
+        if !standin { log(app, "boxleave: refused, not the test's stand-in window"); return; }
+        let Some(win) = app.get_webview_window(BOX_LABEL) else { log(app, "boxleave: no box"); return };
+        let had = has_keyboard(&win);
+        unsafe { SetForegroundWindow(h); }
+        let mut took = false;
+        for _ in 0..50 {
+            if unsafe { GetForegroundWindow() } == h { took = true; break; }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(300)); // the box's blur event runs on the main thread
+        log(app, &format!("boxleave: the box had the keyboard before: {}; the stand-in took the foreground: {}; the box has the keyboard now: {}",
+            yn(had), yn(took), yn(has_keyboard(&win))));
+    }
+    #[cfg(not(windows))]
+    { let _ = (app, arg); }
+}
 
 /// The box loses the keyboard or the pointer has left it: it looks the same, lets the mouse through (pinned, the default), or goes off the screen (not pinned).
 /// If it is still the window in front, it is shown again without the focus so that the keyboard goes back to the program the person was in.
