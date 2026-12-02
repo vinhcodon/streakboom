@@ -1122,6 +1122,7 @@ const BLUR_TOGGLE_MS: u64 = 900; // a tray click this soon after a blur-hide is 
 // keyboard). Pinned (the default) keeps the ambient window between messages; unpinned, the page hides it when no message is alive.
 static BOX_PINNED: AtomicBool = AtomicBool::new(false); // pinned: the box never fades away (`/pin`); not pinned (the default): it fades after the person has been elsewhere for a while
 // T3a: the clock of the automatic fade (`fade.rs`): since when nothing has made the box matter, and the completion the pet page is asked about
+static WAS_WHOLE: AtomicBool = AtomicBool::new(true); // the box was whole at the last look (for the log of the live check)
 static FADE: Mutex<crate::fade::FadeClock> = Mutex::new(crate::fade::FadeClock { idle_since: 0, round: 0, asked: None, held: false, held_seq: 0 });
 /// The box matters again (a show, a new line, the pin, a close): the fade is called off, and a question already asked about a completion is void.
 fn fade_reset() { FADE.lock().unwrap().reset(); }
@@ -1466,7 +1467,7 @@ fn spawn_hover(app: AppHandle) {
         loop {
             std::thread::sleep(Duration::from_millis(100));
             let Some(win) = app.get_webview_window(BOX_LABEL) else { continue };
-            if !win.is_visible().unwrap_or(false) { inside_since = None; outside_since = None; fade_reset(); continue; }
+            if !win.is_visible().unwrap_or(false) { inside_since = None; outside_since = None; fade_reset(); WAS_WHOLE.store(true, Ordering::SeqCst); continue; }
             let (Some((px, py)), Ok(pos), Ok(size)) = (cursor_pos(), win.outer_position(), win.outer_size()) else { continue };
             let m = (HOVER_MARGIN * scale(&app)).round() as i32;
             let inside = px >= pos.x - m && px <= pos.x + size.width as i32 + m && py >= pos.y + (BOX_FADE_HEAD * scale(&app)).round() as i32 - m && py <= pos.y + size.height as i32 + m;
@@ -1481,6 +1482,9 @@ fn spawn_hover(app: AppHandle) {
             // T3a: the clock decides (`fade.rs`); at a completed fade the pet page, which owns the pending work and the visit, is asked, and only its answer for that
             // completion ends the visit (`chatbox_end`): activity, a show or held work meanwhile voids the question (rows 16 to 19)
             let t = FADE.lock().unwrap().tick(matters, crate::fade::HOLD_ACTS_ON_FADE, now);
+            // the evidence of the live check (T3a): when the fade begins and when it is called off, from the change of the opacity the page is told
+            let whole = t.permille >= 1000;
+            if WAS_WHOLE.swap(whole, Ordering::SeqCst) != whole { log(&app, if whole { "box fade called off" } else { "box fade begins" }); }
             emit_fade(&app, t.permille);
             if let Some(g) = t.ask { log(&app, &format!("box fade complete: asking the page (completion {g})")); let _ = app.emit_to("main", "chatbox-fade-done", g); }
             if !BOX_ENGAGED.load(Ordering::SeqCst) {
@@ -1655,7 +1659,12 @@ pub fn chatbox_pin(on: bool) { BOX_PINNED.store(on, Ordering::SeqCst); fade_rese
 
 /// T3a: the pet page's report of pending work (P of ADR-0167), numbered; it holds the fade once the hold acts (`fade::HOLD_ACTS_ON_FADE`).
 #[tauri::command]
-pub fn chatbox_hold(held: bool, seq: u64) { FADE.lock().unwrap().report(held, seq); }
+pub fn chatbox_hold(app: AppHandle, held: bool, seq: u64) {
+    let mut f = FADE.lock().unwrap();
+    let before = f.held;
+    f.report(held, seq);
+    if f.held != before { log(&app, &format!("box hold {} (report {seq})", f.held)); } // the evidence of the live check (T3a)
+}
 
 /// T3a: the pet page answers a completed fade with "end" for that completion (row 19): the visit ends once, and only if nothing has called the fade off since.
 #[tauri::command]
