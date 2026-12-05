@@ -24,17 +24,20 @@
 # (the harness is not trustworthy: A4 stays open with that reason); 2 VOID (a script error, the idle precondition not met, the field not given the foreground,
 # the window in front not the test's or the program's).
 #
-# -Dry: offline, for the dry run only. No program is started and no key is sent: each letter is posted to the field as its own message (WM_CHAR), the "bubble"
-# is a second form of the harness, the "box" a plain field in another process (a4-fakebox.ps1, read with WM_GETTEXT: .NET's UI Automation does not read a plain
-# Win32 field without its client-side providers; the real box is read with UI Automation, checked once in the live run against a draft the program put in), and
-# the window in front is the harness's by fiat. -Fault makes a dry run go wrong on purpose.
+# -Dry: offline, for the dry run only. The control flow is the live one; only these primitives differ: no key is sent (each letter is posted to the field
+# as its own message, or set through UI Automation in the box), the window in front is the one the stage expects by fiat (never taken), and the program is
+# a4-fakeprogram.ps1, a process of its own that reads the same command file, writes the same log lines and shows a "bubble" and a "box" window (WPF, read with
+# UI Automation as the real box is). -Fault makes a dry run go wrong on purpose. What stays live-only: SendInput, SetForegroundWindow and reading the real window in
+# front, the idle reading, the input-method reading, the real program's windows and lines.
 param([string]$Exe = "", [Parameter(Mandatory = $true)][string]$Out,
       [string]$Data = "$env:APPDATA\com.streakboom.duospike",
       [string]$Stages = "1,2,3", [int]$Trials1 = 20, [int]$Diag = 5, [int]$Trials2 = 20, [int]$Trials3 = 20, [int]$KeyMs = 70, [int]$Seed = 0,
       [int]$IdleCapSec = 360, [int]$IdleMarginMs = 10000, [string]$IdleFile = "",
-      [switch]$Dry, [ValidateSet("", "dropdouble", "fgother", "bubbleloss", "spont", "boxloss")][string]$Fault = "", [string]$FakeBox = "")
+      [int]$StartWaitSec = 9,
+      [switch]$Dry, [ValidateSet("", "dropdouble", "fgother", "bubbleloss", "spont", "boxloss", "deaf", "nobubble", "noentry", "badread", "spontline", "stuckbubble")][string]$Fault = "", [string]$FakeProgram = "")
 $ErrorActionPreference = "Stop"
-if ($Dry -and -not $FakeBox) { $FakeBox = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "a4-fakebox.ps1" } # $PSScriptRoot is empty in a default of PowerShell 5.1
+if ($Dry -and ($Data -eq "$env:APPDATA\com.streakboom.duospike")) { Write-Host "a dry run needs a scratch -Data folder, never the test data"; exit 2 }
+if ($Dry -and -not $FakeProgram) { $FakeProgram = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "a4-fakeprogram.ps1" } # $PSScriptRoot is empty in a default of PowerShell 5.1
 New-Item -ItemType Directory -Force $Out | Out-Null
 $logFile = Join-Path $Out "a4-log.txt"; "" | Set-Content -Encoding utf8 $logFile
 $csv = Join-Path $Out "a4-trials.csv"; "stage,n,kind,method,sent,whole,missing,extra,first_diff,trigger_key,event_seen,front_moved,counted,note" | Set-Content -Encoding utf8 $csv
@@ -90,10 +93,6 @@ public static class A4 {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, string l);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, StringBuilder l);
-    /// The dry run's box: its field's text (WM_GETTEXT; the real box is read with UI Automation).
-    public static string GetText(IntPtr h) { var b = new StringBuilder(4096); SendMessageW(h, 0x000D, (IntPtr)4096, b); return b.ToString(); }
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
     delegate bool EnumProc(IntPtr h, IntPtr l);
@@ -144,7 +143,7 @@ public static class A4 {
     /// trial stops ("front:program", a finding); anyone else stops it as "front:other" (the run is VOID). At key `trig` (or never, -1) `trigger` runs.
     /// `watch` reports whether the event is visible (a bubble shown); read before every key and for `after` ms after the last one.
     public static A4Result Type(string text, int ms, bool unicode, uint allowed, uint program, int trig, Action trigger, Func<bool> watch, int after,
-                                IntPtr post, int dropAt) {
+                                Action<char> post, int dropAt) {
         timeBeginPeriod(1);
         var r = new A4Result();
         for (int i = 0; i < text.Length; i++) {
@@ -157,7 +156,7 @@ public static class A4 {
                 FakeOtherAtKey = -1;
                 return r;
             }
-            if (post != IntPtr.Zero) { if (i != dropAt) PostMessageW(post, 0x0102, (IntPtr)text[i], IntPtr.Zero); }
+            if (post != null) { if (i != dropAt) post(text[i]); }
             else if (!(unicode ? KeyUnicode(text[i]) : KeyVirtual(text[i]))) { r.Stop = "sendinput"; return r; }
             r.Sent++;
             Thread.Sleep(ms);
@@ -208,7 +207,6 @@ function ImeRunning { if ($Dry) { return "not read (dry run)" }; $n = @(Get-Proc
 
 # ---------------------------------------------------------------- the program's command file and log (as in T3a's harness)
 function Cmd([string]$command) {
-  if ($Dry) { Note "INFO" "dry: would send $command"; return NowMs }
   $f = Join-Path $Data "duo-cmd.txt"; $sent = NowMs
   Set-Content -Path $f -Value $command -Encoding ascii
   $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }
@@ -230,16 +228,16 @@ function Row($stage, $n, $kind, $method, $sent, $cmp, $trig, $seen, $moved, $cou
   Add-Content -Encoding utf8 $csv ("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13}" -f $stage, $n, $kind, $method, $sent, $cmp.whole, $cmp.missing, $cmp.extra, $cmp.first, $trig, $seen, $moved, $counted, ($note -replace ',', ';'))
 }
 
-# the text: lower-case words with doubled letters, a space between them, no Enter; about 110 characters
+# the text: lower-case words with doubled letters, a space between them, no Enter; 109 characters
 $Text = "passive committee balloon coffee bookkeeper address letters glass spoon sheep apple success mississippi hello"
 if ($Seed -eq 0) { $Seed = [int]((NowMs) % 100000) + 1 }
 $rng = [System.Random]::new($Seed)
 $list = @($Stages -split "," | ForEach-Object { [int]$_.Trim() })
 $summary = [ordered]@{}
-$code = 0; $script:proc = $null; $field = $null; $fakeBubble = $null; $script:fakeBoxProc = $null
+$code = 0; $script:proc = $null; $field = $null
 $runStart = NowMs
 $me = [uint32]$PID
-Note "INFO" ("A4 harness; stages {0}; seed {1}; key every {2} ms; {3}" -f ($list -join ","), $Seed, $KeyMs, $(if ($Dry) { "DRY RUN (no key sent, no program started)" } else { "exe sha256 " + (Get-FileHash $Exe -Algorithm SHA256).Hash }))
+Note "INFO" ("A4 harness; stages {0}; seed {1}; key every {2} ms; text of {3} characters; {4}" -f ($list -join ","), $Seed, $KeyMs, $Text.Length, $(if ($Dry) { "DRY RUN (no key sent; the fake program)" } else { "exe sha256 " + (Get-FileHash $Exe -Algorithm SHA256).Hash }))
 Note "INFO" ("a known Vietnamese input method is running: {0}" -f (ImeRunning))
 if ($Dry) { [A4]::FakeFrontPid = $me }
 try {
@@ -254,7 +252,7 @@ try {
     if ([A4]::FrontPid() -ne $me) { VoidErr "Windows did not give the test's own field the foreground; no key was sent" }
   }
   Note "INFO" "the test's own field is up and in front"
-  $postTo = $(if ($Dry) { $field.TH } else { [IntPtr]::Zero })
+  $postTo = $(if ($Dry) { [Action[char]] { param($c) [void][A4]::PostMessageW($field.TH, 0x0102, [IntPtr][int]$c, [IntPtr]::Zero) } } else { $null })
 
   # ---------------- stage 1: the harness alone
   if ($list -contains 1) {
@@ -275,7 +273,7 @@ try {
     $dok = 0
     for ($n = 1; $n -le $Diag; $n++) {
       $field.Clear(); Start-Sleep -Milliseconds 300
-      $r = [A4]::Type("passive", $KeyMs, $false, $me, 0, -1, $null, $null, 300, $postTo, $(if ($Dry -and $Fault -eq "") { -1 } else { -1 }))
+      $r = [A4]::Type("passive", $KeyMs, $false, $me, 0, -1, $null, $null, 300, $postTo, -1)
       if ($r.Stop -eq "front:other") { VoidErr "stage 1 diagnostic ${n}: the window in front was not the test's" }
       Start-Sleep -Milliseconds 300
       $got = $field.Text(); $cmp = Compare-Typed "passive" $got
@@ -290,25 +288,14 @@ try {
 
   # ---------------- the program (stages 2 and 3)
   if ($list -contains 2 -or $list -contains 3) {
-    if ($Dry) {
-      $progPid = $me
-      $fakeBubble = [A4Field]::new("A4 dry bubble", 600, 8, $false)
-      # the dry run's box is a form in another process (UI Automation does not read a window of its own process reliably), as the program's box is
-      $hf = Join-Path $Out "fakebox-hwnd.txt"; Remove-Item $hf -ErrorAction SilentlyContinue
-      $script:fakeBoxProc = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$FakeBox`"", "-HwndFile", "`"$hf`"")
-      $end = (Get-Date).AddSeconds(20); while (-not (Test-Path $hf) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200 }
-      $v = @(if (Test-Path $hf) { (Get-Content $hf -TotalCount 1).Trim() -split ' ' } else { @() })
-      if ($v.Count -ne 2) { VoidErr "the dry run's box did not start" }
-      $fakeBoxH = [IntPtr][int64]$v[0]; $fakeBoxEdit = [IntPtr][int64]$v[1]
-    } else {
-      Remove-Item (Join-Path $Data "duo-log.txt"), (Join-Path $Data "duo.json"), (Join-Path $Data "duo-cmd.txt"), (Join-Path $Data "duo-dump.txt") -ErrorAction SilentlyContinue
-      $env:STREAKBOOM_DUO = "1"; $env:STREAKBOOM_DUO_FAKE = "1"; $env:STREAKBOOM_PAWS_CHAT = "1"
-      $script:proc = Start-Process $Exe -PassThru; $progPid = [uint32]$script:proc.Id
-      Note "INFO" "started the program, pid $progPid"
-      Start-Sleep 9
-      if ([A4]::FrontPid() -ne $me) { [void][A4]::SetForegroundWindow($field.H); Start-Sleep -Milliseconds 400; $field.FocusField() }
-      if ([A4]::FrontPid() -ne $me) { VoidErr "after the program started the test's field could not take the foreground back" }
-    }
+    Remove-Item (Join-Path $Data "duo-log.txt"), (Join-Path $Data "duo.json"), (Join-Path $Data "duo-cmd.txt"), (Join-Path $Data "duo-dump.txt") -ErrorAction SilentlyContinue
+    $env:STREAKBOOM_DUO = "1"; $env:STREAKBOOM_DUO_FAKE = "1"; $env:STREAKBOOM_PAWS_CHAT = "1"
+    $script:proc = if ($Dry) { Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList @("-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", "`"$FakeProgram`"", "-Data", "`"$Data`"", "-Fault", $(if ($Fault) { $Fault } else { "none" })) } else { Start-Process $Exe -PassThru }
+    $progPid = [uint32]$script:proc.Id
+    Note "INFO" "started the program, pid $progPid"
+    Start-Sleep $StartWaitSec
+    if ([A4]::FrontPid() -ne $me) { [void][A4]::SetForegroundWindow($field.H); Start-Sleep -Milliseconds 400; $field.FocusField() }
+    if ([A4]::FrontPid() -ne $me) { VoidErr "after the program started the test's field could not take the foreground back" }
   }
 
   # ---------------- stage 2: Peak's passive bubble over typing in the test's own field
@@ -316,7 +303,7 @@ try {
     Note "STAGE" "2: Peak's passive bubble appearing while the test's own field is typed in"
     $kinds = @(@("bubble") * $Trials2 + @("control") * $Trials2) | Sort-Object { $rng.Next() }
     $tally = @{ bubble = @(0, 0); control = @(0, 0); moved = 0; spont = 0; unseen = 0 }
-    $watch = if ($Dry) { [Func[bool]] { $fakeBubble.IsShown() } } else { [Func[bool]] { [A4]::Visible($progPid, "Streakboom bubble") } }
+    $watch = [Func[bool]] { [A4]::Visible($progPid, "Streakboom bubble") }
     $n = 0
     foreach ($k in $kinds) {
       $n++
@@ -330,16 +317,17 @@ try {
       $trig = -1; $act = $null; $drop = -1
       if ($k -eq "bubble") {
         $trig = $rng.Next(15, 70)
-        $act = if ($Dry) { [Action] { $fakeBubble.ShowNoActivate($true) } } else { [Action] { CmdNoWait "say:peak:A4 check $n" } }
+        $act = [Action] { CmdNoWait "say:peak:A4 check $n" }
         if ($Dry -and $Fault -eq "bubbleloss") { $drop = $trig + 2 }
-      } elseif ($Dry -and $Fault -eq "spont" -and $n -le 4) { $trig = 10; $act = [Action] { $fakeBubble.ShowNoActivate($true) } }
+      } elseif ($Dry -and $Fault -eq "spont" -and $n -le 4) { $trig = 10; $act = [Action] { CmdNoWait "say:peak:by itself" } } # the dry run: a bubble the harness did not count on
       if ($Dry -and $Fault -eq "fgother" -and $n -eq 3) { [A4]::FakeOtherAtKey = 20 }
       $r = [A4]::Type($Text, $KeyMs, $true, $me, $progPid, $trig, $act, $watch, 2500, $postTo, $drop)
       if ($r.Stop -eq "front:other") { VoidErr "stage 2 trial ${n}: the window in front was neither the test's nor the program's; typing stopped" }
-      if ($act -and -not $Dry -and -not (CmdConsumed)) { VoidErr "stage 2 trial ${n}: the program did not read the command" }
+      if ($act -and -not (CmdConsumed)) { VoidErr "stage 2 trial ${n}: the program did not read the command" }
       Start-Sleep -Milliseconds 300
       $got = $field.Text(); $cmp = Compare-Typed $Text $got
-      if ($Dry) { $fakeBubble.ShowNoActivate($false) } else { $end = (Get-Date).AddSeconds(15); while ((& $watch) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200 } }
+      $end = (Get-Date).AddSeconds(15); while ($watch.Invoke() -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200 } # the bubble is gone before the next trial
+      if ($watch.Invoke()) { VoidErr "stage 2 trial ${n}: the bubble did not go within 15 s" }
       $counted = $true; $note = ""
       if ($r.Stop -eq "front:program") { $tally.moved++; $note = "the program's window took the foreground during the trial" }
       if ($k -eq "control" -and $r.Seen) { $counted = $false; $tally.spont++; $note = "a bubble showed by itself: not counted" }
@@ -354,15 +342,14 @@ try {
   # ---------------- stage 3: the program's own input (the box's field) while a line arrives
   if ($list -contains 3) {
     Note "STAGE" "3: the box's own field typed in while a canned reply arrives in the box"
-    if ($Dry) {
-      $boxH = $fakeBoxH; $boxPid = $me
-    } else {
+    if ($true) {
       $t = Cmd "type:@paws"
       $c = WaitLine $t '^entry g=\d+: committed' 10000
       $f = WaitLine $t '^entry g=\d+: (the box shown and focused at the commit|not focused)' 10000
       if (-not $c) { VoidErr "stage 3: Paws did not join (no commit in 10 s)" }
       if (-not $f -or $f.t -match 'not focused') { VoidErr "stage 3: the box was not given the keyboard at the entry" }
       [void](WaitLine $c.ms '^box hold false' 20000); Start-Sleep -Milliseconds 500
+      if ($Dry) { [A4]::FakeFrontPid = $progPid } # the dry run: the program's entry gives the box the foreground, by fiat
       $boxPid = $progPid
       $boxH = [A4]::Find($progPid, "Streakboom chat")
       if ($boxH -eq [IntPtr]::Zero) { VoidErr "stage 3: the box's window was not found" }
@@ -370,7 +357,6 @@ try {
     }
     # the field, read with UI Automation (read only)
     function BoxText {
-      if ($Dry) { return [A4]::GetText($fakeBoxEdit) }
       $root = [System.Windows.Automation.AutomationElement]::FromHandle($boxH)
       $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
       $e = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
@@ -380,33 +366,36 @@ try {
       $vp.Current.Value
     }
     # the reading is checked once before the trials: a draft put in by the program itself must read back exactly (no key)
-    if (-not $Dry) {
-      [void](Cmd "draft:a4 reading check"); Start-Sleep -Milliseconds 500
-      $probe = BoxText
-      if ($probe -ne "a4 reading check") { VoidErr "stage 3: the box's field did not read back the draft the program put in (UI Automation)" }
-      Note "INFO" "stage 3: the box's field reads back a draft put in by the program"
-    }
+    [void](Cmd "draft:a4 reading check"); Start-Sleep -Milliseconds 500
+    $probe = BoxText
+    if ($probe -ne "a4 reading check") { VoidErr "stage 3: the box's field did not read back the draft the program put in (UI Automation)" }
+    Note "INFO" "stage 3: the box's field reads back a draft put in by the program"
     $kinds = @(@("line") * $Trials3 + @("control") * $Trials3) | Sort-Object { $rng.Next() }
     $tally = @{ line = @(0, 0); control = @(0, 0); moved = 0; spont = 0 }
-    $postBox = $(if ($Dry) { $fakeBoxEdit } else { [IntPtr]::Zero })
+    # the dry run's letters go into the fake box through UI Automation (no key); the live run's are keys
+    $postBox = $null
+    if ($Dry) {
+      $boxVP = [System.Windows.Automation.AutomationElement]::FromHandle($boxH).FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+      $postBox = [Action[char]] { param($c) $boxVP.SetValue($boxVP.Current.Value + [string]$c) }
+    }
     $n = 0
     foreach ($k in $kinds) {
       $n++
-      if ($Dry) { [void][A4]::SendMessageW($fakeBoxEdit, 0x000C, [IntPtr]::Zero, "") } else { [void](Cmd "draft:") }
+      [void](Cmd "draft:")
       Start-Sleep -Milliseconds 400
       $t0 = NowMs; $trig = -1; $act = $null; $drop = -1
       if ($k -eq "line") {
         $trig = $rng.Next(15, 70)
-        $act = if ($Dry) { [Action] { } } else { [Action] { CmdNoWait "type:a4 ping $n" } }
+        $act = [Action] { CmdNoWait "type:a4 ping $n" }
         if ($Dry -and $Fault -eq "boxloss") { $drop = $trig + 1 }
       }
       $r = [A4]::Type($Text, $KeyMs, $true, $boxPid, 0, $trig, $act, $null, 300, $postBox, $drop)
       if ($r.Stop -eq "front:other") { VoidErr "stage 3 trial ${n}: the window in front was not the program's; typing stopped" }
-      if ($act -and -not $Dry -and -not (CmdConsumed)) { VoidErr "stage 3 trial ${n}: the program did not read the command" }
+      if ($act -and -not (CmdConsumed)) { VoidErr "stage 3 trial ${n}: the program did not read the command" }
       Start-Sleep -Milliseconds 600
       $got = BoxText; $cmp = Compare-Typed $Text $got
       $counted = $true; $note = ""
-      if (-not $Dry) {
+      if ($true) {
         $arrived = @(Lines | Where-Object { $_.ms -ge $t0 -and $_.t -match '^line ' }).Count
         if ($k -eq "control" -and $arrived -gt 0) { $counted = $false; $tally.spont++; $note = "a line arrived by itself: not counted" }
         if ($k -eq "line" -and $arrived -eq 0) { $counted = $false; $note = "no line arrived during the trial: not counted" }
@@ -417,14 +406,14 @@ try {
     }
     $summary["stage 3"] = ("with a line arriving {0} whole, {1} broken; without {2} whole, {3} broken; not counted: {4} lines that came by themselves" -f $tally.line[0], $tally.line[1], $tally.control[0], $tally.control[1], $tally.spont)
     Note "RESULT" "stage 3: $($summary['stage 3'])"
-    if (-not $Dry) { [void](Cmd "draft:") }
+    [void](Cmd "draft:")
   }
 } catch {
   $m = $_.Exception.Message
   if ($m -like "VOID: *") { $code = 2; Note "VOID" $m.Substring(6) }
   elseif ($m -ne "stop") { $code = 2; Note "VOID" ("script error: " + $m) }
 } finally {
-  if ($field) { $field.Close() }; if ($fakeBubble) { $fakeBubble.Close() }; if ($script:fakeBoxProc) { Stop-Process -Id $script:fakeBoxProc.Id -Force -ErrorAction SilentlyContinue }
+  if ($field) { $field.Close() }
   if ($script:proc) { Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue; Note "INFO" "stopped pid $($script:proc.Id)" }
 }
 foreach ($k in $summary.Keys) { Note "SUMMARY" "${k}: $($summary[$k])" }
