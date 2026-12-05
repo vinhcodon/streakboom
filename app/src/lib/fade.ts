@@ -6,10 +6,12 @@
  *  switched on (here and in `fade.rs`) only after the author has looked. Off, the page still reports P and answers the native side, and the fade behaves as before. */
 export const HOLD_ACTS_ON_FADE = true;
 
-/** The page's pending work, as P of ADR-0167: a message queued; an entry in progress; a pet's turn running (a call not settled, the beats between its lines);
+/** The page's pending work, as P of ADR-0167: a message queued; a message being handled, from its acceptance through every await of its dispatch (the
+ *  presence query, a command, the entry, the charge) until it has settled and its answers are presented (Codex's R2); an entry in progress; a pet's turn running (a call not settled, the beats between its lines);
  *  a line of the group still to be presented or in its read beat; one of Peak's solo lines not yet delivered (presented and read); Peak's solo call. */
 export interface Pending {
   queued: number;
+  dispatching: boolean;
   entering: boolean;
   turns: number;
   chain: number;
@@ -19,7 +21,7 @@ export interface Pending {
 
 /** P is not empty: the fade must not start, and a completed fade must not end the visit (rows 16, 17, 19). */
 export function held(p: Pending): boolean {
-  return p.queued > 0 || p.entering || p.turns > 0 || p.chain > 0 || p.deliveries > 0 || p.thinking;
+  return p.queued > 0 || p.dispatching || p.entering || p.turns > 0 || p.chain > 0 || p.deliveries > 0 || p.thinking;
 }
 
 /** The answer to the native "the fade has completed" (`gen` names that completion): end the visit for that completion, or hold (row 19: the guards are rechecked

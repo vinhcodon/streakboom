@@ -2652,7 +2652,7 @@
   let chainSteps = 0; // T3a: steps of the line chain not finished (a line to present, its read beat): pending work that holds the fade
   /** T3a: the page's pending work (P of ADR-0167), what holds the automatic fade of the box (lib/fade.ts) */
   function fadePending(): FadePending {
-    return { queued: sendQueue.waiting().length, entering: entries.busy(), turns: busy ? 1 : 0, chain: chainSteps, deliveries: deliveries.pending(), thinking: chatPhase === "thinking" };
+    return { queued: sendQueue.waiting().length, dispatching: sendQueue.active(), entering: entries.busy(), turns: busy ? 1 : 0, chain: chainSteps, deliveries: deliveries.pending(), thinking: chatPhase === "thinking" };
   }
   const holdReporter = new HoldReporter((h, seq) => void invoke("chatbox_hold", { held: h, seq }).catch(() => {}));
   const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -3258,6 +3258,7 @@
     routeBoxSend(sendGate, { text, mid, at }, {
       queue: (t) => {
         const how = sendQueue.send(t, Date.now());
+        holdReporter.report(fadeHeld(fadePending())); // T3a (Codex's R2): an accepted message is pending work at once, before its first await; the native clock hears it now
         if (how === "queued") void invoke("duo_log", { line: `queued a message (${sendQueue.waiting().length} waiting)` }).catch(() => {});
       },
       giveBack: (t) => void restorer.give([t]),

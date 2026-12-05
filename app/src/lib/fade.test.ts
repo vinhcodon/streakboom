@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { HOLD_ACTS_ON_FADE, HoldReporter, answerFadeDone, held, type Pending } from "./fade.ts";
+import { SendQueue } from "./send-queue.ts";
 
 const PAGE = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 function slice(from: string, to: string): string {
@@ -16,8 +17,9 @@ function slice(from: string, to: string): string {
 }
 const flush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise<void>((r) => setTimeout(r, 0)); };
 
-const KEYS = ["queued", "entering", "turns", "chain", "deliveries", "thinking"] as const;
-const none: Pending = { queued: 0, entering: false, turns: 0, chain: 0, deliveries: 0, thinking: false };
+const KEYS = ["queued", "dispatching", "entering", "turns", "chain", "deliveries", "thinking"] as const;
+const ALL = 1 << KEYS.length;
+const none: Pending = { queued: 0, dispatching: false, entering: false, turns: 0, chain: 0, deliveries: 0, thinking: false };
 function withBits(bits: number): Pending {
   const p = { ...none };
   KEYS.forEach((k, i) => { if (bits & (1 << i)) (p as Record<string, unknown>)[k] = typeof none[k] === "boolean" ? true : 1; });
@@ -31,8 +33,8 @@ test("the switch is on (after the author has looked: the motion rule), here and 
   assert.ok(rs.includes("pub const TRAY_HIDES_IN_VISIT: bool = true;"));
 });
 
-test("P: each kind of pending work alone holds, every combination holds, and nothing pending does not (64 combinations)", () => {
-  for (let bits = 0; bits < 64; bits++) assert.equal(held(withBits(bits)), bits !== 0, JSON.stringify(withBits(bits)));
+test("P: each kind of pending work alone holds, every combination holds, and nothing pending does not (128 combinations)", () => {
+  for (let bits = 0; bits < ALL; bits++) assert.equal(held(withBits(bits)), bits !== 0, JSON.stringify(withBits(bits)));
 });
 
 test("the answer to a completed fade: end for that completion, or hold only when the hold acts and work is pending", () => {
@@ -53,12 +55,12 @@ test("the reporter says a change once, numbered, and again after forget", () => 
 
 // ---------------------------------------------------------------- the page's own code
 
-test("the page's fadePending reads each pending source (queue, entry, turn, line chain, solo deliveries, solo call), all 64 combinations", () => {
+test("the page's fadePending reads each pending source (queue, the message being handled, entry, turn, line chain, solo deliveries, solo call), all 128 combinations", () => {
   const src = stripTypeScriptTypes(slice("  function fadePending(): FadePending {", "\n  }"));
-  for (let bits = 0; bits < 64; bits++) {
+  for (let bits = 0; bits < ALL; bits++) {
     const b = (i: number) => (bits & (1 << i)) !== 0;
     const fn = new Function("sendQueue", "entries", "busy", "chainSteps", "deliveries", "chatPhase", `${src}; return fadePending();`);
-    const p = fn({ waiting: () => (b(0) ? [{}] : []) }, { busy: () => b(1) }, b(2), b(3) ? 2 : 0, { pending: () => (b(4) ? 1 : 0) }, b(5) ? "thinking" : "compose") as Pending;
+    const p = fn({ waiting: () => (b(0) ? [{}] : []), active: () => b(1) }, { busy: () => b(2) }, b(3), b(4) ? 2 : 0, { pending: () => (b(5) ? 1 : 0) }, b(6) ? "thinking" : "compose") as Pending;
     assert.equal(held(p), bits !== 0, `bits ${bits}`);
   }
 });
@@ -116,4 +118,104 @@ test("the page wires it: the reporter runs on a timer with the page's own P, and
   const duo = readFileSync(new URL("../../src-tauri/src/duo.rs", import.meta.url), "utf8");
   assert.ok(duo.includes("FADE.lock().unwrap().tick(matters, crate::fade::HOLD_ACTS_ON_FADE, now)"), "the watcher runs the tested clock");
   assert.ok(!/hide_box\(&win\);[^\n]*box faded away"\); continue;/.test(duo), "the watcher no longer ends the visit by itself");
+  // Codex's R1: the native handlers pass the guards the clock checks at once (fade.rs tests the clock itself)
+  assert.ok(duo.includes("f.report(held, seq, crate::fade::HOLD_ACTS_ON_FADE)"), "a report taken is activity at once");
+  assert.ok(duo.includes(".end(round, matters, crate::fade::HOLD_ACTS_ON_FADE)"), "the end reads whether the box matters now");
+  assert.ok(duo.includes("let matters = box_matters(inside, &win);"), "the watcher and the end share one reading of what makes the box matter");
+});
+
+// ---------------------------------------------------------------- Codex's R2: the message being handled is P from its acceptance
+
+/** A promise the test releases: an await of the page held open */
+function gate<T = void>() { let open!: (v: T) => void; const p = new Promise<T>((r) => { open = r; }); return { p, open }; }
+
+/** The page's own sendChat, sendChatNow, send queue, fadePending and fade-done listener, run together with their calls stubbed: the duo with canned replies, so
+ *  the dispatch goes through the presence query, the command readers (the entry is one of them), the gate and the charge, then says the canned line. */
+function pageDispatch() {
+  const g = { presence: gate(), command: gate<boolean>(), charge: gate<boolean>() };
+  const log: string[] = [];
+  const reports: [boolean, number][] = [];
+  // sendChatNow as written, up to the end of its canned-reply branch (with the experiment's fake mode the dispatch ends there, after the gate and the charge)
+  const nowSrc = slice("  async function sendChatNow(raw: string) {", '      soloSay(line);\n      return;\n    }') + "\n  }";
+  const queueSrc = slice("  const sendQueue = new SendQueue(", "\n  );");
+  const pendingSrc = slice("  function fadePending(): FadePending {", "\n  }");
+  const chatSrc = slice("  function sendChat(raw: string, mid?: string, at?: number) {", "\n    });\n  }");
+  const listener = slice('cleanups.push(await win.listen<number>("chatbox-fade-done", (e) => {', "\n      }));");
+  const inner = listener.slice(listener.indexOf("(e) => {") + "(e) => {".length, listener.lastIndexOf("}));"));
+  const body = `let lineChain = Promise.resolve(); let busy = false; let chainSteps = 0; let chatPhase = "compose"; let chatUser = ""; let chatReply = ""; let data = { ai: { chat: 0 } };
+    ${stripTypeScriptTypes(nowSrc)}
+    ${stripTypeScriptTypes(queueSrc)}
+    ${stripTypeScriptTypes(pendingSrc)}
+    ${stripTypeScriptTypes(chatSrc)}
+    const fadeDone = (round) => { const e = { payload: round }; ${stripTypeScriptTypes(inner)} };
+    return { sendChat, sendQueue, fadePending, fadeDone };`;
+  const stubs: Record<string, unknown> = {
+    SendQueue,
+    duoOn: true, duoFake: true, pawsMode: "chat", canChat: true, noBrain: false, quiet: false, away: false, ui: {}, duoQuota: {},
+    invoke: (cmd: string, args: { line?: string; round?: number; held?: boolean }) => {
+      if (cmd === "duo_log") log.push(String(args.line)); else log.push(`${cmd} ${args.round ?? ""}`.trim());
+      return Promise.resolve();
+    },
+    refreshPawsOut: () => g.presence.p,
+    outNow: () => ({ peak: true, paws: false }),
+    isDuoCommand: () => false, parseCallMe: () => null, summons: () => [], parseRelay: () => null, addressees: () => ["peak"],
+    talk: { notePerson() {}, gestureFor() {} },
+    syncLog: () => {},
+    tryDuoFromChat: () => g.command.p, tryTalkFromChat: async () => false, tryLeaveFromChat: async () => false, answerDay: () => false,
+    aiGate: () => "ok", soloLineText: () => "", soloSay: () => {}, resetMenuTimer: () => {},
+    soloWork: { begin: () => ({}) }, soloTurn: () => g.charge.p, chargeNotSaved: () => {}, recordAi: (d: unknown) => d, mirrorPeak: () => {},
+    isInvitation: () => false, deliveries: { pending: () => 0, idle: () => Promise.resolve() },
+    entries: { busy: () => false },
+    routeBoxSend: (_gate: unknown, item: { text: string }, h: { queue: (t: string) => void }) => h.queue(item.text), sendGate: {}, restorer: { give() {} },
+    holdReporter: new HoldReporter((h, s) => reports.push([h, s])),
+    fadeHeld: held, answerFadeDone, HOLD_ACTS_ON_FADE: true,
+  };
+  const fn = new Function(...Object.keys(stubs), body);
+  const api = fn(...Object.values(stubs));
+  return { ...api, g, log, reports, isHeld: () => held(api.fadePending()) };
+}
+
+test("R2: a message is P from its acceptance, before its first await, through the presence query, the command readers and the charge, until it settles", async () => {
+  const pg = pageDispatch();
+  pg.sendChat("@paws hi");
+  assert.equal(pg.sendQueue.waiting().length, 0, "the active message has left the waiting list");
+  assert.equal(pg.isHeld(), true, "held at acceptance, before the first await");
+  assert.deepEqual(pg.reports, [[true, 1]], "the native clock hears the hold at once, not at the next 200 ms report");
+  pg.fadeDone(7);
+  assert.ok(!pg.log.includes("chatbox_end 7"), "a completion outstanding while the presence query is held ends nothing");
+  pg.g.presence.open(); await flush();
+  assert.equal(pg.isHeld(), true, "held while a command reader (the entry is one) is awaited");
+  pg.fadeDone(8); assert.ok(!pg.log.includes("chatbox_end 8"));
+  pg.g.command.open(false); await flush();
+  assert.equal(pg.isHeld(), true, "held while the charge is awaited");
+  pg.fadeDone(9); assert.ok(!pg.log.includes("chatbox_end 9"));
+  pg.g.charge.open(true); await flush();
+  assert.equal(pg.isHeld(), false, "settled and presented: P is empty again");
+  pg.fadeDone(10);
+  assert.ok(pg.log.includes("chatbox_end 10"), "only then does a completion end the visit");
+});
+
+test("R2: a dispatch that ends early (a cancelled charge: work moved on) or fails releases P once it settles; FIFO kept; an explicit close gives back only the waiting", async () => {
+  for (const how of ["cancelled", "failed"] as const) {
+    const pg = pageDispatch();
+    pg.sendChat("A");
+    pg.sendChat("B");
+    assert.equal(pg.sendQueue.waiting().length, 1, "B waits behind A (FIFO)");
+    assert.equal(pg.isHeld(), true);
+    const back = pg.sendQueue.takeAll(); // the explicit close gives back what waits; the message being handled is not taken back
+    assert.deepEqual(back, ["B"]);
+    assert.equal(pg.isHeld(), true, "A is still being handled after the close: still P until it settles");
+    pg.g.presence.open(); await flush();
+    pg.g.command.open(false); await flush();
+    if (how === "cancelled") pg.g.charge.open(false); else (pg.g.charge as unknown as { open: (v: unknown) => void }).open(Promise.reject(new Error("charge failed")));
+    await flush();
+    assert.equal(pg.isHeld(), false, `${how}: P is empty once the dispatch settled`);
+    assert.equal(pg.log.filter((l: string) => l.startsWith("dispatch: ")).join("|"), "dispatch: A", "B was given back, never dispatched");
+  }
+});
+
+test("R2: with the experiment off the page does not use the queue: sendChat goes straight to sendChatNow and reports nothing", () => {
+  const chat = slice("  function sendChat(raw: string, mid?: string, at?: number) {", "\n    });\n  }");
+  assert.ok(/if \(!duoOn\) \{ void sendChatNow\(text\); return; \}/.test(chat), "the old path, before any queue or report");
+  assert.ok(chat.indexOf("holdReporter.report") > chat.indexOf("if (!duoOn)"), "the report is only on the experiment's path");
 });

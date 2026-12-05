@@ -1471,15 +1471,13 @@ fn spawn_hover(app: AppHandle) {
             std::thread::sleep(Duration::from_millis(100));
             let Some(win) = app.get_webview_window(BOX_LABEL) else { continue };
             if !win.is_visible().unwrap_or(false) { inside_since = None; outside_since = None; fade_reset(); WAS_WHOLE.store(true, Ordering::SeqCst); continue; }
-            let (Some((px, py)), Ok(pos), Ok(size)) = (cursor_pos(), win.outer_position(), win.outer_size()) else { continue };
-            let m = (HOVER_MARGIN * scale(&app)).round() as i32;
-            let inside = px >= pos.x - m && px <= pos.x + size.width as i32 + m && py >= pos.y + (BOX_FADE_HEAD * scale(&app)).round() as i32 - m && py <= pos.y + size.height as i32 + m;
+            let Some((inside, (px, py), pos, size)) = pointer_on_box(&app, &win) else { continue };
             let now = now_ms();
             // the fade: nothing has made the box matter for a while (the keyboard is elsewhere, the pointer is not on it, no draft, not pinned): it fades slowly and goes
             // the last program in front other than the box: where the keyboard goes back when the box is hidden (the box may have been clicked into, not opened)
             #[cfg(windows)]
             if let Ok(h) = win.hwnd() { let f = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }; if !f.is_null() && f != h.0 as isize as _ { PREV_FRONT.store(f as isize, Ordering::SeqCst); } }
-            let matters = inside || has_keyboard(&win) || !BOX_DRAFT_EMPTY.load(Ordering::SeqCst) || BOX_PINNED.load(Ordering::SeqCst);
+            let matters = box_matters(inside, &win);
             static LAST_MATTERS: AtomicBool = AtomicBool::new(true);
             if LAST_MATTERS.swap(matters, Ordering::SeqCst) != matters { log(&app, &format!("box matters={matters} inside={inside} keyboard={} draft_empty={} pinned={} cursor=({px},{py}) box=({},{} {}x{})", has_keyboard(&win), BOX_DRAFT_EMPTY.load(Ordering::SeqCst), BOX_PINNED.load(Ordering::SeqCst), pos.x, pos.y, size.width, size.height)); }
             // T3a: the clock decides (`fade.rs`); at a completed fade the pet page, which owns the pending work and the visit, is asked, and only its answer for that
@@ -1505,6 +1503,19 @@ fn spawn_hover(app: AppHandle) {
             }
         }
     });
+}
+
+/// Whether the pointer is on the box (with the margin, below its fading head), with the pointer and the window's place; None when either cannot be read.
+fn pointer_on_box(app: &AppHandle, win: &tauri::WebviewWindow) -> Option<(bool, (i32, i32), PhysicalPosition<i32>, tauri::PhysicalSize<u32>)> {
+    let (Some((px, py)), Ok(pos), Ok(size)) = (cursor_pos(), win.outer_position(), win.outer_size()) else { return None };
+    let m = (HOVER_MARGIN * scale(app)).round() as i32;
+    let inside = px >= pos.x - m && px <= pos.x + size.width as i32 + m && py >= pos.y + (BOX_FADE_HEAD * scale(app)).round() as i32 - m && py <= pos.y + size.height as i32 + m;
+    Some((inside, (px, py), pos, size))
+}
+
+/// The box matters: the pointer on it, its keyboard, a draft or the pin (what keeps it from fading).
+fn box_matters(inside: bool, win: &tauri::WebviewWindow) -> bool {
+    inside || has_keyboard(win) || !BOX_DRAFT_EMPTY.load(Ordering::SeqCst) || BOX_PINNED.load(Ordering::SeqCst)
 }
 
 /// The page says how tall the stack is: the window takes that height (within a part of the screen) and stays at the bottom right.
@@ -1706,14 +1717,24 @@ pub fn chatbox_pin(on: bool) { BOX_PINNED.store(on, Ordering::SeqCst); fade_rese
 pub fn chatbox_hold(app: AppHandle, held: bool, seq: u64) {
     let mut f = FADE.lock().unwrap();
     let before = f.held;
-    f.report(held, seq);
+    // with the hold acting, a report taken is activity at once: a hold voids a completion still waiting, a hold or release restarts the 20 s (Codex's R1)
+    f.report(held, seq, crate::fade::HOLD_ACTS_ON_FADE);
     if f.held != before { log(&app, &format!("box hold {} (report {seq})", f.held)); } // the evidence of the live check (T3a)
 }
 
 /// T3a: the pet page answers a completed fade with "end" for that completion (row 19): the visit ends once, and only if nothing has called the fade off since.
 #[tauri::command]
 pub fn chatbox_end(app: AppHandle, round: u64) {
-    if !FADE.lock().unwrap().end(round) { log(&app, &format!("box fade completion {round}: no longer current, nothing ends")); return; }
+    // the guards are read now, when the answer arrives, not at the watcher's next look (Codex's R1): the pointer, the keyboard, a draft, the pin; a box whose
+    // pointer cannot be read counts as mattering (no end on a state not seen; the question is asked again)
+    let matters = match app.get_webview_window(BOX_LABEL) {
+        Some(w) if w.is_visible().unwrap_or(false) => match pointer_on_box(&app, &w) { Some((inside, ..)) => box_matters(inside, &w), None => true },
+        _ => false,
+    };
+    if !FADE.lock().unwrap().end(round, matters, crate::fade::HOLD_ACTS_ON_FADE) {
+        log(&app, &format!("box fade completion {round}: no longer current, or the box matters or work is held now; nothing ends (matters={matters})"));
+        return;
+    }
     let Some(win) = app.get_webview_window(BOX_LABEL) else { return };
     ENTRY.set_now(0);
     let _ = app.emit_to("main", "chatbox-closed", ());

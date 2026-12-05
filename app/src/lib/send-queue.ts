@@ -37,6 +37,10 @@ export class SendQueue {
   /** The messages waiting, oldest first. */
   waiting(): readonly Waiting[] { return this.q; }
 
+  /** A message is being handled: true from its acceptance (set in `send` before any await) until its dispatch has settled and its answers have been presented,
+   *  also while the pump waits for a held invitation's turn. The active message has left `waiting()`, so this is how pending work sees it (T3a, Codex's R2). */
+  active(): boolean { return this.running; }
+
   /** A message from the person: handled now if nothing is being handled (and, for an invitation, no solo line is being delivered), else it waits behind the
    *  others. */
   send(text: string, now: number): "now" | "queued" {

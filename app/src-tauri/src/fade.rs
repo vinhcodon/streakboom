@@ -61,17 +61,26 @@ impl FadeClock {
         }
     }
 
-    /// The page answers "end" for completion `round`: true (end the visit now) only if that completion is still the one waiting; at most once.
-    pub fn end(&mut self, round: u64) -> bool {
+    /// The page answers "end" for completion `round`: true (end the visit now) only if that completion is still the one waiting, nothing holds the fade at this
+    /// moment and the box does not matter now (`matters`, read by the caller when the answer arrives); at most once. The guards are rechecked here, not left to
+    /// the next look of the watcher (Codex's R1 on T3a): an answer that finds the box mattering or the work held voids the completion and ends nothing.
+    pub fn end(&mut self, round: u64, matters: bool, hold_acts: bool) -> bool {
+        if matters || (hold_acts && self.held) { self.reset(); return false; }
         match self.asked {
             Some((g, _)) if g == round => { self.asked = None; self.round += 1; self.idle_since = 0; true }
             _ => false,
         }
     }
 
-    /// The page's report of pending work; an older report than the last one taken is ignored.
-    pub fn report(&mut self, held: bool, seq: u64) {
-        if seq > self.held_seq { self.held_seq = seq; self.held = held; }
+    /// The page's report of pending work; an older report than the last one taken is ignored. With the hold acting, a report taken is activity at once (Codex's
+    /// R1 on T3a): a hold voids a completion still waiting for its answer, and a hold or its release restarts the 20 s from the next look, also when both
+    /// arrive between two looks of the watcher. True when the report was taken.
+    pub fn report(&mut self, held: bool, seq: u64, hold_acts: bool) -> bool {
+        if seq <= self.held_seq { return false; }
+        self.held_seq = seq;
+        self.held = held;
+        if hold_acts { self.reset(); }
+        true
     }
 }
 
@@ -108,18 +117,18 @@ mod tests {
         assert_eq!(asks[0], 1_000 + 24_000);
         assert_eq!(asks[1], 1_000 + 25_000, "asked again a second later while unanswered");
         assert!(ticks.iter().all(|(_, k)| k.ask.is_none() || k.permille == 0));
-        assert!(c.end(0));
-        assert!(!c.end(0), "at most one end per completion");
+        assert!(c.end(0, false, true));
+        assert!(!c.end(0, false, true), "at most one end per completion");
     }
 
     #[test]
     fn the_hold_keeps_the_box_whole_and_the_20_s_start_again_from_zero_after_it() {
         let mut c = FadeClock::default();
         run(&mut c, 0, 15_000, false, true);
-        c.report(true, 1);
+        c.report(true, 1, true);
         let held = run(&mut c, 15_100, 60_000, false, true);
         assert!(held.iter().all(|(_, k)| k.permille == 1000 && k.ask.is_none()), "no fade while P");
-        c.report(false, 2);
+        c.report(false, 2, true);
         let after = run(&mut c, 60_100, 90_000, false, true);
         let first_dim = after.iter().find(|(_, k)| k.permille < 1000).unwrap().0;
         assert_eq!(first_dim, 60_100 + 20_100, "20 s from the release, not from before the hold");
@@ -128,15 +137,15 @@ mod tests {
     #[test]
     fn with_the_hold_not_acting_a_report_changes_nothing() {
         let (mut a, mut b) = (FadeClock::default(), FadeClock::default());
-        b.report(true, 1);
+        assert!(b.report(true, 1, false));
         assert_eq!(run(&mut a, 0, 30_000, false, false), run(&mut b, 0, 30_000, false, false));
     }
 
     #[test]
     fn an_older_report_arriving_late_is_ignored() {
         let mut c = FadeClock::default();
-        c.report(true, 2);
-        c.report(false, 1);
+        assert!(c.report(true, 2, true));
+        assert!(!c.report(false, 1, true));
         assert!(c.held);
     }
 
@@ -145,19 +154,66 @@ mod tests {
         for cause in ["matters", "hold", "reset"] {
             let mut c = FadeClock::default();
             let asked = run(&mut c, 0, 24_100, false, true).into_iter().find_map(|(_, k)| k.ask).unwrap();
-            match cause { "matters" => { c.tick(true, true, 24_200); } "hold" => { c.report(true, 1); c.tick(false, true, 24_200); } _ => c.reset() }
-            assert!(!c.end(asked), "{cause}: the answer to the voided completion ends nothing (row 18)");
+            match cause { "matters" => { c.tick(true, true, 24_200); } "hold" => { c.report(true, 1, true); c.tick(false, true, 24_200); } _ => c.reset() }
+            assert!(!c.end(asked, false, true), "{cause}: the answer to the voided completion ends nothing (row 18)");
             assert_eq!(c.tick(false, true, 24_300).permille, 1000, "{cause}: the box is whole again, the same visit");
         }
     }
 
+    /// Codex's R1, first sequence, in the actual code: a hold taken after the question and before the answer voids the completion at once, with no look of
+    /// the watcher between them; the answer ends nothing and the box is whole at the next look.
+    #[test]
+    fn r1_a_hold_taken_before_the_answer_voids_the_completion_at_once() {
+        let mut c = FadeClock::default();
+        c.tick(false, true, 1_000);
+        let r = c.tick(false, true, 25_000).ask.unwrap();
+        assert!(c.report(true, 1, true));
+        assert!(c.held);
+        assert!(!c.end(r, false, true), "no end while held");
+        assert_eq!(c.tick(false, true, 25_100), Tick { permille: 1000, ask: None });
+        // and with the hold not acting a report changes nothing: the same answer ends the visit, as before T3a
+        let mut d = FadeClock::default();
+        d.tick(false, true, 1_000);
+        let r = d.tick(false, true, 25_000).ask.unwrap();
+        d.report(true, 1, false);
+        assert!(d.end(r, false, false));
+    }
+
+    /// Codex's R1, second sequence: a hold and its release both taken between two looks restart the 20 s from the next look, not from before the hold.
+    #[test]
+    fn r1_a_hold_and_release_between_two_looks_restart_the_20_s() {
+        let mut c = FadeClock::default();
+        c.tick(false, true, 1_000);
+        c.tick(false, true, 19_000);
+        c.report(true, 1, true);
+        c.report(false, 2, true);
+        let t = c.tick(false, true, 22_100);
+        assert_eq!(t.permille, 1000, "whole: the idle time starts again");
+        assert_eq!(c.idle_since, 22_100);
+        let ticks = run(&mut c, 22_200, 50_000, false, true);
+        assert_eq!(ticks.iter().find(|(_, k)| k.permille < 1000).unwrap().0, 22_100 + 20_100);
+    }
+
+    /// The other activity at the completion boundary: an answer that arrives while the box matters (the pointer on it, its keyboard, a draft, the pin, read by
+    /// the caller at that moment) ends nothing and voids the completion, with no look of the watcher between.
+    #[test]
+    fn r1_an_answer_while_the_box_matters_ends_nothing() {
+        let mut c = FadeClock::default();
+        c.tick(false, true, 1_000);
+        let r = c.tick(false, true, 25_000).ask.unwrap();
+        assert!(!c.end(r, true, true));
+        assert!(c.asked.is_none(), "voided");
+        assert!(!c.end(r, false, true), "and an answer repeated afterwards ends nothing either");
+    }
+
     /// Generated orders: every sequence of up to 5 events from {idle 5 s, idle 25 s, activity, hold on, hold off, answer the latest question, answer an older
-    /// question, reset} keeps the invariants: an end only for the completion still waiting (asked and not voided); at most one end per completion; an older or
-    /// voided completion ends nothing; no question while held (with the hold acting) or while the box matters. Whether to answer "end" is the page's recheck
-    /// (fade.test.ts runs the page's own answer).
+    /// question, answer the latest while the box matters, reset} keeps the invariants: an end only for the completion still waiting, never while held (with the
+    /// hold acting), never while the box matters, and never after a reversal since that question (activity, a hold or release taken, a reset); at most one end
+    /// per completion; an older or voided completion ends nothing; no question while held or while the box matters. Whether to answer "end" is the page's
+    /// recheck (fade.test.ts runs the page's own answer).
     #[test]
     fn generated_orders_keep_one_end_per_completion_and_no_question_while_held() {
-        const EV: usize = 8;
+        const EV: usize = 9;
         let mut n = 0u64;
         for len in 1..=5u32 {
             for code in 0..(EV as u64).pow(len) {
@@ -165,6 +221,7 @@ mod tests {
                 let (mut now, mut seq) = (0u64, 0u64);
                 let mut asks: Vec<u64> = vec![];
                 let mut ended: Vec<u64> = vec![];
+                let (mut held_model, mut reversed) = (false, false); // the last report taken; a reversal since the latest question
                 let mut k = code;
                 for _ in 0..len {
                     let e = (k % EV as u64) as usize; k /= EV as u64;
@@ -175,20 +232,26 @@ mod tests {
                             while now < end_at {
                                 now += 100;
                                 let t = c.tick(false, true, now);
-                                if let Some(g) = t.ask { assert!(!c.held, "no question while held"); assert_eq!(t.permille, 0); asks.push(g); }
+                                if let Some(g) = t.ask { assert!(!held_model, "no question while held"); assert_eq!(t.permille, 0); if asks.last() != Some(&g) { reversed = false; } asks.push(g); }
                             }
                         }
-                        2 => { now += 100; let t = c.tick(true, true, now); assert_eq!(t, Tick { permille: 1000, ask: None }); }
-                        3 => { seq += 1; c.report(true, seq); }
-                        4 => { seq += 1; c.report(false, seq); }
+                        2 => { now += 100; let t = c.tick(true, true, now); assert_eq!(t, Tick { permille: 1000, ask: None }); reversed = true; }
+                        3 => { seq += 1; assert!(c.report(true, seq, true)); held_model = true; reversed = true; }
+                        4 => { seq += 1; assert!(c.report(false, seq, true)); held_model = false; reversed = true; }
                         5 => if let Some(&g) = asks.last() {
                             let waiting = c.asked.map(|a| a.0);
-                            let ok = c.end(g);
-                            assert_eq!(ok, waiting == Some(g), "an end exactly for the completion still waiting");
-                            if ok { assert!(!ended.contains(&g), "one end per completion"); ended.push(g); }
+                            let ok = c.end(g, false, true);
+                            assert_eq!(ok, waiting == Some(g) && !held_model, "an end exactly for the completion still waiting, never while held");
+                            if ok {
+                                assert!(!held_model, "no end while held");
+                                assert!(!reversed, "no end after a reversal since the question");
+                                assert!(!ended.contains(&g), "one end per completion"); ended.push(g);
+                            }
+                            reversed = true; // answered (ended, or voided by the guard): the same question is never ended again
                         },
-                        6 => if let Some(&g) = asks.first() { if c.asked.map(|a| a.0) != Some(g) { assert!(!c.end(g), "an older or voided completion ends nothing"); } },
-                        _ => c.reset(),
+                        6 => if let Some(&g) = asks.first() { if c.asked.map(|a| a.0) != Some(g) { assert!(!c.end(g, false, true), "an older or voided completion ends nothing"); } },
+                        7 => if let Some(&g) = asks.last() { assert!(!c.end(g, true, true), "no end while the box matters"); assert!(c.asked.is_none()); reversed = true; },
+                        _ => { c.reset(); reversed = true; }
                     }
                 }
                 n += 1;
