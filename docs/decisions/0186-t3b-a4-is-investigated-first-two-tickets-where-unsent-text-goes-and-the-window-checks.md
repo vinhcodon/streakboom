@@ -1,6 +1,6 @@
 # ADR-0186: T3b: A4 is investigated first, two tickets, where unsent text goes, and how the window rows are checked
 
-- **Status:** accepted on 2026-12-05 for the duo experiment. It authorises the A4 investigation and then the T3b work; no merge, release, key use or art, and it does not start T3c. Adds to ADR-0166, ADR-0167 (the T3b task row, rows 26, 28b, 30a, 31) and ADR-0168 (the A4 gate).
+- **Status:** (amended by ADR-0187, 2026-12-06: the own-input case of the A4 investigation) accepted on 2026-12-05 for the duo experiment. It authorises the A4 investigation and then the T3b work; no merge, release, key use or art, and it does not start T3c. Adds to ADR-0166, ADR-0167 (the T3b task row, rows 26, 28b, 30a, 31) and ADR-0168 (the A4 gate).
 - **Date:** 2026-12-05
 - **Decided by:** Vinh (author): "Giao T3b" on the app session's next-step question, then seven multiple-choice questions, each answered with the recommended option. Recorded by Claude (the app session).
 
