@@ -8,6 +8,7 @@
 #   stealfront  a passive line takes the front;               dropletter  a reply arriving drops the field's last letter;
 #   reopenbox   a press during the end of a visit shows the box again;   nodestroy  the bubble is never destroyed;   strayfront  someone else comes in front while typing
 #   noline      a typed command never brings a reply line (no stimulus);   lateline  the line comes 2.5 s late, after the typing;
+#   nopresent   the reply line is logged but never presented in the bubble (no `shown` line, no change);   latepresent  it is presented 2.5 s late
 #   latepress   a shortcut in the box's hide-out is routed 600 ms late (outside the 0.3 s);   nobox  an invitation commits without showing the box
 param([Parameter(Mandatory = $true)][string]$Data, [string]$Fault = "none", [switch]$Second, [int]$DestroySec = 3)
 $ErrorActionPreference = "Stop"
@@ -96,7 +97,8 @@ function Handle([string]$c) {
     if ($Fault -eq "noline") { return }
     Later $(if ($Fault -eq "lateline") { 2500 } else { 250 }) {
       Log "line peak say to=person Fine, as usual."
-      if ($script:bubble -and $S.panel -eq "chat") { $script:bubbleLine.Text = "Fine, as usual."; if ($Fault -eq "dropletter") { $script:drops = 10 } }
+      $show = { if ($script:bubble -and $S.panel -eq "chat") { $script:bubbleLine.Text = "Fine, as usual."; Log "shown peak 15"; if ($Fault -eq "dropletter") { $script:drops = 10 } } }
+      if ($Fault -eq "latepresent") { Later 2500 $show } elseif ($Fault -ne "nopresent") { & $show }
     }
   }
   elseif ($c -like "say:peak:*") {

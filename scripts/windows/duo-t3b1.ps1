@@ -23,7 +23,8 @@
 # Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
 # precondition or stimulus was not there). Decided BEFORE the run (R2 of #28, Codex X1):
 #   typing    every counted trial with lost, added or changed text is a FAIL (with the reply or without it). A trial counts only if its stimulus is valid: a reply
-#             line must be logged after the first key and before the last (while keys were sent) and the bubble must still show and have the keyboard; a control
+#             line must be logged after the first key and before the last (while keys were sent), PRESENTED in the bubble in time (the program's own `shown peak` line
+#             after it and before the last key, not only the `line peak say` that comes before the presentation), and the bubble must still show and have the keyboard; a control
 #             counts only if no line came by itself. Fewer than -MinValid (default 75% of -Trials) valid trials of either kind: the case is INCONCLUSIVE, a VOID (exit 2),
 #             never a pass.
 #   ending    (row 28b) the box must show before the tray (an open visit), and the shortcut must be routed after the visit ended and within -HideOutMs (300) of
@@ -373,7 +374,7 @@ try {
     $b = Win $BUBBLE
     if (-not (WaitFront $b 3000)) { VoidErr "typing: the bubble input did not take the keyboard" }
     $kinds = @(@("line") * $Trials + @("control") * $Trials) | Sort-Object { $rng.Next() }
-    $tally = @{ line = @(0, 0); control = @(0, 0); spont = 0; noline = 0; late = 0; nosurface = 0 }
+    $tally = @{ line = @(0, 0); control = @(0, 0); spont = 0; noline = 0; late = 0; nosurface = 0; nopresent = 0 }
     if ($MinValid -le 0) { $MinValid = [int][math]::Ceiling(0.75 * $Trials) }
     $n = 0
     foreach ($k in $kinds) {
@@ -401,13 +402,15 @@ try {
       if ($k -eq "line" -and $arrived -eq 0) { $counted = $false; $tally.noline++; $note = "no line arrived: not counted" }
       # the stimulus must have come while keys were being sent: after the trigger key, before the last key (not merely sometime after the trial began)
       if ($k -eq "line" -and $arrived -gt 0 -and -not ($lineLogs | Where-Object { $_.ms -ge $script:trigAt -and $_.ms -le $typedEnd })) { $counted = $false; $tally.late++; $note = "the line was not logged while keys were sent: not counted" }
+      # the line was said before it was presented: the presentation in the bubble (the program's `shown peak` line, after the say line) must also come while keys were sent
+      if ($k -eq "line" -and $counted) { $say = $lineLogs | Where-Object { $_.ms -ge $script:trigAt -and $_.ms -le $typedEnd } | Select-Object -First 1; if (-not (@(LinesAfter $say.ms '^shown peak \d+') | Where-Object { $_.ms -le $typedEnd })) { $counted = $false; $tally.nopresent++; $note = "the line was not presented in the bubble while keys were sent: not counted" } }
       # and the own-input surface must have been there to see it: the bubble still shows and has the keyboard
       if ($k -eq "line" -and $counted -and -not ((Shown $BUBBLE) -and (Front) -eq $b)) { $counted = $false; $tally.nosurface++; $note = "the bubble input was not showing with the keyboard after the line: not counted" }
       if ($counted) { if ($whole) { $tally[$k][0]++ } else { $tally[$k][1]++; Note "FAIL" ("typing trial {0} ({1}): the text was not whole (missing {2}, extra {3}, first difference at {4})" -f $n, $k, [math]::Max(0, $Text.Length - $got.Length), [math]::Max(0, $got.Length - $Text.Length), $i) } }
       Add-Content -Encoding utf8 $csv ("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10}" -f $n, $k, $r.sent, $whole, [math]::Max(0, $Text.Length - $got.Length), [math]::Max(0, $got.Length - $Text.Length), $(if ($whole) { -1 } else { $i }), $trig, $arrived, $counted, (("$note " + $(if ($whole) { "" } else { "got: $got" })).Trim() -replace ',', ';'))
       if ($k -eq "line") { Start-Sleep -Milliseconds 1500 } # the reply settles before the next trial
     }
-    $summary["typing"] = ("with a reply arriving {0} whole, {1} broken; without {2} whole, {3} broken; not counted: {4} lines that came by themselves, {5} trials with no line, {6} lines outside the typing window, {7} without the bubble's keyboard" -f $tally.line[0], $tally.line[1], $tally.control[0], $tally.control[1], $tally.spont, $tally.noline, $tally.late, $tally.nosurface)
+    $summary["typing"] = ("with a reply arriving {0} whole, {1} broken; without {2} whole, {3} broken; not counted: {4} lines that came by themselves, {5} trials with no line, {6} lines outside the typing window, {8} not presented in time, {7} without the bubble's keyboard" -f $tally.line[0], $tally.line[1], $tally.control[0], $tally.control[1], $tally.spont, $tally.noline, $tally.late, $tally.nosurface, $tally.nopresent)
     Note "RESULT" "typing: $($summary['typing'])"
     BubbleEsc
     $validLine = $tally.line[0] + $tally.line[1]; $validControl = $tally.control[0] + $tally.control[1]
