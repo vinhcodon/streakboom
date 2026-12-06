@@ -256,7 +256,7 @@ try {
     # the real shortcut, from the test's own stand-in (another program): Peak's bubble takes the keyboard by the person's press
     StandInFront "before the real shortcut"
     $t = NowMs
-    [void](KeysTo $script:standinH "Ctrl+Alt+P from the stand-in" "hotkey" @(0x11, 0x12, 0x50))
+    if (-not (KeysTo $script:standinH "Ctrl+Alt+P from the stand-in" "hotkey" @(0x11, 0x12, 0x50))) { VoidErr "the stand-in lost the foreground before the real shortcut: no key sent" } # the key goes only while the test's own stand-in is in front
     Check ((Route $t "shortcut") -eq "SoloInput { show_peak: false }") "shortcut (real keys): routed to Peak's solo input"
     Check (WaitShown $BUBBLE $true 3000) "shortcut (real keys): the bubble shows"
     Check (WaitFront (Win $BUBBLE) 3000) "shortcut (real keys): the bubble takes the keyboard from the stand-in"
