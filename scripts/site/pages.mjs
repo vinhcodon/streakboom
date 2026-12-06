@@ -13,8 +13,8 @@ import { DEFAULT_TAGLINE, TAGLINE_KEYS, taglineScript } from "./taglines.mjs";
 import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 
 export const PATHS = {
-  en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/" },
-  vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/" },
+  en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/", story2: "/story/chapter-2/" },
+  vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/", story2: "/vi/story/chapter-2/" },
   ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/" },
   changelog: "/changelog/",
   feed: "/changelog.xml",
@@ -27,10 +27,13 @@ export const LANG_INFO = {
   ja: { short: "JA", name: "日本語", locale: "ja_JP" },
 };
 
-/** The hreflang set of a page that exists in every language: one link per language and x-default (English). */
+/** The hreflang set of a page: one link per language that really has it, and x-default (English). A kind that only some languages have (the second chapter
+ *  of the story: English and Vietnamese) lists only those: never a link or hreflang for a page that does not exist. */
 export function alternatesFor(kind) {
-  return [...LANGS.map((l) => ({ hreflang: l, path: PATHS[l][kind] })), { hreflang: "x-default", path: PATHS.en[kind] }];
+  return [...LANGS.filter((l) => PATHS[l][kind]).map((l) => ({ hreflang: l, path: PATHS[l][kind] })), { hreflang: "x-default", path: PATHS.en[kind] }];
 }
+/** The languages that have a kind of page. */
+export const langsWith = (kind) => LANGS.filter((l) => PATHS[l][kind]);
 
 export const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -89,8 +92,8 @@ ${jsonld.map((o) => `  <script type="application/ld+json">${json(o)}</script>`).
 
 /** The language suggestion (ADR-0067): an inline script that builds a thin strip before the first paint, only for a visitor whose browser's
  *  first language that the site has is not the page's own. Only the pages that have a same-page translation get it. */
-function langSuggest(lang, switchTo) {
-  const targets = Object.fromEntries(LANGS.filter((l) => l !== lang).map((l) => [l, { href: switchTo[l], text: STRINGS[l].ls_text, close: STRINGS[l].ls_close }]));
+function langSuggest(lang, switchTo, only = LANGS) {
+  const targets = Object.fromEntries(only.filter((l) => l !== lang).map((l) => [l, { href: switchTo[l], text: STRINGS[l].ls_text, close: STRINGS[l].ls_close }]));
   return `  <script id="lang-suggest">${inlineScript(lang, targets)}</script>`;
 }
 
@@ -98,7 +101,7 @@ function langSuggest(lang, switchTo) {
 function header({ lang, ctx, switchTo }) {
   const s = (k) => tx(lang, k, ctx);
   const home = PATHS[lang].home;
-  const links = LANGS.filter((l) => l !== lang)
+  const links = LANGS.filter((l) => l !== lang && switchTo[l])
     .map((l) => `<a class="lang" href="${switchTo[l]}" hreflang="${l}" lang="${l}" title="${esc(LANG_INFO[l].name)}" aria-label="${LANG_INFO[l].short} (${esc(LANG_INFO[l].name)})">${LANG_INFO[l].short}</a>`).join("\n      ");
   return `<header class="nav">
     <div class="brandbox">
@@ -126,12 +129,12 @@ function footer({ lang, ctx }) {
   </footer>`;
 }
 
-function htmlDoc({ lang, ctx, switchTo, headArgs, main, script = true, suggest = true }) {
+function htmlDoc({ lang, ctx, switchTo, headArgs, main, script = true, suggest = true, suggestOnly = LANGS }) {
   return `<!doctype html>
 <html lang="${lang}">
 ${head({ lang, ctx, ...headArgs })}
 <body>
-${suggest ? langSuggest(lang, switchTo) : ""}
+${suggest ? langSuggest(lang, switchTo, suggestOnly) : ""}
 
   ${header({ lang, ctx, switchTo })}
 
@@ -396,23 +399,51 @@ ${faqHtml(faqPairs(lang, ctx, HOW_FAQ))}
 }
 
 /** The story of Peak (ADR-0110): the author's text word for word, two voices (the author's plain, Peak's in a soft block), no script. */
-export function storyPage(lang, ctx) {
-  const t = (k) => esc(raw(lang, k, ctx));
-  const blocks = STRINGS[lang].sb_blocks.map((b) => {
+/** The voices of a chapter: the author's in plain text, Peak's in a soft block; a part is a paragraph, a dialogue with labels (q) or lines (lines). */
+function voiceBlocks(blocks) {
+  return blocks.map((b) => {
     const peak = b.who === "Peak";
     const parts = b.parts.map((p) => typeof p === "string" ? `        <p>${esc(p)}</p>`
+      : p.lines ? `        <blockquote><p>${p.lines.map((l) => esc(l)).join("<br>\n")}</p></blockquote>`
       : `        <blockquote><p>${p.q.map(([who, say]) => `<strong>${esc(who)}</strong> ${esc(say)}`).join("<br>\n")}</p></blockquote>`).join("\n");
     return `      <section class="voice ${peak ? "voice-peak" : "voice-author"}">
         <h2 class="voice-name">${peak ? '<img src="/assets/peak-logo.png" width="22" height="22" alt="">' : ""}${esc(b.who)}</h2>
 ${parts}
       </section>`;
   }).join("\n");
+}
+
+/** Chapter 2 of the story (English and Vietnamese): a standalone page under the story's address, linked from the end of Chapter 1 and back. */
+export function storyChapter2Page(lang, ctx) {
+  const t = (k) => esc(raw(lang, k, ctx));
+  const only = langsWith("story2");
+  const main = `
+    <article class="section prose story">
+      <h1>${t("sb2_title")}</h1>
+      <p class="story-scene"><em>${t("sb2_sub")}</em></p>
+      <p class="story-note">${t("sb2_note")}</p>
+${voiceBlocks(STRINGS[lang].sb2_blocks)}
+      <p class="story-next"><a href="${PATHS[lang].story}">${t("sb2_back")}</a></p>
+      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
+    </article>
+`;
+  return htmlDoc({
+    lang, ctx, switchTo: Object.fromEntries(only.map((l) => [l, PATHS[l].story2])), // only the languages that have Chapter 2: no chip for the others
+    headArgs: { path: PATHS[lang].story2, title: raw(lang, "sb2_page_title", ctx), description: raw(lang, "sb2_desc", ctx), alternates: alternatesFor("story2") },
+    main, script: false, suggestOnly: only,
+  });
+}
+
+export function storyPage(lang, ctx) {
+  const t = (k) => esc(raw(lang, k, ctx));
+  const blocks = voiceBlocks(STRINGS[lang].sb_blocks);
+  const next = PATHS[lang].story2 ? `      <p class="story-next"><a href="${PATHS[lang].story2}">${t("sb2_next")}</a></p>\n` : "";
   const main = `
     <article class="section prose story">
       <h1>${t("sb_title")}</h1>
       <p class="story-scene"><em>${t("sb_scene")}</em></p>
 ${blocks}
-      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
+${next}      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
     </article>
 `;
   return htmlDoc({

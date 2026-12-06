@@ -349,3 +349,7 @@ html[data-want="en"] a.lang[hreflang="en"], html[data-want="vi"] a.lang[hreflang
 .consent-strip p { margin: 0; max-width: 52rem; }
 .consent-strip button { font: inherit; min-height: 38px; padding: 4px 14px; border-radius: 10px; border: 1.5px solid var(--gold); background: transparent; color: var(--ink); cursor: pointer; }
 .consent-strip button.yes { background: var(--gold); color: #2a1d05; }
+
+/* The second chapter of the story: a short note under the subtitle, and the link between the chapters */
+.story .story-note { color: var(--muted); font-size: .9rem; margin: 0 0 1.2em; }
+.story .story-next { margin: 1.6em 0 .8em; font-weight: 600; }
