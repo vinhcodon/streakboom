@@ -42,7 +42,7 @@ A change to code is not done until the tests for its pure logic pass, the spec a
 
 ## Style
 
-English in code, comments, commits and public texts; the conversation with the author is in Vietnamese. Commit messages say what and why in one or two plain sentences. Prefer the existing patterns (pure logic in `app/src/lib/*.ts` with a `.test.ts` beside it; Rust in `app/src-tauri/src/`). Do not add a setting for an *amount* of behaviour (charter: few settings).
+English in code, comments, commits and public texts; the conversation with the author is in Vietnamese: every assistant, Claude or Codex, calls Vinh "anh" and itself "em", and between assistants it is "tôi" and "bạn" (messages between assistants, code, commits and GitHub text stay in English). Commit messages say what and why in one or two plain sentences. Prefer the existing patterns (pure logic in `app/src/lib/*.ts` with a `.test.ts` beside it; Rust in `app/src-tauri/src/`). Do not add a setting for an *amount* of behaviour (charter: few settings).
 
 ## Keeping the documents true
 
