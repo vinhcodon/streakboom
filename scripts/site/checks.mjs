@@ -679,6 +679,26 @@ export function check({ ctx, pages, files, out }) {
     }
   }
 
+  // Chapter 3 of the story: English and Vietnamese only. Chapter 2 links on to it at its end, it links back to Chapter 2, hreflang for the two languages and
+  // x-default and nothing else, no language link and no suggestion for a language that has no Chapter 3
+  {
+    const have = ["en", "vi"];
+    for (const l of LANGS) {
+      const ch2 = PATHS[l].story2 && byPath.get(PATHS[l].story2), ch3 = PATHS[l].story3 && byPath.get(PATHS[l].story3);
+      if (have.includes(l)) {
+        if (!ch3) { bad(`${PATHS[l].story3 || "story3 of " + l}: Chapter 3 is missing`); continue; }
+        if (!ch2.html.includes(`<p class="story-next"><a href="${PATHS[l].story3}">`)) bad(`${ch2.path}: Chapter 2 does not link to Chapter 3 at its end`);
+        if (!ch3.html.includes(`<p class="story-next"><a href="${PATHS[l].story2}">`)) bad(`${ch3.path}: Chapter 3 does not link back to Chapter 2`);
+        const hl = [...ch3.html.matchAll(/<link rel="alternate" hreflang="([^"]+)"/g)].map((m) => m[1]).sort().join(",");
+        if (hl !== "en,vi,x-default") bad(`${ch3.path}: hreflang is "${hl}" (en, vi and x-default only)`);
+        if (/hreflang="ja"|lang="ja"|"ja":\{"href"|\/ja\//.test(ch3.html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, ""))) bad(`${ch3.path}: a link or suggestion for Japanese, which has no Chapter 3`);
+      } else {
+        if (PATHS[l].story3) bad(`PATHS: ${l} has a Chapter 3 address but no page`);
+        if (ch2 && /chapter-3/.test(ch2.html)) bad(`${ch2.path}: a link to a Chapter 3 that does not exist in ${l}`);
+      }
+    }
+  }
+
   // 9. the files exist and are not empty
   for (const f of ["sitemap.xml", "robots.txt", "llms.txt", "llms-full.txt"]) if (!files[f] || files[f].length < 50) bad(`${f} is missing or empty`);
   if (!existsSync(join(out, "404.html"))) bad("404.html is missing");

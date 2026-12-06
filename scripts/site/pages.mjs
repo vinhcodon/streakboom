@@ -13,8 +13,8 @@ import { DEFAULT_TAGLINE, TAGLINE_KEYS, taglineScript } from "./taglines.mjs";
 import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 
 export const PATHS = {
-  en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/", story2: "/story/chapter-2/" },
-  vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/", story2: "/vi/story/chapter-2/" },
+  en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/", story2: "/story/chapter-2/", story3: "/story/chapter-3/" },
+  vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/", story2: "/vi/story/chapter-2/", story3: "/vi/story/chapter-3/" },
   ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/" },
   changelog: "/changelog/",
   feed: "/changelog.xml",
@@ -424,12 +424,33 @@ export function storyChapter2Page(lang, ctx) {
       <p class="story-note">${t("sb2_note")}</p>
 ${voiceBlocks(STRINGS[lang].sb2_blocks)}
       <p class="story-next"><a href="${PATHS[lang].story}">${t("sb2_back")}</a></p>
-      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
+${PATHS[lang].story3 ? `      <p class="story-next"><a href="${PATHS[lang].story3}">${t("sb3_next")}</a></p>
+` : ""}      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
     </article>
 `;
   return htmlDoc({
     lang, ctx, switchTo: Object.fromEntries(only.map((l) => [l, PATHS[l].story2])), // only the languages that have Chapter 2: no chip for the others
     headArgs: { path: PATHS[lang].story2, title: raw(lang, "sb2_page_title", ctx), description: raw(lang, "sb2_desc", ctx), alternates: alternatesFor("story2") },
+    main, script: false, suggestOnly: only,
+  });
+}
+
+/** Chapter 3 of the story (English and Vietnamese): a standalone page, linked from the end of Chapter 2 and back. */
+export function storyChapter3Page(lang, ctx) {
+  const t = (k) => esc(raw(lang, k, ctx));
+  const only = langsWith("story3");
+  const main = `
+    <article class="section prose story">
+      <h1>${t("sb3_title")}</h1>
+      <p class="story-scene"><em>${t("sb3_sub")}</em></p>
+${voiceBlocks(STRINGS[lang].sb3_blocks)}
+      <p class="story-next"><a href="${PATHS[lang].story2}">${t("sb3_back")}</a></p>
+      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
+    </article>
+`;
+  return htmlDoc({
+    lang, ctx, switchTo: Object.fromEntries(only.map((l) => [l, PATHS[l].story3])), // only the languages that have Chapter 3: no chip for the others
+    headArgs: { path: PATHS[lang].story3, title: raw(lang, "sb3_page_title", ctx), description: raw(lang, "sb3_desc", ctx), alternates: alternatesFor("story3") },
     main, script: false, suggestOnly: only,
   });
 }

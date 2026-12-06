@@ -209,6 +209,52 @@ export const STRINGS = {
         ]
       }
     ],
+    // Chapter 3 of the story: English and Vietnamese (the Vietnamese is the approved copy of Codex Creative, kept verbatim; the English is an adaptation of it)
+    sb3_title: "Peak, move over",
+    sb3_sub: "Chapter 3 of the story behind Peak",
+    sb3_page_title: "Peak, move over: chapter 3 of the story behind Peak",
+    sb3_desc: "Chapter 3 of the story behind Peak: a small window, a name field and a cat that is sitting exactly where the window wants to grow.",
+    sb3_next: "Chapter 3: Peak, move over",
+    sb3_back: "Chapter 2: Paws drops by",
+    sb3_blocks: [
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "I opened a small window to type my name. Peak was sitting right under the field. I had barely moved the mouse over when it hopped onto the edge of the window next to it.",
+          "The field was too narrow. I dragged the window wider. Its edge ran straight to the spot where Peak had just sat down.",
+          "“Peak, move over a bit.”"
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "I looked at the window. Last time I dodged it. This time it was following me.",
+          {
+            "lines": [
+              "“Are you talking to me or to it?”",
+              "“You.”",
+              "“I’m asking to be sure. It’s here too.”"
+            ]
+          },
+          "I shifted over one step. He dragged it a bit further.",
+          "I shifted back closer, to see what he was going to type that needed so much room."
+        ]
+      },
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "I typed “Vinh”.",
+          "Peak looked at me. I made the window a little narrower."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "In the end the window agreed to move over.",
+          "I said nothing. You don’t tease someone who has only just learned how."
+        ]
+      }
+    ],
     sb_title: "The story behind Peak",
     sb_scene: "2:14 a.m. The screen is still on.",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
@@ -508,6 +554,52 @@ export const STRINGS = {
           "Paws canh con bug rất nghiêm. Con bug trốn kỹ hơn hẳn. Paws bảo thế là canh tốt.",
           "Rồi Paws chào, lùi ra, cúi chào từng cái icon trên màn hình. Mất một lúc. Chủ tôi lại gõ lạch cạch.",
           "Tôi vẫn còn ca ngồi. Ca của tôi không cần ai canh. Giỏi thì không cần."
+        ]
+      }
+    ],
+    // Chapter 3 of the story: Vietnamese (approved copy of Codex Creative, verbatim) and English
+    sb3_title: "Peak, xê ra",
+    sb3_sub: "Chương 3 của câu chuyện đằng sau Peak",
+    sb3_page_title: "Peak, xê ra: chương 3 của câu chuyện đằng sau Peak",
+    sb3_desc: "Chương 3 của câu chuyện đằng sau Peak: một cửa sổ nhỏ, một ô nhập tên và con mèo ngồi đúng chỗ cửa sổ muốn rộng ra.",
+    sb3_next: "Chương 3: Peak, xê ra",
+    sb3_back: "Chương 2: Paws ghé chơi",
+    sb3_blocks: [
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "Tôi mở một cửa sổ nhỏ để điền tên. Peak đang ngồi ngay dưới ô nhập. Tôi vừa rê chuột tới thì nó đã nhảy sang mép cửa sổ bên cạnh.",
+          "Ô nhập hẹp quá. Tôi kéo rộng cửa sổ ra. Mép cửa sổ chạy tới đúng chỗ Peak vừa ngồi xuống.",
+          "— Peak, xê ra tí."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "Tôi nhìn cái cửa sổ. Lần trước tôi tránh nó. Lần này nó đi theo tôi.",
+          {
+            "lines": [
+              "— Anh bảo tôi hay bảo nó?",
+              "— Bảo mày.",
+              "— Tôi hỏi cho chắc. Nó cũng đang ở đây."
+            ]
+          },
+          "Tôi nhích sang một bước. Anh ấy kéo thêm một đoạn nữa.",
+          "Tôi nhích lại gần xem anh ấy định điền cái gì mà cần nhiều chỗ thế."
+        ]
+      },
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "Tôi gõ “Vinh”.",
+          "Peak nhìn tôi. Tôi thu cửa sổ hẹp lại một chút."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "Cuối cùng cái cửa sổ cũng chịu xê.",
+          "Tôi không nói gì. Mới biết làm thì đừng chê."
         ]
       }
     ],
@@ -899,6 +991,6 @@ export const HTML_KEYS = new Set(["hero_lead", "alpha_note", "s1", "s2", "s3", "
 /** The strings the sticker page script needs, besides UI_KEYS (written into that page only). */
 export const STICKER_UI_KEYS = ["st_lines", "st_night", "st_copy_failed", "st_share", "st_search_count", "st_search_none", "st_search_off"];
 /** Keys that exist in English only: the changelog and the 404 page are not translated. */
-export const EN_ONLY = new Set(["sb2_title", "sb2_sub", "sb2_note", "sb2_page_title", "sb2_desc", "sb2_next", "sb2_back", "sb2_blocks", "cl_feed", "cl_page_title", "cl_desc", "cl_title", "cl_intro", "nf_title", "nf_text"]);
+export const EN_ONLY = new Set(["sb2_title", "sb2_sub", "sb2_note", "sb2_page_title", "sb2_desc", "sb2_next", "sb2_back", "sb2_blocks", "sb3_title", "sb3_sub", "sb3_page_title", "sb3_desc", "sb3_next", "sb3_back", "sb3_blocks", "cl_feed", "cl_page_title", "cl_desc", "cl_title", "cl_intro", "nf_title", "nf_text"]);
 /** The keys the page scripts need (share button, copy note, pose labels); the build puts them in each page. */
 export const UI_KEYS = ["share_btn", "link_copied", "tour_pause", "tour_play", "cap_push", "dl_started", ...SCENES.map((s) => `cap_${s.id}`)];
