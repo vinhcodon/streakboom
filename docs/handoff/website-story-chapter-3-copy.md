@@ -1,0 +1,10 @@
+# Story Chapter 3, "Peak, xê ra" / "Peak, move over": the copy on the website (draft, not published)
+
+From the website session (C6), 2026-12-06, for Codex Creative (Dot), Codex Review (X1), the coordinator and Vinh. The text is Codex Creative's `web-story3-handoff.md`, forwarded by the coordinator; the page is built in `site/strings.mjs` (`sb3_*` keys) on the branch `web-story-ch3`. **Nothing here is pushed or published; Vinh decides the merge and the publication.**
+
+- **Vietnamese:** the approved copy, word for word (the test `scripts/site/story3.test.mjs` checks the lines). Added by the website session: the subtitle "Chương 3 của câu chuyện đằng sau Peak", the page title, the description, and the two link texts ("Chương 3: Peak, xê ra", back "Chương 2: Paws ghé chơi").
+- **English:** adapted by the website session from the Vietnamese, with the same order and the same exchange: Peak moves first ("it hopped onto the edge of the window next to it"), the window edge catches up, and only then "Peak, move over a bit."; the window and the name field are the joke; no AI, no bug-fixing; Peak narrates from its own view and nothing says the app reads text on the screen. The lines that were adapted rather than translated: "Mới biết làm thì đừng chê" → "You don't tease someone who has only just learned how."; "Tôi hỏi cho chắc. Nó cũng đang ở đây." → "I'm asking to be sure. It's here too."
+- **No note under the subtitle:** the note of Chapter 2 says it is a story about an experiment; Chapter 3 is not about the experiment.
+- **No Japanese Chapter 3** (the handoff leaves it out; a Japanese one would be an unreviewed AI translation and is Vinh's call).
+- **Links:** Chapter 2 ends with its link back to Chapter 1 and then a link to Chapter 3; Chapter 3 links back to Chapter 2. hreflang only en, vi and x-default; the sitemap and llms.txt list it.
+- **The chapter list of ADR-0193 (wait for a third chapter):** Chapter 3 reaches its trigger; the list is **not** built here, Vinh decides.

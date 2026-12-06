@@ -18,6 +18,7 @@ export function pageList(ctx = null) {
     ...LANGS.map((l) => ({ path: PATHS[l].privacy, alternates: alternatesFor("privacy") })),
     ...LANGS.map((l) => ({ path: PATHS[l].story, alternates: alternatesFor("story") })),
     ...["en", "vi"].map((l) => ({ path: PATHS[l].story2, alternates: alternatesFor("story2") })),
+    ...["en", "vi"].map((l) => ({ path: PATHS[l].story3, alternates: alternatesFor("story3") })),
     { path: PATHS.changelog, alternates: [] },
   ];
 }
@@ -91,6 +92,7 @@ ${FACTS}
 - [Privacy](${ORIGIN}/privacy/): what Streakboom keeps, what it sends and to whom, what Peak notices around it
 - [The story behind Peak](${ORIGIN}/story/): why Peak exists, told by its author Vinh Codon and by Peak (also /vi/story/ and /ja/story/)
 - [Paws drops by](${ORIGIN}/story/chapter-2/): chapter 2 of the story, a scene about an experiment with Paws, Peak's dog; a story, not a feature of the app (also /vi/story/chapter-2/; no Japanese)
+- [Peak, move over](${ORIGIN}/story/chapter-3/): chapter 3 of the story, a small window, a name field and a cat in the way (also /vi/story/chapter-3/; no Japanese)
 - [Changelog](${ORIGIN}/changelog/): release notes of every version
 - [Changelog feed (Atom)](${ORIGIN}${PATHS.feed}): the same notes as a feed, newest first
 

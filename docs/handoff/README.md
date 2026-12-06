@@ -59,6 +59,7 @@ Notes handed **from one session or conversation to another** (a product discussi
 | [`duo-review-request.md`](duo-review-request.md) | the app session, for a reviewer | 2026-11-22 | **a request to review the duo experiment** (the branch `exp/duo-prototype`, six ADRs, the open items, the three questions); nothing is to be changed by the reviewer | Read the notes in `../plans/duo-prototype-notes.md` first |
 | [`website-facebook-page.md`](website-facebook-page.md) | the app session | 2026-11-17 | **handled by the website session (2026-11-17)**: ADR-0134, a link named Facebook in the footer and `sameAs`, no widget; **built, not published**; the Sharing Debugger look (W-3) waits for the publish | The new Facebook Page: a link in the footer, `sameAs`, no widgets, and looking at the share preview in the Sharing Debugger (W-3) |
 | [website-story-chapter-2-copy-changes.md](website-story-chapter-2-copy-changes.md) | the website session | 2026-12-06 | merged and published by Vinh's order (PR #32, 2026-12-06) | What the website session and C4 (Voice) changed in Codex Creative's copy of Story Chapter 2 (V-238) |
+| [website-story-chapter-3-copy.md](website-story-chapter-3-copy.md) | the website session | 2026-12-06 | draft on the branch `web-story-ch3`, awaiting Vinh's look and order (V-240) | Story Chapter 3, "Peak, xê ra": the approved Vietnamese kept verbatim, the English adapted, links and scope |
 
 ## Where the handoff was out of date when received
 
