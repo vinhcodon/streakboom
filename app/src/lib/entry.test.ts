@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ENTRY_DEADLINE_MS, Entries, Membership, Restorer, RestoreInbox, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
+import { DeferredPress, ENTRY_DEADLINE_MS, Entries, onDeferredEvent, Membership, Restorer, RestoreInbox, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
 import { SendQueue } from "./send-queue.ts";
 
 // T2a of ADR-0167 (issue 23), with the return of comment 7235779508. The page's whole continuation is entryTurn, its host is nativeEntryHost and its
@@ -123,7 +123,7 @@ function pageSide(prog: ReturnType<typeof program>, queued: string[] = []) {
     quiet: () => prog.quiet(),
     setGen: (g) => prog.setGen(g),
     endGen: (g) => prog.endGen(g),
-    takeDeferred: () => { const d = deferred; deferred = null; return d; },
+    takeDeferred: (_g) => { const d = deferred; deferred = null; return d; },
     doDeferred: (press) => done.push(press),
     memberStuck: () => stuck.push(1),
     log: () => {},
@@ -461,7 +461,7 @@ test("the page and Rust: both invitation paths re-check the committed visit afte
   assert.ok(!/cancelTalk\(\);/.test(src), "every call names its reason");
   assert.ok(/listen\("chatbox-closed"[\s\S]{0,300}endEntry\("the box was closed"\)/.test(src));
   assert.ok(src.includes('if (e.payload === "paws") endEntry("Paws tucked in");'));
-  assert.ok(/function endEntry\(reason: string\) \{\s*const g = entries\.end\(\);\s*if \(g === null\) return;\s*void invoke\("duo_entry_gen", \{ g: 0 \}\)/.test(src));
+  assert.ok(/function endEntry\(reason: string\) \{\s*deferred\.closed\(\);[^\r\n]*\s*const g = entries\.end\(\);\s*if \(g === null\) return;\s*void invoke\("duo_entry_gen", \{ g: 0 \}\)/.test(src));
   assert.ok(src.includes('show: (g) => void invoke("duo_entry_show", { g })'));
   assert.ok(src.includes('await invoke<string>("duo_membership", { out })'));
   assert.ok(rust.includes("let done = ENTRY.guarded(g, false, || match app.get_webview_window(BOX_LABEL) {"), "the show worker checks the generation under the gate's lock at the effect");
@@ -689,4 +689,96 @@ test("the page wires these: both command tucks use tuckPaws; Quiet disarms and d
   assert.ok(rust.includes('let _ = app.emit_to("main", "duo-entry-focused", serde_json::json!({ "g": g, "ok": ok, "why": why }));'), "and reports the effect's own result");
   assert.ok(rust.includes("if win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win) { return Ok(()); }"), "the effect checks that the box got the keyboard, within a bounded wait");
   assert.ok(rust.includes("pub async fn duo_entry_gen(g: u64)") && rust.includes("pub async fn duo_entry_disarm()"), "the page's end and disarm wait for the lock off the main thread");
+});
+
+// R1 of #28 (Codex X1): a press deferred during an entry is bound to that entry and its outcome. The real Entries, DeferredPress, onDeferredEvent and entryTurn.
+function boundPage(pr: ReturnType<typeof program>, entries: Entries) {
+  const pg = pageSide(pr);
+  const deferred = new DeferredPress();
+  pg.page.takeDeferred = (g) => deferred.take(g);
+  pg.page.settled = (g, o) => deferred.settled(g, o);
+  const routed: string[] = []; const logs: string[] = [];
+  const event = (payload: string) => onDeferredEvent(payload, entries, deferred, { chat: true, log: (l) => logs.push(l), press: (x) => routed.push(x), legacy: (x) => routed.push("legacy " + x) });
+  const close = () => { deferred.closed(); entries.end(); }; // the page's endEntry
+  return { pg, deferred, routed, logs, event, close };
+}
+
+test("R1: an event kept for the entry in progress is routed once, after its commit or failure", async () => {
+  for (const ok of [true, false]) {
+    const pr = program(); pr.boxVisible = true; pr.memberMode = "hold";
+    const entries = new Entries(); const b = boundPage(pr, entries);
+    const run = entryTurn(entries, "@Paws hello", pr.host(), b.pg.page);
+    await ticks();
+    const g = entries.current(); assert.ok(g > 0);
+    assert.equal(b.event("shortcut@" + g), "kept");
+    if (ok) pr.releaseMember(); else { await pr.advance(ENTRY_DEADLINE_MS); await pr.advance(ENTRY_DEADLINE_MS); }
+    assert.equal((await run).outcome, ok ? "committed" : "failed");
+    assert.deepEqual(b.pg.done, ["shortcut"]);
+    assert.deepEqual(b.routed, []); // routed by the entry's own settle, not by the event handler
+  }
+});
+
+test("R1: delivery after an explicit close is dropped, not replayed as a solo press", async () => {
+  const pr = program(); pr.memberMode = "hold";
+  const entries = new Entries(); const b = boundPage(pr, entries);
+  const run = entryTurn(entries, "@Paws hello", pr.host(), b.pg.page);
+  await ticks();
+  const g = entries.current();
+  b.close(); pr.releaseMember(); pr.memberMode = "auto";
+  assert.equal((await run).outcome, "closed");
+  assert.equal(b.event(`shortcut@${g}`), "dropped");
+  assert.deepEqual(b.routed, []);
+  assert.deepEqual(b.pg.done, []);
+});
+
+test("R1: delivery after a normal settle is routed once; a second delivery of the same event is dropped", async () => {
+  const pr = program(); pr.boxVisible = true;
+  const entries = new Entries(); const b = boundPage(pr, entries);
+  assert.equal((await entryTurn(entries, "@Paws hello", pr.host(), b.pg.page)).outcome, "committed");
+  const g = entries.generation;
+  assert.equal(b.event(`double click@${g}`), "replay");
+  assert.deepEqual(b.routed, ["double click"]);
+  assert.equal(b.event(`double click@${g}`), "dropped");
+  assert.deepEqual(b.routed, ["double click"]);
+});
+
+test("R1: a close after a settle also drops a late event of that entry", async () => {
+  const pr = program(); pr.boxVisible = true;
+  const entries = new Entries(); const b = boundPage(pr, entries);
+  await entryTurn(entries, "@Paws hello", pr.host(), b.pg.page);
+  const g = entries.generation;
+  b.close();
+  assert.equal(b.event(`shortcut@${g}`), "dropped");
+  assert.deepEqual(b.routed, []);
+});
+
+test("R1: an event of an older entry arriving while a newer one is in progress is not kept for the newer one", async () => {
+  const pr = program(); pr.boxVisible = true;
+  const entries = new Entries(); const b = boundPage(pr, entries);
+  await entryTurn(entries, "@Paws hello", pr.host(), b.pg.page);
+  const g1 = entries.generation;
+  pr.memberMode = "hold";
+  const run2 = entryTurn(entries, "@Paws again", pr.host(), b.pg.page);
+  await ticks();
+  assert.ok(entries.current() > g1);
+  assert.equal(b.event(`shortcut@${g1}`), "dropped");
+  pr.releaseMember(); pr.memberMode = "auto";
+  await run2;
+  assert.deepEqual(b.routed, []);
+  assert.deepEqual(b.pg.done, []);
+});
+
+test("R1: an event with no entry named is dropped, and a press kept for one entry is never handed to another", () => {
+  const entries = new Entries(); const d = new DeferredPress();
+  assert.equal(d.onEvent("shortcut", entries), "dropped");
+  assert.equal(d.onEvent("shortcut@0", entries), "dropped");
+  assert.deepEqual(DeferredPress.parse("double click@12"), { press: "double click", g: 12 });
+  d.keep("shortcut", 3); assert.equal(d.take(4), null); assert.equal(d.take(3), null); // taken once, whoever asked
+});
+
+test("R1: the page closes its deferred press with every end of an entry, and the native side names the entry", () => {
+  const page = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
+  assert.ok(/function endEntry\(reason: string\) \{\s*deferred\.closed\(\);/.test(page));
+  const rust = readFileSync(new URL("../../src-tauri/src/duo.rs", import.meta.url), "utf8");
+  assert.ok(rust.includes('deferred_payload(p.name(), eg)') && rust.includes('deferred_payload("shortcut", g)'));
 });

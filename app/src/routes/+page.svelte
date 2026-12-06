@@ -21,7 +21,7 @@
   import { Deliveries, placeLine, readBeat, sayAlone, soloLineText, type Placement, type SoloStage } from "$lib/delivery";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
-  import { Entries, Membership, Restorer, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
+  import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
   import type { BoxAction, BoxView } from "$lib/chatbox";
   import type { PetId } from "$lib/duo";
   import { LEAVE_PACE_PX_S, RETRY_SECS, isLeaveCommand, leaveDeadlineMs, mayLeave, nearerEdge } from "$lib/farewell";
@@ -1993,7 +1993,7 @@
     clearTimeout(clickTimer);
     if (quiet || suppressClick) return;
     if (duoOn) {
-      if (entries.pending()) { deferredOpen = "double click"; void invoke("duo_log", { line: "entry: a double click waits for the entry" }).catch(() => {}); return; }
+      if (entries.pending()) { deferred.keep("double click", entries.current()); void invoke("duo_log", { line: "entry: a double click waits for the entry" }).catch(() => {}); return; }
       // T3b1 (row 26): with the group chat a double click is routed natively: Peak's solo input in solo (the native side answers with duo-solo-input), the box in a visit
       if (pawsMode === "chat") { void invoke("duo_press", { press: "double click" }).catch(() => {}); return; }
       void invoke("duo_open_box", { pet: "peak" }); return; // ADR-0145: the chat box takes the keyboard, not the old input above Peak (the older duo modes)
@@ -2476,7 +2476,7 @@
   const entryWaitingIds = new Set<number>(); // the invitation's row shows as waiting until the entry commits (row 2)
   let boxComposing = false; // the box says when a word is being composed (an input method)
   let compositionWaiters: (() => void)[] = [];
-  let deferredOpen: string | null = null; // a double click, the shortcut or a second start during an entry (row 28a): done after its outcome
+  const deferred = new DeferredPress(); // a double click, the shortcut or a second start during an entry (row 28a): done after its outcome, only for that entry (R1 of #28)
   /** Every change of Paws's membership in an entry goes through one ordered chain (R2); the native answer is the truth of the disk write (R4). */
   const membership = new Membership(
     async (out) => { const a = await invoke<string>("duo_membership", { out }).catch(() => "error"); return (a === "changed" || a === "unchanged" ? a : "error") as MemberAnswer; },
@@ -2509,6 +2509,7 @@
   }
   /** A reason that ends the entry in progress, and a committed visit whose words are not sent yet: a close, a clear, the end of a visit, Paws tucked in. */
   function endEntry(reason: string) {
+    deferred.closed(); // a press made before a close is never routed after it
     const g = entries.end();
     if (g === null) return;
     void invoke("duo_entry_gen", { g: 0 }).catch(() => {}); // the native side shows nothing more for it
@@ -2533,7 +2534,8 @@
       setGen: (g) => void invoke("duo_entry_gen", { g }).catch(() => {}),
       endGen: (g) => void invoke("duo_entry_end", { g }).catch(() => {}),
       memberStuck: () => { void refreshPawsOut(); },
-      takeDeferred: () => { const d = deferredOpen; deferredOpen = null; return d; },
+      takeDeferred: (g) => deferred.take(g),
+      settled: (g, outcome) => deferred.settled(g, outcome),
       doDeferred: (press) => {
         if (pawsMode === "chat") { void invoke("duo_press", { press, settled: true }).catch(() => {}); return; } // T3b1: routed after the outcome (a failed entry: solo, never the box)
         if (press === "second-start") void invoke("duo_second_start_resume").catch(() => {}); void invoke("duo_focus_box").catch(() => {});
@@ -3958,12 +3960,12 @@
           if (back.length > 0) { restorer.give(back); void invoke("duo_log", { line: `box closed: a queued invitation and ${back.length - 1} message(s) behind it given back` }).catch(() => {}); }
         }
       }));
-      cleanups.push(await win.listen<string>("duo-open-deferred", (e) => {
-        if (entries.pending()) { deferredOpen = e.payload; void invoke("duo_log", { line: `entry: a ${e.payload} waits for the entry` }).catch(() => {}); }
-        else if (pawsMode === "chat") void invoke("duo_press", { press: e.payload, settled: true }).catch(() => {}); // T3b1: the entry already has its outcome here
-        else if (e.payload === "second-start") void invoke("duo_second_start_resume").catch(() => {});
-        else void invoke("duo_focus_box").catch(() => {});
-      }));
+      cleanups.push(await win.listen<string>("duo-open-deferred", (e) => onDeferredEvent(e.payload, entries, deferred, { // the event names the entry it waited for (`press@g`); an old one is never replayed (R1 of #28)
+        chat: pawsMode === "chat",
+        log: (line) => void invoke("duo_log", { line }).catch(() => {}),
+        press: (press) => void invoke("duo_press", { press, settled: true }).catch(() => {}), // T3b1: that entry has its outcome (not a close) here
+        legacy: (press) => { if (press === "second-start") void invoke("duo_second_start_resume").catch(() => {}); else void invoke("duo_focus_box").catch(() => {}); },
+      })));
       cleanups.push(await win.listen<BoxAction>("chatbox-action", (e) => onBoxAction(e.payload)));
       cleanups.push(await win.listen<string>("duo-solo-input", (e) => soloInput(e.payload))); // T3b1: a press routed to Peak's solo input
       cleanups.push(await win.listen<string>("duo-type", (e) => void sendChat(e.payload))); // developer channel: a message typed without the box

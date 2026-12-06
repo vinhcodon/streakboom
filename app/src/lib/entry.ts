@@ -65,7 +65,60 @@ export class Entries {
   /** An entry is in progress, or its close is still being cleaned up: the page's own cleanup of a visit leaves the unsent text to the entry. */
   busy(): boolean { return this.cur !== 0 || this.closing !== 0; }
   pending(): boolean { return this.cur !== 0; }
+  /** The entry in progress (0: none). */
+  current(): number { return this.cur; }
   get generation(): number { return this.n; }
+}
+
+/** What to do with a press event that arrived: keep it for the entry it waited for, route it now (that entry ended with an outcome other than a close), or drop it. */
+export type DeferredVerdict = "kept" | "replay" | "dropped";
+
+/** A press made during an entry is bound to that entry (its g) and to its outcome (R1 of #28, ADR-0167 decision 2). The native side names the entry in the event
+ *  (`press@g`); an event is replayed only if that very entry reached an outcome that is not a close and nothing has closed the box since. After an explicit close, or
+ *  once a newer entry is in progress, an old event is dropped; a fresh press never comes here (it is routed natively as a solo press). */
+export class DeferredPress {
+  private held: { press: string; g: number } | null = null;
+  private okG = 0; // the last entry that settled with a commit or a failure and has not been closed since
+  /** Native payload `name@g` (g: the entry that was in progress when the press was deferred). */
+  static parse(payload: string): { press: string; g: number } {
+    const i = payload.lastIndexOf("@");
+    const g = i > 0 ? Number(payload.slice(i + 1)) : 0;
+    return { press: i > 0 ? payload.slice(0, i) : payload, g: Number.isInteger(g) && g > 0 ? g : 0 };
+  }
+  keep(press: string, g: number) { if (g > 0) this.held = { press, g }; }
+  /** The event handler: the entry in progress decides. */
+  onEvent(payload: string, entries: Entries): DeferredVerdict {
+    const { press, g } = DeferredPress.parse(payload);
+    if (g === 0) return "dropped";
+    if (entries.current() === g) { this.keep(press, g); return "kept"; }
+    if (entries.current() === 0 && this.okG === g) { this.okG = 0; return "replay"; }
+    return "dropped";
+  }
+  /** The press kept for entry `g`, taken once; one kept for another entry is never handed over. */
+  take(g: number): string | null { const h = this.held; this.held = null; return h && h.g === g ? h.press : null; }
+  /** Entry `g` reached its outcome. */
+  settled(g: number, outcome: EntryResult["outcome"]) { if (outcome === "closed") { if (this.okG === g) this.okG = 0; } else this.okG = g; }
+  /** An explicit close (or the end of a visit): nothing made before it is routed afterwards. */
+  closed() { this.held = null; this.okG = 0; }
+}
+
+/** What the page does with the event `duo-open-deferred` (the real handler of the page's listener; tested with the real Entries and DeferredPress). */
+export interface DeferredIo {
+  chat: boolean;
+  log(line: string): void;
+  /** The group chat: the press is routed natively, as settled (its entry has its outcome). */
+  press(press: string): void;
+  /** The older duo modes: a second start's own effect, then the box focused. */
+  legacy(press: string): void;
+}
+export function onDeferredEvent(payload: string, entries: Entries, d: DeferredPress, io: DeferredIo): DeferredVerdict {
+  const v = d.onEvent(payload, entries);
+  const { press } = DeferredPress.parse(payload);
+  if (v === "kept") io.log(`entry: a ${press} waits for the entry`);
+  else if (v === "dropped") io.log(`entry: a ${press} made for an entry that was closed or is over is dropped`);
+  else if (io.chat) io.press(press);
+  else io.legacy(press);
+  return v;
 }
 
 /** The native answer to a membership change (the Rust command `duo_membership`, truthful about the disk write since T2a R4). */
@@ -342,7 +395,9 @@ export interface EntryPage {
   /** Entry `g` has its outcome: the native side forgets it, only if it is still the one it holds. */
   endGen(g: number): void;
   /** A press that waited for this entry (or null), taken once. */
-  takeDeferred(): string | null;
+  takeDeferred(g: number): string | null;
+  /** The entry's outcome is known (binds a late press event to it; see DeferredPress). */
+  settled?(g: number, outcome: EntryResult["outcome"]): void;
   /** The press done after the outcome: the second start's own effect, then the box focused. */
   doDeferred(press: string): void;
   /** The membership of an ended entry could not be undone: the page shows the presence as the disk has it. */
@@ -372,7 +427,8 @@ export async function entryTurn(entries: Entries, text: string, h: EntryHost, p:
     p.giveBack(p.takeWaiting()); // row 10: no greeting; the other unsent messages go back
     p.log("entry committed in Quiet: no greeting, the waiting messages given back");
   }
-  const press = p.takeDeferred();
+  p.settled?.(t.g, r.outcome);
+  const press = p.takeDeferred(t.g);
   if (press) {
     if (r.outcome === "closed") p.log(`entry: a ${press} made before the close is dropped`); // decision 2
     else p.doDeferred(press);

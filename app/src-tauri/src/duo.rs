@@ -932,6 +932,13 @@ mod tests {
     fn m2() -> Mon { Mon { id: "m2".into(), x: 1920, y: 0, w: 1280, h: 1024 } }
 
     #[test]
+    fn a_deferred_press_names_the_entry_it_waited_for() {
+        // the page binds the press to this entry (`press@g`) and replays it only for that entry (R1 of #28)
+        assert_eq!(deferred_payload("double click", 7), "double click@7");
+        assert_eq!(deferred_payload("second-start", 12), "second-start@12");
+    }
+
+    #[test]
     fn an_entry_effect_is_done_only_for_the_current_armed_entry_and_a_held_worker_cannot_land_after_the_end() {
         // T2a second return: accept now, effect later. A worker that is past its check holds the lock until its effect is done; an end waits for it;
         // a worker that runs after the end is refused.
@@ -1347,7 +1354,10 @@ fn entry_focus_effect(app: &AppHandle) -> Result<(), String> {
     Err(format!("the box did not get the keyboard within 1 s (visible={}, engaged={}, foreground={})",
         win.is_visible().unwrap_or(false), BOX_ENGAGED.load(Ordering::SeqCst), has_keyboard(&win)))
 }
-pub fn entry_pending() -> bool { enabled() && ENTRY.current() != 0 }
+/// The entry in progress (0: none): a deferred press names it (`press@g`), so that the page replays it only for that entry (R1 of #28).
+pub fn entry_gen() -> u64 { if enabled() { ENTRY.current() } else { 0 } }
+/// The payload of `duo-open-deferred`.
+pub fn deferred_payload(press: &str, g: u64) -> String { format!("{press}@{g}") }
 
 /// The page says which entry is in progress (its generation) or that none is (0).
 #[tauri::command]
@@ -1400,7 +1410,8 @@ pub fn duo_focus_box(app: AppHandle) {
 /// The shortcut (ADR-0159): open the box, or give it the keyboard if it is showing; never hide it (Esc, a click elsewhere and the fade do that).
 pub fn chatbox_open(app: &AppHandle) {
     if chat_member() { press(app, crate::press::Press::Shortcut); return; } // T3b1: routed; in solo it opens Peak's solo input, never the box
-    if entry_pending() { log(app, "shortcut during an entry: deferred to the page"); let _ = app.emit_to("main", "duo-open-deferred", "shortcut"); return; }
+    let g = entry_gen();
+    if g != 0 { log(app, "shortcut during an entry: deferred to the page"); let _ = app.emit_to("main", "duo-open-deferred", deferred_payload("shortcut", g)); return; }
     open_box_now(app);
 }
 fn open_box_now(app: &AppHandle) {
@@ -1423,11 +1434,12 @@ pub fn press(app: &AppHandle, p: crate::press::Press) { press_as(app, p, false);
 fn press_as(app: &AppHandle, p: crate::press::Press, settled: bool) {
     use crate::press::Route;
     let peak_visible = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false));
-    let (pending, in_visit) = (entry_pending() && !settled, visit_open(app));
+    let eg = entry_gen(); // read once: the press is deferred for this entry, and names it
+    let (pending, in_visit) = (eg != 0 && !settled, visit_open(app));
     let r = crate::press::route(p, pending, in_visit, peak_visible);
     log(app, &format!("press {}: entry={pending} visit={in_visit} peak_visible={peak_visible} -> {r:?}", p.name()));
     match r {
-        Route::Defer => { let _ = app.emit_to("main", "duo-open-deferred", p.name()); }
+        Route::Defer => { let _ = app.emit_to("main", "duo-open-deferred", deferred_payload(p.name(), eg)); }
         Route::FocusBox => {
             dismiss_tray_flyout();
             if p == crate::press::Press::DoubleClick { duo_open_box(app.clone(), "peak".into()); } else { open_box_now(app); } // a double click keeps ADR-0145's `@Name`

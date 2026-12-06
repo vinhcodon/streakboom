@@ -47,20 +47,21 @@ function dblClickRun(s: { duoOn: boolean; pawsMode: string; pending: boolean; pa
   const calls: string[] = [];
   const src = stripTypeScriptTypes(slice("  function onDblClick() {", "\n  }"));
   const env = {
-    clickTimer: 0, quiet: s.quiet ?? false, suppressClick: false, duoOn: s.duoOn, pawsMode: s.pawsMode, panel: s.panel, deferredOpen: null as string | null,
-    entries: { pending: () => s.pending },
+    clickTimer: 0, quiet: s.quiet ?? false, suppressClick: false, duoOn: s.duoOn, pawsMode: s.pawsMode, panel: s.panel, kept: null as string | null,
+    deferred: { keep: (p: string, g: number) => { env.kept = `${p}@${g}`; } },
+    entries: { pending: () => s.pending, current: () => (s.pending ? 7 : 0) },
     invoke: (cmd: string, args?: Record<string, unknown>) => { calls.push(`${cmd} ${JSON.stringify(args ?? {})}`); return Promise.resolve(); },
     closePanel: () => calls.push("closePanel"), soloOpen: () => calls.push("soloOpen"), clearTimeout: () => {},
   };
   const run = new Function("env", `with (env) { ${src}; onDblClick(); }`);
   run(env);
-  return { calls, deferred: env.deferredOpen };
+  return { calls, deferred: env.kept };
 }
 
 test("the page's double click: with the group chat it asks the native routing (no box, no old input decided here); during an entry it waits; the older duo modes and the experiment off are unchanged", () => {
   assert.deepEqual(dblClickRun({ duoOn: true, pawsMode: "chat", pending: false, panel: null }).calls, ['duo_press {"press":"double click"}']);
   const d = dblClickRun({ duoOn: true, pawsMode: "chat", pending: true, panel: null });
-  assert.equal(d.deferred, "double click");
+  assert.equal(d.deferred, "double click@7"); // kept for the entry in progress (R1 of #28)
   assert.ok(!d.calls.some((c) => c.startsWith("duo_press") || c.startsWith("duo_open_box")));
   assert.deepEqual(dblClickRun({ duoOn: true, pawsMode: "walk", pending: false, panel: null }).calls, ['duo_open_box {"pet":"peak"}']);
   assert.deepEqual(dblClickRun({ duoOn: false, pawsMode: "walk", pending: false, panel: null }).calls, ["soloOpen"]);
@@ -99,7 +100,7 @@ test("a press kept during an entry is routed after the outcome with the group ch
     else assert.deepEqual(calls, [...(press === "second-start" ? ["duo_second_start_resume {}"] : []), "duo_focus_box {}"]);
   }
   // the deferred-open event that arrives after the entry settled is routed the same way
-  assert.ok(slice('      cleanups.push(await win.listen<string>("duo-open-deferred"', "}));").includes('else if (pawsMode === "chat") void invoke("duo_press", { press: e.payload, settled: true })'));
+  assert.ok(slice('      cleanups.push(await win.listen<string>("duo-open-deferred"', "})));").includes('press: (press) => void invoke("duo_press", { press, settled: true })'));
   assert.ok(PAGE.includes('win.listen<string>("duo-solo-input", (e) => soloInput(e.payload))'));
   assert.ok(PAGE.includes("boxAmbientNow(pawsMode, pawsOutNow, entries.busy())"));
 });

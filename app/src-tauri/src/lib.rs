@@ -1955,7 +1955,7 @@ pub fn run() {
             // T3b1: with the group chat a second start is routed (a hidden Peak shown with the system pair in solo, the box focused in a visit, deferred during an entry)
             if duo::chat_member() { duo::press(app, press::Press::SecondStart); return; }
             // T2a (row 28a): while the page enters a group visit, a second start waits for the entry; the page then focuses its box (experiment only)
-            if duo::entry_pending() { let _ = app.emit_to("main", "duo-open-deferred", "second-start"); return; }
+            { let g = duo::entry_gen(); if g != 0 { let _ = app.emit_to("main", "duo-open-deferred", duo::deferred_payload("second-start", g)); return; } }
             second_start_show(app);
         }))
         .plugin(tauri_plugin_opener::init())
