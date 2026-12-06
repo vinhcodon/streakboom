@@ -60,6 +60,16 @@ mod tests {
         assert_eq!(win, other, "windows.rs and macos.rs must have the same pub fn names");
     }
 
+    /// The Mac answers the two senses of activity (M2): an idle time, and a button reading that is either up or down.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mac_reads_the_idle_time_and_the_button() {
+        let idle = super::last_input_idle_ms();
+        assert!(idle.is_some(), "the idle time of the hardware state is always readable on macOS");
+        let b = super::primary_button_raw();
+        assert!(b == 0 || b == i16::MIN, "the button is up (0) or down (negative): {b}");
+    }
+
     #[cfg(windows)]
     #[test]
     fn the_stubs_say_unknown_and_nothing_more() {
