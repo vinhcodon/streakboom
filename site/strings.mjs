@@ -210,34 +210,34 @@ export const STRINGS = {
       }
     ],
     // Chapter 3 of the story: English and Vietnamese (the Vietnamese is the approved copy of Codex Creative, kept verbatim; the English is an adaptation of it)
-    sb3_title: "Peak, move over",
+    sb3_title: "Peak, scoot over",
     sb3_sub: "Chapter 3 of the story behind Peak",
-    sb3_page_title: "Peak, move over: chapter 3 of the story behind Peak",
+    sb3_page_title: "Peak, scoot over: chapter 3 of the story behind Peak",
     sb3_desc: "Chapter 3 of the story behind Peak: a small window, a name field and a cat that is sitting exactly where the window wants to grow.",
-    sb3_next: "Chapter 3: Peak, move over",
+    sb3_next: "Chapter 3: Peak, scoot over",
     sb3_back: "Chapter 2: Paws drops by",
     sb3_blocks: [
       {
         "who": "Vinh Codon",
         "parts": [
-          "I opened a small window to type my name. Peak was sitting right under the field. I had barely moved the mouse over when it hopped onto the edge of the window next to it.",
-          "The field was too narrow. I dragged the window wider. Its edge ran straight to the spot where Peak had just sat down.",
-          "“Peak, move over a bit.”"
+          "I opened a small window to fill in a name. Peak was sitting right under the input field. I had barely moved the mouse over when Peak hopped to the edge of the window next to it.",
+          "The field was too narrow. I dragged the window wider. Its edge ran right up to the spot where Peak had just sat down.",
+          "“Peak, scoot over a bit.”"
         ]
       },
       {
         "who": "Peak",
         "parts": [
-          "I looked at the window. Last time I dodged it. This time it was following me.",
+          "I looked at the window. Last time I dodged it. This time it followed me.",
           {
             "lines": [
-              "“Are you talking to me or to it?”",
+              "“Do you mean me, or it?”",
               "“You.”",
-              "“I’m asking to be sure. It’s here too.”"
+              "“Just checking. It’s here too.”"
             ]
           },
-          "I shifted over one step. He dragged it a bit further.",
-          "I shifted back closer, to see what he was going to type that needed so much room."
+          "I shifted one step. He dragged it a bit further.",
+          "I edged closer. A window this big must be for something long."
         ]
       },
       {
@@ -250,8 +250,8 @@ export const STRINGS = {
       {
         "who": "Peak",
         "parts": [
-          "In the end the window agreed to move over.",
-          "I said nothing. You don’t tease someone who has only just learned how."
+          "At last, the window scooted over.",
+          "I said nothing. The window is still learning to scoot. Beginners get a pass."
         ]
       }
     ],
@@ -579,13 +579,13 @@ export const STRINGS = {
           "Tôi nhìn cái cửa sổ. Lần trước tôi tránh nó. Lần này nó đi theo tôi.",
           {
             "lines": [
-              "— Anh bảo tôi hay bảo nó?",
+              "— Bạn bảo mình hay bảo nó?",
               "— Bảo mày.",
-              "— Tôi hỏi cho chắc. Nó cũng đang ở đây."
+              "— Mình hỏi cho chắc. Nó cũng đang ở đây."
             ]
           },
           "Tôi nhích sang một bước. Anh ấy kéo thêm một đoạn nữa.",
-          "Tôi nhích lại gần xem anh ấy định điền cái gì mà cần nhiều chỗ thế."
+          "Tôi nhích lại gần. Cửa sổ to thế này, chắc phải điền cái gì dài lắm."
         ]
       },
       {
@@ -599,7 +599,7 @@ export const STRINGS = {
         "who": "Peak",
         "parts": [
           "Cuối cùng cái cửa sổ cũng chịu xê.",
-          "Tôi không nói gì. Mới biết làm thì đừng chê."
+          "Tôi không nói gì. Cửa sổ mới tập xê. Mới tập thì đừng chê."
         ]
       }
     ],
