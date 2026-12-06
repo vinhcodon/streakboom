@@ -220,7 +220,7 @@ export const STRINGS = {
       {
         "who": "Vinh Codon",
         "parts": [
-          "I opened a small window to fill in a name. Peak was sitting right under the input field. I had barely moved the mouse over when Peak hopped to the edge of the window next to it.",
+          "I opened a small window to fill in an account name. Peak was sitting right under the input field. I had barely moved the mouse over when Peak hopped to the edge of the window next to it.",
           "The field was too narrow. I dragged the window wider. Its edge ran right up to the spot where Peak had just sat down.",
           "“Peak, scoot over a bit.”"
         ]
@@ -228,29 +228,29 @@ export const STRINGS = {
       {
         "who": "Peak",
         "parts": [
-          "I looked at the window. Last time I dodged it. This time it followed me.",
+          "I looked at the window. Last time I dodged it. This time it followed me. Windows these days have no manners.",
           {
             "lines": [
               "“Do you mean me, or it?”",
               "“You.”",
-              "“Just checking. It’s here too.”"
+              "“Just checking. It’s the one taking up space.”"
             ]
           },
-          "I shifted one step. He dragged it a bit further.",
-          "I edged closer. A window this big must be for something long."
+          "I shifted one step, for form’s sake. He dragged it a bit further. Give a window an inch and it takes a mile.",
+          "I edged closer. A window this big must be for a name with the whole family tree in it."
         ]
       },
       {
         "who": "Vinh Codon",
         "parts": [
-          "I typed “Vinh”.",
-          "Peak looked at me. I made the window a little narrower."
+          "I typed “vinhcodon”. Nine letters.",
+          "Peak looked at me. I quietly made the window narrower."
         ]
       },
       {
         "who": "Peak",
         "parts": [
-          "At last, the window scooted over.",
+          "At last, the window scooted over. I went back to my spot. Still warm.",
           "I said nothing. The window is still learning to scoot. Beginners get a pass."
         ]
       }
@@ -568,7 +568,7 @@ export const STRINGS = {
       {
         "who": "Vinh Codon",
         "parts": [
-          "Tôi mở một cửa sổ nhỏ để điền tên. Peak đang ngồi ngay dưới ô nhập. Tôi vừa rê chuột tới thì nó đã nhảy sang mép cửa sổ bên cạnh.",
+          "Tôi mở một cửa sổ nhỏ để điền tên tài khoản. Peak đang ngồi ngay dưới ô nhập. Tôi vừa rê chuột tới thì nó đã nhảy sang mép cửa sổ bên cạnh.",
           "Ô nhập hẹp quá. Tôi kéo rộng cửa sổ ra. Mép cửa sổ chạy tới đúng chỗ Peak vừa ngồi xuống.",
           "— Peak, xê ra tí."
         ]
@@ -576,29 +576,29 @@ export const STRINGS = {
       {
         "who": "Peak",
         "parts": [
-          "Tôi nhìn cái cửa sổ. Lần trước tôi tránh nó. Lần này nó đi theo tôi.",
+          "Tôi nhìn cái cửa sổ. Lần trước tôi tránh nó. Lần này nó đi theo tôi. Cửa sổ thời nay không biết điều.",
           {
             "lines": [
               "— Bạn bảo mình hay bảo nó?",
               "— Bảo mày.",
-              "— Mình hỏi cho chắc. Nó cũng đang ở đây."
+              "— Mình hỏi cho chắc. Nó mới là đứa lấn chỗ."
             ]
           },
-          "Tôi nhích sang một bước. Anh ấy kéo thêm một đoạn nữa.",
-          "Tôi nhích lại gần. Cửa sổ to thế này, chắc phải điền cái gì dài lắm."
+          "Tôi nhích sang một bước, cho có lệ. Anh ấy kéo thêm một đoạn nữa. Cái cửa sổ được đằng chân lân đằng đầu.",
+          "Tôi nhích lại gần. Cửa sổ to thế này, chắc phải điền tên cả họ nội họ ngoại."
         ]
       },
       {
         "who": "Vinh Codon",
         "parts": [
-          "Tôi gõ “Vinh”.",
-          "Peak nhìn tôi. Tôi thu cửa sổ hẹp lại một chút."
+          "Tôi gõ “vinhcodon”. Chín chữ cái.",
+          "Peak nhìn tôi. Tôi lặng lẽ thu cửa sổ hẹp lại."
         ]
       },
       {
         "who": "Peak",
         "parts": [
-          "Cuối cùng cái cửa sổ cũng chịu xê.",
+          "Cuối cùng cái cửa sổ cũng chịu xê. Tôi về chỗ cũ, vẫn còn ấm.",
           "Tôi không nói gì. Cửa sổ mới tập xê. Mới tập thì đừng chê."
         ]
       }
