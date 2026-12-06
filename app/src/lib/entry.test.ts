@@ -742,6 +742,23 @@ test("R1: delivery after a normal settle is routed once; a second delivery of th
   assert.deepEqual(b.routed, ["double click"]);
 });
 
+test("R1: a press kept and routed at the settle is not routed again by its late event (commit or failure)", async () => {
+  for (const ok of [true, false]) {
+    const pr = program(); pr.boxVisible = ok; pr.memberMode = "hold";
+    const entries = new Entries(); const b = boundPage(pr, entries);
+    const run = entryTurn(entries, "@Paws hello", pr.host(), b.pg.page);
+    await ticks();
+    const g = entries.current();
+    assert.equal(b.event("shortcut@" + g), "kept");
+    if (ok) pr.releaseMember(); else { await pr.advance(ENTRY_DEADLINE_MS); await pr.advance(ENTRY_DEADLINE_MS); }
+    assert.equal((await run).outcome, ok ? "committed" : "failed");
+    assert.deepEqual(b.pg.done, ["shortcut"]); // routed once by the settle
+    assert.equal(b.event("shortcut@" + g), "dropped"); // the same event arriving late
+    assert.deepEqual(b.routed, []);
+    assert.deepEqual(b.pg.done, ["shortcut"]); // 1 route call in all
+  }
+});
+
 test("R1: a close after a settle also drops a late event of that entry", async () => {
   const pr = program(); pr.boxVisible = true;
   const entries = new Entries(); const b = boundPage(pr, entries);

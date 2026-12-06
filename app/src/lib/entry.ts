@@ -95,7 +95,12 @@ export class DeferredPress {
     return "dropped";
   }
   /** The press kept for entry `g`, taken once; one kept for another entry is never handed over. */
-  take(g: number): string | null { const h = this.held; this.held = null; return h && h.g === g ? h.press : null; }
+  take(g: number): string | null {
+    const h = this.held; this.held = null;
+    if (!(h && h.g === g)) return null;
+    if (this.okG === g) this.okG = 0; // one press per entry: the late event of the same entry is not routed again (Codex X1 on 044087c)
+    return h.press;
+  }
   /** Entry `g` reached its outcome. */
   settled(g: number, outcome: EntryResult["outcome"]) { if (outcome === "closed") { if (this.okG === g) this.okG = 0; } else this.okG = g; }
   /** An explicit close (or the end of a visit): nothing made before it is routed afterwards. */
