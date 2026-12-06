@@ -13,11 +13,14 @@ ADR-0132 planned a macOS spike on the author's Apple Silicon Mac after the platf
 3. **The macOS senses call the system through the `objc2` family of crates** (`objc2`, `objc2-app-kit`, `objc2-core-graphics` and their siblings), not the older `cocoa` and `core-graphics` crates. Each sense is still its own decision under ADR-0031 and ADR-0132.
 4. **On macOS a click on the menu bar item opens its menu** (Show / Hide, Settings..., Quiet mode, Quit), the habit of the platform; a left click no longer shows or hides Peak there, Show / Hide does. The right click opens the same menu (seen, not chosen in code). **Windows is unchanged**: the left click shows or hides Peak and the right click opens the menu.
 
+5. **Added the same day (M1), as a multiple choice: "Không hiện".** On macOS Streakboom is a menu bar companion with **no Dock icon** (`ActivationPolicy::Accessory`; the macOS application menu goes with it), Peak and its bubble are on **every Space**, and Peak is **not shown in the Space of a full-screen application** (no `fullScreenAuxiliary`): there it is absent rather than still and quiet as on Windows (AP-08), so no busy sense is needed for full screen on the Mac. It comes back when the person returns to an ordinary Space.
+
 ## Alternatives considered
 - macOS 12, or only the author's own macOS: 12 costs testing for few users; "only mine" leaves no floor to state.
 - A universal build: twice the build and a machine to try it on, for no user yet.
 - `cocoa` and `core-graphics`: older, less maintained, untyped `id` calls.
 - On macOS, keep the left click for show and hide and open the menu on a right click by hand (catch the click, pop the menu): more code against the platform's habit, and not tried.
+- Peak over full-screen applications, still and quiet as on Windows: needs `fullScreenAuxiliary` and a macOS busy sense to know when to be quiet; a video or a presentation would have a cat in it.
 
 ## Consequences
 - `tauri.conf.json` gets `"bundle.macOS.minimumSystemVersion": "13.0"` when a macOS bundle is first made (not in the spike).

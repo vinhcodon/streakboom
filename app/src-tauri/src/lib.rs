@@ -659,6 +659,7 @@ fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
         .shadow(false)
         .visible(false)
         .focusable(false)
+        .visible_on_all_workspaces(true) // macOS: the bubble follows Peak to every Space (nothing on Windows)
         .additional_browser_args(BROWSER_ARGS)
         .build()?;
     Ok(())
@@ -1889,6 +1890,11 @@ pub fn run() {
                 picture_refused: AtomicU32::new(0),
                 picture_retry_at: AtomicU64::new(0),
             });
+
+            // macOS (M1 of docs/platform/macos.md): a companion in the menu bar, not an application in the Dock; Peak and its bubble are on
+            // every Space (`visibleOnAllWorkspaces` of the main window in tauri.conf.json, which does nothing on Windows).
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let win = app.get_webview_window("main").expect("main window");
             let _ = win.set_size(LogicalSize::new(WIN_W, WIN_H));
