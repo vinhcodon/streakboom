@@ -1,0 +1,55 @@
+# Runner of duo-t3b1.ps1 (T3b1, #28): one live run, with the duo test data folder backed up before it and restored after it, checked by a hash of every file.
+# ADR-0190: the run holds the exact live-test lease (-Lease) before anything is started or touched, and releases it only in the `finally`, after the program has
+# stopped and the data is restored with every hash matching, and only if the lease id still matches. If the restore fails, the lock stays and the failure is reported.
+# Needs the coordinator's booked slot and Vinh's go. Hands off the machine for the whole run (about 25 minutes).
+param([Parameter(Mandatory = $true)][string]$Lease, [Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Root,
+      [string]$Data = "$env:APPDATA\com.streakboom.duospike", [string]$LockFile = "", [string]$Cases = "",
+      [string]$Harness = "", [int]$NeedMinutes = 35, [switch]$Dry, [string]$HarnessArgs = "")
+$ErrorActionPreference = "Stop"
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $here "live-lock.ps1")
+if (-not $LockFile) { $LockFile = $script:LiveLockDefault }
+if (-not $Harness) { $Harness = Join-Path $here "duo-t3b1.ps1" }
+if ($Dry -and ($Data -eq "$env:APPDATA\com.streakboom.duospike")) { throw "a dry run needs a scratch -Data folder" }
+$null = Assert-LiveLease $LockFile $Lease $NeedMinutes # before the process check, the backup or any data use
+if (-not $Dry -and (Get-Process streakboom* -ErrorAction SilentlyContinue)) { throw "a streakboom program is running: not run (the lock is kept)" }
+if (-not $Dry -and -not (Test-Path $Exe)) { throw "no build at $Exe (the lock is kept)" }
+if (-not (Test-Path $Data)) { New-Item -ItemType Directory -Force $Data | Out-Null } # absent or empty is a valid start (the program writes its files on a first start); the restore puts it back empty
+if (Test-Path (Join-Path $Root "runner.txt")) { throw "$Root already holds a run: a run never writes over an earlier one (the lock is kept)" }
+New-Item -ItemType Directory -Force $Root | Out-Null
+$bak = Join-Path $Root "backup"
+if (Test-Path $bak) { throw "a backup is already there ($bak): an earlier run was not restored; look before running again (the lock is kept)" }
+function Manifest([string]$dir) { @(Get-ChildItem $dir -Recurse -File | ForEach-Object { "{0} {1}" -f $_.FullName.Substring($dir.Length).TrimStart('\'), (Get-FileHash $_.FullName -Algorithm SHA256).Hash } | Sort-Object) }
+"runner: lease $Lease; build sha256 $(if ($Dry) { 'dry' } else { (Get-FileHash $Exe -Algorithm SHA256).Hash }); harness sha256 $((Get-FileHash $Harness -Algorithm SHA256).Hash)" | Set-Content (Join-Path $Root "runner.txt")
+$before = @(Manifest $Data)
+Copy-Item $Data $bak -Recurse
+if (-not (Test-Path $bak)) { New-Item -ItemType Directory -Force $bak | Out-Null }
+if (@(Manifest $bak).Count -ne $before.Count -or (Compare-Object @(Manifest $bak) @($before))) { Remove-Item $bak -Recurse -Force; throw "the backup does not match the data folder: not run (the lock is kept)" }
+$out = Join-Path $Root "t3b1"
+$extra = @($HarnessArgs -split "," | Where-Object { $_ })
+$caseArg = @(); if ($Cases) { $caseArg = @("-Cases", $Cases) }
+$dryArg = @(); if ($Dry) { $dryArg = @("-Dry") }
+$code = $null; $same = $false; $stopped = $false
+try {
+  $ErrorActionPreference = "Continue" # the harness's own exit code is the result; a line on its error stream must not stop the restore
+  & powershell -NoProfile -ExecutionPolicy Bypass -File $Harness -Exe $Exe -Out $out -Data $Data -Lease $Lease -LockFile $LockFile @caseArg @dryArg @extra *> "$out-console.txt"
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = "Stop"
+} finally {
+  if (-not $Dry) { Get-Process streakboom* -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force -ErrorAction SilentlyContinue }
+  Start-Sleep 1
+  $stopped = $Dry -or -not (Get-Process streakboom* -ErrorAction SilentlyContinue)
+  Get-ChildItem $Data -Force | Remove-Item -Recurse -Force
+  if (@(Get-ChildItem $bak -Force).Count -gt 0) { Copy-Item (Join-Path $bak "*") $Data -Recurse -Force }
+  $after = @(Manifest $Data)
+  $same = $after.Count -eq $before.Count -and -not (Compare-Object @($after) @($before))
+  if ($same) { Remove-Item $bak -Recurse -Force }
+  $released = $false
+  if ($same -and $stopped) { $released = Remove-LiveLease $LockFile $Lease }
+  Add-Content (Join-Path $Root "runner.txt") ("run finished (exit {0}: 0 every case passed, 1 a FAIL, 2 VOID); program stopped: {1}; restored: {2} files, {3}; lock: {4}" -f $code, $stopped, $after.Count, $(if ($same) { "every hash matches" } else { "RESTORE MISMATCH" }), $(if ($released) { "released" } else { "KEPT (report it to the coordinator)" }))
+}
+if (-not $same) { throw "the test data could not be put back exactly; the backup is kept in $bak and the lock is kept" }
+if (-not $stopped) { throw "a streakboom program is still running; the lock is kept" }
+if (-not $released) { throw "the lock was not released (the lease changed or the file is not accessible); report it to the coordinator" }
+"done" | Set-Content (Join-Path $Root "done.txt")
+exit $code

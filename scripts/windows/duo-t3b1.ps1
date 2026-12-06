@@ -1,0 +1,410 @@
+# T3b1 (issue 28; ADR-0166 rows 26 and 27, ADR-0167 decision 4 and rows 26, 28a, 28b, ADR-0186 decisions 6 and 7, ADR-0187, ADR-0168 E3): where a press goes
+# with the group chat, read from the running program, on a RELEASE duo build with canned replies (STREAKBOOM_DUO=1, STREAKBOOM_DUO_FAKE=1), Paws as a chat
+# member (STREAKBOOM_PAWS_CHAT=1), no key. A test-only harness, separate from the product code.
+#
+# Presses go through the developer command file (`press:double click`, `press:shortcut`, `press:tray`, routed as the real ones), except two that are real:
+# a second start (the build started again, a second process that only hands over and ends) and one real box shortcut (Ctrl+Alt+P as keys) sent while the
+# test's own stand-in window is in front, to see Peak's bubble take the keyboard from another program by the person's press. Keys are sent only after reading
+# that the window in front is the one the step allows (the stand-in for the shortcut, Peak's bubble for typing, Esc and clearing); anyone else in front makes
+# the run VOID. No click. Window titles are compared and never written. Judged from the program's own log lines of this run, its windows, and the window in front.
+#
+# Cases, in order (a FAIL is recorded and the run goes on; a VOID stops it):
+#   dblclick    solo: the bubble input opens (not the box), takes the keyboard, a word typed arrives, Esc hides it
+#   shortcut    solo, Peak shown: the bubble input opens; the real shortcut from the stand-in gives it the keyboard
+#   tray        solo: the tray hides Peak and the box stays hidden; the tray again shows it
+#   hidden      solo, Peak hidden by the tray: the shortcut shows Peak and opens the input
+#   asleep      solo, Peak held asleep (test aid): the shortcut's page acts are "wake, open"
+#   second      solo, Peak hidden by the tray: a second start shows it
+#   visit       an invitation enters; with the keyboard given to the stand-in, a double click, the shortcut and a second start each give the box the keyboard
+#   ending      the tray ends the visit; the shortcut right after goes to the bubble and the box does not come back
+#   passive     solo, the stand-in in front: Peak's passive line shows its bubble and the stand-in keeps the keyboard (E3)
+#   recreate    the bubble is destroyed after it stays unused (45 s), and a double click makes and opens it again
+#   typing      ADR-0187: typing into Peak's bubble input while a reply line arrives in it, against no line (-Trials each), the field read with UI Automation
+# Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act).
+#
+# -Dry: offline, for the dry run only, with the same control flow. Only these primitives differ: the program is t3b1-fakeprogram.ps1 (the same command file
+# and log lines, its own Peak, bubble and box windows, read with UI Automation), the window in front is the one the stand-in program says (never taken),
+# letters are set through UI Automation, Esc, clearing and the real shortcut go to the stand-in through a file, a fake idle file is used. What stays live-only:
+# SendInput, SetForegroundWindow and the real window in front, the idle reading, the real program's routing, windows, keyboard rights and lines.
+param([string]$Exe = "", [Parameter(Mandatory = $true)][string]$Out,
+      [string]$Data = "$env:APPDATA\com.streakboom.duospike",
+      [string]$Cases = "dblclick,shortcut,tray,hidden,asleep,second,visit,ending,passive,recreate,typing",
+      [int]$Trials = 20, [int]$KeyMs = 70, [int]$Seed = 0, [int]$RecreateWaitSec = 55, [int]$StartWaitSec = 9,
+      [int]$IdleCapSec = 360, [int]$IdleMarginMs = 10000, [string]$IdleFile = "",
+      [switch]$Dry, [string]$Fault = "", [string]$FakeProgram = "", [string]$StandIn = "",
+      [string]$Lease = "", [string]$LockFile = "", [int]$NeedMinutes = 25)
+$ErrorActionPreference = "Stop"
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path # $PSScriptRoot is empty in a default of PowerShell 5.1
+. (Join-Path $here "live-lock.ps1") # ADR-0190: a live run holds the exact lease before it starts the program, sends input or touches app data. This script never releases it (the data restore of the runner comes after); the runner does.
+if (-not $LockFile) { $LockFile = $script:LiveLockDefault }
+if ($Dry -and ($Data -eq "$env:APPDATA\com.streakboom.duospike")) { Write-Host "a dry run needs a scratch -Data folder, never the test data"; exit 2 }
+if (-not $FakeProgram) { $FakeProgram = Join-Path $here "t3b1-fakeprogram.ps1" }
+if (-not $StandIn) { $StandIn = Join-Path $here "leave-standin.ps1" }
+New-Item -ItemType Directory -Force $Out | Out-Null
+$logFile = Join-Path $Out "duo-t3b1-log.txt"; "" | Set-Content -Encoding utf8 $logFile
+$csv = Join-Path $Out "duo-t3b1-typing.csv"; "n,kind,sent,whole,missing,extra,first_diff,trigger_key,line_arrived,counted,note" | Set-Content -Encoding utf8 $csv
+$script:fails = 0; $script:passes = 0
+function NowMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+function Note([string]$kind, [string]$text) { $l = "{0} {1,-6} {2}" -f (Get-Date -Format "HH:mm:ss.fff"), $kind, $text; if ($kind -eq "FAIL") { $script:fails++ }; if ($kind -eq "PASS") { $script:passes++ }; Write-Host $l; Add-Content -Encoding utf8 $logFile $l }
+function Check([bool]$ok, [string]$text) { if ($ok) { Note "PASS" $text } else { Note "FAIL" $text } }
+function VoidErr([string]$m) { throw "VOID: $m" }
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+public static class T3 {
+    [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Explicit)] struct UNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+    [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public UNION u; }
+    [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] i, int size);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
+    public static uint PidOf(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
+    static INPUT Key(ushort vk, ushort scan, uint flags) { var i = new INPUT { type = 1 }; i.u.ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = flags }; return i; }
+    static bool Send(List<INPUT> l) { return SendInput((uint)l.Count, l.ToArray(), Marshal.SizeOf(typeof(INPUT))) == l.Count; }
+    public static bool Unicode(char c) { return Send(new List<INPUT> { Key(0, c, 4), Key(0, c, 4 | 2) }); }
+    /// virtual keys pressed together then released in reverse (Esc alone; Ctrl+A; Ctrl+Alt+P)
+    public static bool Chord(ushort[] vks) { var l = new List<INPUT>(); foreach (var v in vks) l.Add(Key(v, 0, 0)); for (int i = vks.Length - 1; i >= 0; i--) l.Add(Key(vks[i], 0, 2)); return Send(l); }
+    /// the top-level window of process `pid` whose title is `title` (compared here, never written); `visible`: only a shown one
+    public static IntPtr Find(uint pid, string title, bool visible) {
+        IntPtr r = IntPtr.Zero;
+        EnumWindows((h, l) => {
+            if (PidOf(h) != pid || (visible && !IsWindowVisible(h))) return true;
+            var s = new StringBuilder(256); GetWindowTextW(h, s, 256);
+            if (s.ToString() == title) { r = h; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return r;
+    }
+    /// One typing trial: before every key the window in front must be `allowed` (read through `front`); otherwise it stops ("front"). At key `trig` `trigger`
+    /// runs. `post` (the dry run) replaces SendInput.
+    public static int Type(string text, int ms, Func<IntPtr> front, IntPtr allowed, int trig, Action trigger, Action<char> post, out string stop) {
+        timeBeginPeriod(1); stop = "";
+        for (int i = 0; i < text.Length; i++) {
+            if (i == trig && trigger != null) trigger();
+            if (front() != allowed) { stop = "front"; return i; }
+            if (post != null) post(text[i]); else if (!Unicode(text[i])) { stop = "sendinput"; return i; }
+            Thread.Sleep(ms);
+        }
+        return text.Length;
+    }
+}
+'@
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+
+# ---------------------------------------------------------------- the program's command file and log (as in T3a's harness)
+function Cmd([string]$command) {
+  $f = Join-Path $Data "duo-cmd.txt"; $sent = NowMs
+  [System.IO.File]::WriteAllText($f, $command, [System.Text.Encoding]::ASCII)
+  $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }
+  if (Test-Path $f) { VoidErr "the program did not read the command '$command' within 3 s" }
+  Note "INFO" "sent $command"; return $sent
+}
+function CmdNoWait([string]$command) { [System.IO.File]::WriteAllText((Join-Path $Data "duo-cmd.txt"), $command, [System.Text.Encoding]::ASCII) }
+function CmdConsumed { $f = Join-Path $Data "duo-cmd.txt"; $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }; -not (Test-Path $f) }
+function Lines { @(Get-Content (Join-Path $Data "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { if ($_ -match '^(\d{13}) (.*)$') { $ms = [long]$matches[1]; if ($ms -ge $runStart) { [pscustomobject]@{ ms = $ms; t = $matches[2] } } } }) }
+function LinesAfter([long]$after, [string]$pattern) { @(Lines | Where-Object { $_.ms -ge $after -and $_.t -match $pattern }) }
+function WaitLine([long]$after, [string]$pattern, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { $l = @(LinesAfter $after $pattern) | Select-Object -First 1; if ($l) { return $l }; Start-Sleep -Milliseconds 100 }; $null }
+function Route([long]$after, [string]$press) { $l = WaitLine $after ("^press " + [regex]::Escape($press) + ": .* -> (.*)$") 5000; if ($l -and $l.t -match '-> (.*)$') { $matches[1] } else { "" } }
+
+# ---------------------------------------------------------------- windows (titles compared, never written)
+function Win([string]$title, [bool]$visible = $true) { [T3]::Find($script:progPid, $title, $visible) }
+function Shown([string]$title) { (Win $title) -ne [IntPtr]::Zero }
+function WaitShown([string]$title, [bool]$want, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { if ((Shown $title) -eq $want) { return $true }; Start-Sleep -Milliseconds 100 }; (Shown $title) -eq $want }
+$PEAK = "Streakboom"; $BUBBLE = "Streakboom bubble"; $BOX = "Streakboom chat"
+# the window in front: live, the system's; dry, the handle the stand-in program says is in front (it never takes the foreground)
+function Front { if ($Dry) { $v = (Get-Content (Join-Path $Data "dry-front.txt") -ErrorAction SilentlyContinue | Select-Object -First 1); if ($v -match '^\d+$') { [IntPtr][int64]$v } else { [IntPtr]::Zero } } else { [T3]::GetForegroundWindow() } }
+$frontFn = [Func[IntPtr]] { Front }
+function WaitFront([IntPtr]$h, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { if ((Front) -eq $h) { return $true }; Start-Sleep -Milliseconds 100 }; (Front) -eq $h }
+function FrontIsOurs { $f = Front; if ($f -eq [IntPtr]::Zero) { return $false }; $p = [T3]::PidOf($f); ($p -eq $script:progPid) -or ($script:standinProc -and $f -eq $script:standinH) }
+
+# ---------------------------------------------------------------- keys: only after reading the window in front
+function DryKey([string]$k) { [System.IO.File]::WriteAllText((Join-Path $Data "dry-key.txt"), $k, [System.Text.Encoding]::ASCII); $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path (Join-Path $Data "dry-key.txt")) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 } }
+function KeysTo([IntPtr]$allowed, [string]$what, [string]$dry, [uint16[]]$vks) {
+  if ((Front) -ne $allowed) { if (FrontIsOurs) { return $false }; VoidErr "before '$what' the window in front is neither the test's nor the program's: no key sent" }
+  if ($Dry) { DryKey $dry } else { [void][T3]::Chord($vks) }
+  Note "INFO" "keys: $what"; return $true
+}
+function EditOf([IntPtr]$h) { $root = [System.Windows.Automation.AutomationElement]::FromHandle($h); $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))) }
+function FieldText([IntPtr]$h) { $e = EditOf $h; if (-not $e) { VoidErr "the bubble's field could not be read" }; $vp = $null; if (-not $e.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { VoidErr "the bubble's field has no value to read" }; $vp.Current.Value }
+function TypeInto([IntPtr]$h, [string]$text, [int]$trig = -1, [Action]$trigger = $null) {
+  $post = $null
+  if ($Dry) { $vp = (EditOf $h).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); $post = [Action[char]] { param($c) $vp.SetValue($vp.Current.Value + [string]$c) } }
+  $stop = ""; $sent = [T3]::Type($text, $KeyMs, $frontFn, $h, $trig, $trigger, $post, [ref]$stop)
+  if ($stop -eq "front" -and -not (FrontIsOurs)) { VoidErr "typing stopped: the window in front is neither the test's nor the program's" }
+  [pscustomobject]@{ sent = $sent; stop = $stop }
+}
+
+# ---------------------------------------------------------------- the idle precondition and the stand-in (as in T3a's harness)
+$script:idleFirst = $null
+function IdleNow {
+  if ($IdleFile) {
+    $v = @((Get-Content $IdleFile -TotalCount 1).Trim() -split '\s+' | ForEach-Object { [long]$_ })
+    if ($null -eq $script:idleFirst) { $script:idleFirst = NowMs }
+    $idle = if ($v[0] -lt 0) { 0 } else { $v[0] + (NowMs) - $script:idleFirst }
+    return [pscustomobject]@{ idle = [long]$idle; timeout = [long]$v[1] }
+  }
+  if (-not ("T3Idle.Idle" -as [type])) {
+    Add-Type -Namespace T3Idle -Name Idle -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] public struct LII { public uint cbSize; public uint dwTime; }
+[DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII i);
+[DllImport("kernel32.dll")] static extern uint GetTickCount();
+[DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, ref uint c, uint d);
+public static long IdleMs() { LII i = new LII(); i.cbSize = (uint)Marshal.SizeOf(i); if (!GetLastInputInfo(ref i)) return -1; return unchecked(GetTickCount() - i.dwTime); }
+public static long LockMs() { uint v = 0; if (!SystemParametersInfo(0x2000, 0, ref v, 0)) return -1; return v; }
+'@
+  }
+  $idle = [T3Idle.Idle]::IdleMs(); $lock = [T3Idle.Idle]::LockMs()
+  if ($idle -lt 0 -or $lock -lt 0) { VoidErr "the idle time or the foreground lock timeout could not be read" }
+  [pscustomobject]@{ idle = [long]$idle; timeout = [long]$lock }
+}
+function WaitIdle {
+  $start = Get-Date; $s = IdleNow; $need = $s.timeout + $IdleMarginMs
+  while ($s.idle -lt $need) {
+    if (((Get-Date) - $start).TotalSeconds -ge $IdleCapSec) { VoidErr ("the person was not idle long enough within {0} s" -f $IdleCapSec) }
+    Start-Sleep -Milliseconds 500; $s = IdleNow
+  }
+  Note "INFO" ("idle precondition met: {0} ms without input after {1:N0} s" -f $s.idle, ((Get-Date) - $start).TotalSeconds)
+}
+function StartStandIn {
+  $hf = Join-Path $Out "standin-hwnd.txt"; Remove-Item $hf -ErrorAction SilentlyContinue
+  $script:standinProc = Start-Process powershell -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $Out "standin-err.txt") -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$StandIn`"", "-HwndFile", "`"$hf`"")
+  $end = (Get-Date).AddSeconds(20); while (-not (Test-Path $hf) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200 }
+  $v = if (Test-Path $hf) { (Get-Content $hf -TotalCount 1).Trim() } else { "" }
+  if ($v -notmatch '^\d+$') { VoidErr "the stand-in window did not start" }
+  $script:standinH = [IntPtr][int64]$v
+}
+# the stand-in takes the foreground: live, the harness asks for it once the person is idle (Windows allows it only then); dry, the stand-in program is told
+function StandInFront([string]$why) {
+  if ($Dry) { DryKey "front:$([int64]$script:standinH)" }
+  else { WaitIdle; [void][T3]::SetForegroundWindow($script:standinH); Start-Sleep -Milliseconds 400 }
+  if (-not (WaitFront $script:standinH 2000)) { VoidErr "the stand-in did not take the foreground ($why): the step cannot be made" }
+}
+function BoxLeave { [void](Cmd "boxleave:$([int64]$script:standinH)"); if (-not (WaitFront $script:standinH 3000)) { VoidErr "the box did not give the keyboard to the stand-in (test aid)" } }
+function SecondStart {
+  $t = NowMs
+  if ($Dry) { Start-Process powershell -WindowStyle Hidden -ArgumentList @("-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", "`"$FakeProgram`"", "-Data", "`"$Data`"", "-Second") | Out-Null }
+  else { Start-Process $Exe | Out-Null }
+  Note "INFO" "a second start"; return $t
+}
+function BubbleEsc { if (Shown $BUBBLE) { if (KeysTo (Win $BUBBLE) "Esc in the bubble" "esc" @(0x1B)) { [void](WaitShown $BUBBLE $false 3000) } else { Note "INFO" "the bubble does not have the keyboard: no Esc" } } }
+
+# ---------------------------------------------------------------- the run
+$Text = "passive committee balloon coffee bookkeeper address letters glass spoon sheep apple success mississippi hello" # A4's text, 109 characters
+if ($Seed -eq 0) { $Seed = [int]((NowMs) % 100000) + 1 }
+$rng = [System.Random]::new($Seed)
+$list = @($Cases -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$runStart = NowMs; $code = 0; $script:proc = $null; $script:standinProc = $null; $script:standinH = [IntPtr]::Zero; $summary = [ordered]@{}
+Note "INFO" ("T3b1 harness; cases {0}; seed {1}; {2}" -f ($list -join ","), $Seed, $(if ($Dry) { "DRY RUN (the stand-in program; no key sent)" } else { "exe sha256 " + (Get-FileHash $Exe -Algorithm SHA256).Hash }))
+try {
+  if (-not $Dry -or $Lease) { $lk = Assert-LiveLease $LockFile $Lease $(if ($Dry) { 0 } else { $NeedMinutes }); Note "INFO" ("holds the live-test lease {0} (owner {1}, ticket {2}), expires {3}" -f $lk.id, $lk.owner, $lk.ticket, $lk.expires.ToString("o")) }
+  if (-not $Dry -and (Get-Process streakboom* -ErrorAction SilentlyContinue)) { VoidErr "a streakboom program is running: not touching it" }
+  if (-not (Test-Path $Data)) { VoidErr "no data folder $Data (the runner makes it)" }
+  Remove-Item (Join-Path $Data "duo-log.txt"), (Join-Path $Data "duo.json"), (Join-Path $Data "duo-cmd.txt"), (Join-Path $Data "dry-front.txt"), (Join-Path $Data "dry-key.txt") -ErrorAction SilentlyContinue
+  StartStandIn
+  $env:STREAKBOOM_DUO = "1"; $env:STREAKBOOM_DUO_FAKE = "1"; $env:STREAKBOOM_PAWS_CHAT = "1"
+  $script:proc = if ($Dry) { Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList @("-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", "`"$FakeProgram`"", "-Data", "`"$Data`"", "-Fault", $(if ($Fault) { $Fault } else { "none" })) } else { Start-Process $Exe -PassThru }
+  $script:progPid = [uint32]$script:proc.Id
+  Note "INFO" "started the program, pid $($script:progPid)"
+  Start-Sleep $StartWaitSec
+  if (-not (WaitShown $PEAK $true 30000)) { VoidErr "Peak is not shown within 30 s after the start" } # a slow start is waited for, not read as a result
+  if (Shown $BOX) { VoidErr "the box shows at the start: not a solo start" }
+
+  if ($list -contains "dblclick") {
+    Note "CASE" "dblclick: solo, a double click opens Peak's bubble input"
+    WaitIdle # the input takes the keyboard from a developer command only when Windows allows it (a real double click is the person's own input)
+    $t = Cmd "press:double click"
+    Check ((Route $t "double click") -eq "SoloInput { show_peak: false }") "dblclick: routed to Peak's solo input"
+    Check ([bool](WaitLine $t '^solo input \(double click\): open$' 3000)) "dblclick: the page opens the input"
+    Check (WaitShown $BUBBLE $true 3000) "dblclick: the bubble shows"
+    Check (-not (Shown $BOX)) "dblclick: the box does not show"
+    $b = Win $BUBBLE
+    if (WaitFront $b 3000) {
+      Note "PASS" "dblclick: the bubble has the keyboard"
+      $r = TypeInto $b "hello peak"; Start-Sleep -Milliseconds 300
+      Check ((FieldText $b) -ceq "hello peak") "dblclick: the word typed arrives whole in the bubble's field"
+      BubbleEsc; Check (-not (Shown $BUBBLE)) "dblclick: Esc hides the bubble"
+    } else { Note "FAIL" "dblclick: the bubble does not have the keyboard (front: $(if (FrontIsOurs) { 'the test or the program' } else { 'another program' }))"; BubbleEsc }
+  }
+
+  if ($list -contains "shortcut") {
+    Note "CASE" "shortcut: solo, Peak shown"
+    $t = Cmd "press:shortcut"
+    Check ((Route $t "shortcut") -eq "SoloInput { show_peak: false }") "shortcut: routed to Peak's solo input"
+    Check (WaitShown $BUBBLE $true 3000) "shortcut: the bubble shows"
+    Check (-not (Shown $BOX)) "shortcut: the box does not show"
+    BubbleEsc
+    if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 } # a double click closes an open input (as without the experiment)
+    # the real shortcut, from the test's own stand-in (another program): Peak's bubble takes the keyboard by the person's press
+    StandInFront "before the real shortcut"
+    $t = NowMs
+    [void](KeysTo $script:standinH "Ctrl+Alt+P from the stand-in" "hotkey" @(0x11, 0x12, 0x50))
+    Check ((Route $t "shortcut") -eq "SoloInput { show_peak: false }") "shortcut (real keys): routed to Peak's solo input"
+    Check (WaitShown $BUBBLE $true 3000) "shortcut (real keys): the bubble shows"
+    Check (WaitFront (Win $BUBBLE) 3000) "shortcut (real keys): the bubble takes the keyboard from the stand-in"
+    BubbleEsc
+  }
+
+  if ($list -contains "tray") {
+    Note "CASE" "tray: solo, the tray hides and shows Peak"
+    $t = Cmd "press:tray"
+    Check ((Route $t "tray") -eq "TogglePeak") "tray: routed to Peak"
+    Check (WaitShown $PEAK $false 3000) "tray: Peak is hidden"
+    Check (-not (Shown $BOX)) "tray: the box does not show"
+    Start-Sleep 5 # the check of ADR-0158 runs every few seconds: a hide that the saved state did not follow would be undone here
+    Check (-not (Shown $PEAK)) "tray: Peak stays hidden (the saved state followed)"
+    $t = Cmd "press:tray"
+    Check (WaitShown $PEAK $true 3000) "tray: the tray again shows Peak"
+  }
+
+  if ($list -contains "hidden") {
+    Note "CASE" "hidden: solo, Peak hidden by the tray, the shortcut shows it and opens the input"
+    [void](Cmd "press:tray"); [void](WaitShown $PEAK $false 3000)
+    $t = Cmd "press:shortcut"
+    Check ((Route $t "shortcut") -eq "SoloInput { show_peak: true }") "hidden: routed to show Peak and open the input"
+    Check (WaitShown $PEAK $true 3000) "hidden: Peak is shown"
+    Check (WaitShown $BUBBLE $true 3000) "hidden: the bubble shows"
+    Check (-not (Shown $BOX)) "hidden: the box does not show"
+    BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
+  }
+
+  if ($list -contains "asleep") {
+    Note "CASE" "asleep: solo, Peak held asleep (test aid), the shortcut wakes it and opens the input"
+    [void](Cmd "peakpose:sleep"); Start-Sleep 1
+    $t = Cmd "press:shortcut"
+    Check ([bool](WaitLine $t '^solo input \(shortcut\): wake, open$' 3000)) "asleep: the page's acts are wake, then open"
+    [void](Cmd "peakpose:release")
+    BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
+  }
+
+  if ($list -contains "second") {
+    Note "CASE" "second: solo, Peak hidden by the tray, a second start shows it"
+    [void](Cmd "press:tray"); [void](WaitShown $PEAK $false 3000)
+    $t = SecondStart
+    Check ((Route $t "second-start") -eq "ShowPeak") "second: routed to show Peak"
+    Check (WaitShown $PEAK $true 5000) "second: Peak is shown"
+    Start-Sleep 5; Check (Shown $PEAK) "second: Peak stays shown (the saved state followed)"
+    Check (-not (Shown $BOX)) "second: the box does not show"
+  }
+
+  if ($list -contains "visit" -or $list -contains "ending") {
+    Note "CASE" "visit: an invitation enters, then every press gives the box the keyboard"
+    WaitIdle # the box takes the keyboard at the entry only when Windows allows it (T3a's first live check)
+    $t = Cmd "type:@paws hi"
+    $c = WaitLine $t '^entry g=\d+: committed' 10000
+    $f = WaitLine $t '^entry g=\d+: (the box shown and focused at the commit|not focused)' 10000
+    if (-not $c) { VoidErr "visit: Paws did not join (no commit in 10 s)" }
+    if (-not $f -or $f.t -match 'not focused') { VoidErr "visit: the box was not given the keyboard at the entry" }
+    [void](WaitLine $c.ms '^box hold false' 20000); Start-Sleep -Milliseconds 500
+    if ($list -contains "visit") {
+      foreach ($p in @("double click", "shortcut", "second-start")) {
+        BoxLeave
+        $t = if ($p -eq "second-start") { SecondStart } else { Cmd "press:$p" }
+        Check ((Route $t $p) -eq "FocusBox") "visit, ${p}: routed to the box"
+        Check (WaitFront (Win $BOX) 3000) "visit, ${p}: the box has the keyboard again"
+        Check (-not (Shown $BUBBLE)) "visit, ${p}: no bubble input opens"
+      }
+    }
+    if ($list -contains "ending") {
+      Note "CASE" "ending: the tray ends the visit; the shortcut right after goes to Peak's bubble and the box does not come back"
+      # the tray and the shortcut in ONE write: the program reads the lines one after the other, so the shortcut comes inside the box's 0.3 s hide-out (row 28b)
+      $t = NowMs
+      CmdNoWait "press:tray`npress:shortcut"
+      if (-not (CmdConsumed)) { VoidErr "ending: the program did not read the commands" }
+      Check ((Route $t "tray") -eq "BoxTray") "ending: the tray takes T3a's path in the visit"
+      $e = WaitLine $t '^visit ended with the chat' 3000
+      Check ([bool]$e) "ending: the visit ends"
+      $r2 = WaitLine $t '^press shortcut: ' 3000
+      $gap = if ($e -and $r2) { $r2.ms - $e.ms } else { -1 }
+      Note "INFO" ("ending: the shortcut was routed {0} ms after the visit ended (the box hides over 300 ms)" -f $gap)
+      Check ($r2 -and $r2.t -match '-> SoloInput \{ show_peak: false \}$') "ending: the shortcut goes to Peak's solo input"
+      Check (WaitShown $BOX $false 2000) "ending: the box is hidden and does not come back"
+      Start-Sleep 1; Check (-not (Shown $BOX)) "ending: the box is still hidden a second later"
+      Check (Shown $BUBBLE) "ending: the bubble input shows"
+      BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
+    }
+  }
+
+  if ($list -contains "passive") {
+    Note "CASE" "passive: solo, the stand-in in front, Peak's passive line does not take the keyboard (E3)"
+    StandInFront "before the passive line"
+    $t = Cmd "say:peak:a passive line"
+    Check (WaitShown $BUBBLE $true 3000) "passive: the bubble shows the line"
+    Start-Sleep 1
+    Check ((Front) -eq $script:standinH) "passive: the stand-in keeps the keyboard"
+  }
+
+  if ($list -contains "recreate") {
+    Note "CASE" "recreate: the bubble is destroyed after it stays unused, and made again by a double click"
+    if (-not (WaitShown $BUBBLE $false 15000)) { [void](Cmd "press:double click"); BubbleEsc }
+    Note "INFO" "waiting $RecreateWaitSec s with the bubble unused"
+    Start-Sleep $RecreateWaitSec
+    Check ((Win $BUBBLE $false) -eq [IntPtr]::Zero) "recreate: the bubble window is gone"
+    $t = Cmd "press:double click"
+    Check (WaitShown $BUBBLE $true 5000) "recreate: a double click makes and shows it again"
+    Check ([bool](WaitLine $t '^solo input \(double click\): open$' 3000)) "recreate: the page opens the input"
+    BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
+  }
+
+  if ($list -contains "typing") {
+    Note "CASE" "typing: Peak's bubble input typed in while a reply arrives in it, against no reply (ADR-0187)"
+    WaitIdle
+    [void](Cmd "press:double click")
+    if (-not (WaitShown $BUBBLE $true 3000)) { VoidErr "typing: the bubble input did not open" }
+    $b = Win $BUBBLE
+    if (-not (WaitFront $b 3000)) { VoidErr "typing: the bubble input did not take the keyboard" }
+    $kinds = @(@("line") * $Trials + @("control") * $Trials) | Sort-Object { $rng.Next() }
+    $tally = @{ line = @(0, 0); control = @(0, 0); spont = 0; noline = 0 }
+    $n = 0
+    foreach ($k in $kinds) {
+      $n++
+      $b = Win $BUBBLE
+      if ($b -eq [IntPtr]::Zero) { VoidErr "typing trial ${n}: the bubble input is gone" }
+      if (-not (KeysTo $b "clear the field (Ctrl+A, Backspace)" "clear" @(0x11, 0x41))) { VoidErr "typing trial ${n}: the bubble lost the keyboard" }
+      if (-not $Dry) { [void][T3]::Chord(@(0x08)) }
+      Start-Sleep -Milliseconds 400
+      if ((FieldText $b) -ne "") { VoidErr "typing trial ${n}: the field could not be cleared" }
+      $t0 = NowMs; $trig = -1; $act = $null
+      if ($k -eq "line") { $trig = $rng.Next(15, 70); $act = [Action] { CmdNoWait "type:a4 ping $n" } }
+      $r = TypeInto $b $Text $trig $act
+      if ($r.stop -eq "front") { VoidErr "typing trial ${n}: the bubble lost the keyboard during the trial" }
+      if ($act -and -not (CmdConsumed)) { VoidErr "typing trial ${n}: the program did not read the command" }
+      Start-Sleep -Milliseconds 800
+      $got = FieldText $b
+      $i = 0; while ($i -lt $Text.Length -and $i -lt $got.Length -and $Text[$i] -eq $got[$i]) { $i++ }
+      $whole = $Text -ceq $got
+      $arrived = @(LinesAfter $t0 '^line peak say').Count
+      $counted = $true; $note = ""
+      if ($k -eq "control" -and $arrived -gt 0) { $counted = $false; $tally.spont++; $note = "a line arrived by itself: not counted" }
+      if ($k -eq "line" -and $arrived -eq 0) { $counted = $false; $tally.noline++; $note = "no line arrived: not counted" }
+      if ($counted) { if ($whole) { $tally[$k][0]++ } else { $tally[$k][1]++ } }
+      Add-Content -Encoding utf8 $csv ("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10}" -f $n, $k, $r.sent, $whole, [math]::Max(0, $Text.Length - $got.Length), [math]::Max(0, $got.Length - $Text.Length), $(if ($whole) { -1 } else { $i }), $trig, $arrived, $counted, (("$note " + $(if ($whole) { "" } else { "got: $got" })).Trim() -replace ',', ';'))
+      if ($k -eq "line") { Start-Sleep -Milliseconds 1500 } # the reply settles before the next trial
+    }
+    $summary["typing"] = ("with a reply arriving {0} whole, {1} broken; without {2} whole, {3} broken; not counted: {4} lines that came by themselves, {5} trials with no line" -f $tally.line[0], $tally.line[1], $tally.control[0], $tally.control[1], $tally.spont, $tally.noline)
+    Note "RESULT" "typing: $($summary['typing'])"
+    BubbleEsc
+  }
+} catch {
+  $m = $_.Exception.Message
+  $code = 2
+  if ($m -like "VOID: *") { Note "VOID" $m.Substring(6) } else { Note "VOID" ("script error: " + $m) }
+} finally {
+  if ($script:proc) { Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue }
+  if ($script:standinProc) { Stop-Process -Id $script:standinProc.Id -Force -ErrorAction SilentlyContinue }
+  Remove-Item Env:STREAKBOOM_DUO, Env:STREAKBOOM_DUO_FAKE, Env:STREAKBOOM_PAWS_CHAT -ErrorAction SilentlyContinue
+}
+if ($code -eq 0 -and $script:fails -gt 0) { $code = 1 }
+foreach ($k in $summary.Keys) { Note "SUMMARY" "${k}: $($summary[$k])" }
+Note "INFO" ("done: {0} passed, {1} failed; exit {2} (0 every case passed, 1 a FAIL, 2 VOID)" -f $script:passes, $script:fails, $code)
+exit $code
