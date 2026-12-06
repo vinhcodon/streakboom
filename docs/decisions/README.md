@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0189](0189-the-team-roles-on-both-sides-and-a-two-week-codex-pilot.md) | The team: seven Claude roles (coordinator, duo, core and architecture, voice, art and UX, web, social) and a two-week Codex pilot (Codex Review plus a voice judge); the coordinator assigns ADR/V/W numbers | accepted | 2026-12-06 |
 | [0188](0188-stable-0-12-0-waits-for-the-duo.md) | Stable 0.12.0 is not cut before the duo is ready to be part of it; no merge, Preview or release is authorised | accepted | 2026-12-06 |
 | [0187](0187-the-a4-investigation-measures-the-boxs-field-while-a-line-arrives-the-bubble-over-its-own-input-is-measured-in-t3b1.md) | A4 investigation: the box's field while a line arrives; a bubble over Peak's own input is measured in T3b1 (amends 0186) | accepted for the prototype | 2026-12-06 |
 | [0186](0186-t3b-a4-is-investigated-first-two-tickets-where-unsent-text-goes-and-the-window-checks.md) | T3b: A4 investigated first, two tickets, unsent text goes to the next bubble input, window test aids, the second start and a late press (adds to 0166-0168) | accepted for the prototype | 2026-12-05 |

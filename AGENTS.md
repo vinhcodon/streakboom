@@ -48,6 +48,10 @@ English in code, comments, commits and public texts; the conversation with the a
 
 Every release: run `node scripts/audit-docs.mjs`, update the snapshot and section 4 of `docs/PROJECT.md`, the README status line, and the website prompt (`docs/handoff/website-release-prompt.md`); check the author's name (Vinh Codon); record what was not verified. The full list is in `docs/releasing.md` and ADR-0033 and ADR-0070.
 
+## The team (ADR-0189)
+
+Every Claude session reports to the coordinating session, Streakboom App. Roles: coordinator; duo engineer; core, architecture and test infrastructure; voice and character; art and UI/UX; web, SEO/GEO and measurement; social. On the Codex side, Codex Review verifies and accepts, with an architecture and privacy lane and an on-demand UX and content review, and Codex Voice Judge scores Peak's and Paws's lines blind (a two-week pilot from 2026-12-06). Whoever makes a piece of work never accepts it. Work in your own git worktree, not the shared checkout, and ask the coordinator for an ADR, V or W number before you use one. A role gives no authority beyond the rules above.
+
 ## Cross-agent reviews on GitHub
 
 Vinh approved GitHub Issues for Codex-Claude review coordination. The working agreement and the first review batch are in [issue #1](https://github.com/vinhcodon/streakboom/issues/1). Use issue comments for review exchanges and acceptance evidence, rather than creating duplicate handoff documents. Existing handoffs remain historical records; specs and ADRs still own implemented behavior and approved decisions.
