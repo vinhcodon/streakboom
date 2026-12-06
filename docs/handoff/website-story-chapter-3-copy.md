@@ -20,6 +20,13 @@ The copy of the first table was the first revision. Vinh then asked for more hum
 | 6 | Peak, section 1 | added "Cửa sổ thời nay không biết điều." / "Windows these days have no manners."; "Nó cũng đang ở đây." → "Nó mới là đứa lấn chỗ." / "It’s the one taking up space."; added "cho có lệ" / "for form’s sake" and "Cái cửa sổ được đằng chân lân đằng đầu." / "Give a window an inch and it takes a mile."; "chắc phải điền cái gì dài lắm" → "chắc phải điền tên cả họ nội họ ngoại" / "for a name with the whole family tree in it" | teasing aimed at the window (G4 holds); Peak still reasons only from the window's size (G8) |
 | 7 | Peak, section 2 | added "Tôi về chỗ cũ, vẫn còn ấm." / "I went back to my spot. Still warm." | Peak wins its spot back |
 
+## Privacy fix on top of the second revision (G8, privacy contract; Vinh's observation, relayed by C1 and C4)
+Peak cannot read the letters typed, so no line may let Peak know or react to what was typed or to its length. Vinh noticed it; C4 wrote the fix.
+| # | Where | Old | New | Reason |
+|---|---|---|---|---|
+| 8 | Peak, section 1 | VI "Cửa sổ to thế này, chắc phải điền tên cả họ nội họ ngoại." / EN "A window this big must be for a name with the whole family tree in it." | VI "Cửa sổ to thế này, chắc định mời cả họ nội họ ngoại vào ngồi." / EN "A window this big must be meant to seat the whole extended family." | Peak guessed the window was for a name (the field's meaning); now it reads the window as a place to sit, a shape and cat logic |
+| 9 | Vinh Codon, section 2 | VI "Tôi gõ “vinhcodon”. Chín chữ cái." / "Peak nhìn tôi. Tôi lặng lẽ thu cửa sổ hẹp lại." / EN "I typed “vinhcodon”. Nine letters." / "Peak looked at me. I quietly made the window narrower." | VI "Tôi gõ “vinhcodon”. Chín chữ cái, trong một cái cửa sổ đủ chỗ cho chín mươi." / "Tôi lặng lẽ thu nó hẹp lại." / EN "I typed “vinhcodon”. Nine letters, in a window wide enough for ninety." / "I quietly made it narrower." | Peak's look right after the typed letters was a reaction to the typed text; now Vinh notices the mismatch himself and Peak only sees the window shrink in the next section |
+
 ## English (adapted by C4 from the edited Vietnamese; the rhyme cannot carry over)
 - All English lines on the page are C4's final adaptation, applied as sent. The website session only chose where each line goes. The title is "Peak, scoot over" (C4's recommendation, so that "scooted over" and "still learning to scoot" echo it).
 - Lines that carry the first-revision changes: "“Do you mean me, or it?” / “You.” / “Just checking. It’s here too.”", "I edged closer. A window this big must be for something long.", "I said nothing. The window is still learning to scoot. Beginners get a pass."

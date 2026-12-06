@@ -237,14 +237,14 @@ export const STRINGS = {
             ]
           },
           "I shifted one step, for form’s sake. He dragged it a bit further. Give a window an inch and it takes a mile.",
-          "I edged closer. A window this big must be for a name with the whole family tree in it."
+          "I edged closer. A window this big must be meant to seat the whole extended family."
         ]
       },
       {
         "who": "Vinh Codon",
         "parts": [
-          "I typed “vinhcodon”. Nine letters.",
-          "Peak looked at me. I quietly made the window narrower."
+          "I typed “vinhcodon”. Nine letters, in a window wide enough for ninety.",
+          "I quietly made it narrower."
         ]
       },
       {
@@ -585,14 +585,14 @@ export const STRINGS = {
             ]
           },
           "Tôi nhích sang một bước, cho có lệ. Anh ấy kéo thêm một đoạn nữa. Cái cửa sổ được đằng chân lân đằng đầu.",
-          "Tôi nhích lại gần. Cửa sổ to thế này, chắc phải điền tên cả họ nội họ ngoại."
+          "Tôi nhích lại gần. Cửa sổ to thế này, chắc định mời cả họ nội họ ngoại vào ngồi."
         ]
       },
       {
         "who": "Vinh Codon",
         "parts": [
-          "Tôi gõ “vinhcodon”. Chín chữ cái.",
-          "Peak nhìn tôi. Tôi lặng lẽ thu cửa sổ hẹp lại."
+          "Tôi gõ “vinhcodon”. Chín chữ cái, trong một cái cửa sổ đủ chỗ cho chín mươi.",
+          "Tôi lặng lẽ thu nó hẹp lại."
         ]
       },
       {
