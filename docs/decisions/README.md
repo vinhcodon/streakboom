@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0190](0190-a-codex-code-lane-and-a-codex-creative-lane-and-one-live-test-lock-for-the-laptop.md) | Codex adds a code lane (main and Preview side, starting with V-228) and a creative lane; Claude reviewers accept Codex-built work; one live-test lock for the shared laptop; amends ADR-0189 | accepted | 2026-12-06 |
 | [0189](0189-the-team-roles-on-both-sides-and-a-two-week-codex-pilot.md) | The team: seven Claude roles (coordinator, duo, core and architecture, voice, art and UX, web, social) and a two-week Codex pilot (Codex Review plus a voice judge); the coordinator assigns ADR/V/W numbers | accepted | 2026-12-06 |
 | [0188](0188-stable-0-12-0-waits-for-the-duo.md) | Stable 0.12.0 is not cut before the duo is ready to be part of it; no merge, Preview or release is authorised | accepted | 2026-12-06 |
 | [0187](0187-the-a4-investigation-measures-the-boxs-field-while-a-line-arrives-the-bubble-over-its-own-input-is-measured-in-t3b1.md) | A4 investigation: the box's field while a line arrives; a bubble over Peak's own input is measured in T3b1 (amends 0186) | accepted for the prototype | 2026-12-06 |

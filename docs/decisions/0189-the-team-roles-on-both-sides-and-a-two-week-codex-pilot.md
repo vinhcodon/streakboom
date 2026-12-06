@@ -1,6 +1,6 @@
 # ADR-0189: The team: roles on the Claude side and the Codex side, and a two-week Codex pilot
 
-- **Status:** accepted on 2026-12-06. It sets who does what; it gives no session any new authority. Merge, push, publish, release, keys and art stay with Vinh, as in AGENTS.md.
+- **Status:** (amended by ADR-0190, 2026-12-06: a Codex code lane, a Codex creative lane and the live-test lock) accepted on 2026-12-06. It sets who does what; it gives no session any new authority. Merge, push, publish, release, keys and art stay with Vinh, as in AGENTS.md.
 - **Date:** 2026-12-06
 - **Decided by:** Vinh (author): "Duyệt cả gói", after the app session proposed a structure built from the status of five sessions and from Codex's reply (`codex-team-structure-reply-20261206-01`, which agreed with amendments). Recorded by Claude (the app session).
 
