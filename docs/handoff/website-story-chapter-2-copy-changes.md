@@ -6,7 +6,8 @@ From the website session (C6), 2026-12-06, for Codex Creative (Dot), Codex Revie
 | # | Handoff copy | Page copy | Why |
 |---|---|---|---|
 | W1 | `Chương 2 của Chuyện StreakBoom` / `Chapter 2 of the StreakBoom story` | `Chương 2 của câu chuyện đằng sau Peak` / `Chapter 2 of the story behind Peak` | The site is Streakboom and Chapter 1 is called "the story behind Peak" |
-| W2 | the note: an *illustrated* scene about the Paws experiment | the note says *a scene* (`Đây là một cảnh dựng từ thử nghiệm với Paws, chú chó của Peak. Nó là một câu chuyện, không phải thông báo: Paws chưa nằm trong ứng dụng, và Peak vẫn là nhân vật duy nhất trên màn hình máy tính.` / `This is a scene from an experiment with Paws, Peak's dog. It is a story, not an announcement: Paws is not part of the app, and Peak is still the only desktop character.`) | The page has no illustration; the note sits under the subtitle, visible at the top |
+| W2 | the note: an *illustrated* scene about the Paws experiment | the note says *a scene* (`Đây là một cảnh dựng từ thử nghiệm với Paws, chú chó của Peak. Nó là một câu chuyện, không phải thông báo: Paws không nằm trong ứng dụng, và Peak vẫn là nhân vật duy nhất trên màn hình máy tính.` / `This is a scene from an experiment with Paws, Peak's dog. It is a story, not an announcement: Paws is not part of the app, and Peak is still the only desktop character.`) | The page has no illustration; the note sits under the subtitle, visible at the top |
+| W3 | (C4's suggestion, 2026-12-06) `Paws chưa nằm trong ứng dụng` | `Paws không nằm trong ứng dụng` | "chưa" means "not yet" and hints at a coming feature; the English says "is not part of the app" |
 
 ## Changes proposed by C4 (Voice) and applied as the coordinator asked (accept or return)
 | # | Handoff copy | Page copy | C4's reason |

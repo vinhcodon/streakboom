@@ -32,7 +32,7 @@ test("Chapter 2 exists in English and Vietnamese, not in Japanese; the scene's o
 test("it says it is a story and not a feature, and Peak the only desktop character; no promise of Paws in the app, no illustration claimed", () => {
   const en = text(page(b, "/story/chapter-2/").html), vi = text(page(b, "/vi/story/chapter-2/").html);
   assert.match(en, /not an announcement: Paws is not part of the app, and Peak is still the only desktop character/);
-  assert.match(vi, /không phải thông báo: Paws chưa nằm trong ứng dụng, và Peak vẫn là nhân vật duy nhất/);
+  assert.match(vi, /không phải thông báo: Paws không nằm trong ứng dụng, và Peak vẫn là nhân vật duy nhất/);
   // C4 gate G4: Paws never judges the person's speed; the old line about the same paragraph is gone
   assert.doesNotMatch(en, /same paragraph as last time|It was\. I finished/); assert.doesNotMatch(vi, /vẫn là cái đoạn lần trước|Đúng là cái đoạn lần trước|mình tới đúng lúc/);
   for (const t of [en, vi]) assert.doesNotMatch(t, /coming soon|sắp ra mắt|will be (added|available)|sẽ có|illustrat|minh họa|download|tải về/i);

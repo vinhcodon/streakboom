@@ -464,7 +464,7 @@ export const STRINGS = {
     // Chapter 2 of the story (ADR-pending): English and Vietnamese only, so these keys are in EN_ONLY; the Japanese has none
     sb2_title: "Paws ghé chơi",
     sb2_sub: "Chương 2 của câu chuyện đằng sau Peak",
-    sb2_note: "Đây là một cảnh dựng từ thử nghiệm với Paws, chú chó của Peak. Nó là một câu chuyện, không phải thông báo: Paws chưa nằm trong ứng dụng, và Peak vẫn là nhân vật duy nhất trên màn hình máy tính.",
+    sb2_note: "Đây là một cảnh dựng từ thử nghiệm với Paws, chú chó của Peak. Nó là một câu chuyện, không phải thông báo: Paws không nằm trong ứng dụng, và Peak vẫn là nhân vật duy nhất trên màn hình máy tính.",
     sb2_page_title: "Paws ghé chơi: chương 2 của câu chuyện đằng sau Peak",
     sb2_desc: "Chương 2 của câu chuyện đằng sau Peak: cảnh Paws, chú chó của Peak, ghé vào cuộc trò chuyện. Chuyện từ một thử nghiệm, không phải tính năng của ứng dụng.",
     sb2_next: "Chương 2: Paws ghé chơi",
