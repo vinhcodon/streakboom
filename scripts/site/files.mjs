@@ -17,6 +17,7 @@ export function pageList(ctx = null) {
     ...LANGS.map((l) => ({ path: PATHS[l].stickers, alternates: alternatesFor("stickers"), images: ctx && ctx.stickers ? ctx.stickers.stickers.map((st) => ORIGIN + stickerUrl(l, st.id)) : [] })),
     ...LANGS.map((l) => ({ path: PATHS[l].privacy, alternates: alternatesFor("privacy") })),
     ...LANGS.map((l) => ({ path: PATHS[l].story, alternates: alternatesFor("story") })),
+    ...["en", "vi"].map((l) => ({ path: PATHS[l].story2, alternates: alternatesFor("story2") })),
     { path: PATHS.changelog, alternates: [] },
   ];
 }
@@ -89,6 +90,7 @@ ${FACTS}
 - [Peak stickers](${ORIGIN}/stickers/): free stickers of Peak as pictures to copy into a chat, CC BY 4.0 (also /vi/stickers/ and /ja/stickers/)
 - [Privacy](${ORIGIN}/privacy/): what Streakboom keeps, what it sends and to whom, what Peak notices around it
 - [The story behind Peak](${ORIGIN}/story/): why Peak exists, told by its author Vinh Codon and by Peak (also /vi/story/ and /ja/story/)
+- [Paws drops by](${ORIGIN}/story/chapter-2/): chapter 2 of the story, a scene about an experiment with Paws, Peak's dog; a story, not a feature of the app (also /vi/story/chapter-2/; no Japanese)
 - [Changelog](${ORIGIN}/changelog/): release notes of every version
 - [Changelog feed (Atom)](${ORIGIN}${PATHS.feed}): the same notes as a feed, newest first
 

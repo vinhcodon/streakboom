@@ -161,6 +161,52 @@ export const STRINGS = {
     nav_story: "Story",
     sb_page_title: "The story behind Peak: why a cat sits beside you on your break",
     sb_desc: "Why Peak exists: a cat that sits beside you on your break, not an assistant. Told by Vinh Codon, who made it, and by Peak itself.",
+    // Chapter 2 of the story (ADR-pending): English and Vietnamese only, so these keys are in EN_ONLY; the Japanese has none
+    sb2_title: "Paws drops by",
+    sb2_sub: "Chapter 2 of the story behind Peak",
+    sb2_note: "This is a scene from an experiment with Paws, Peak's dog. It is a story, not an announcement: Paws is not part of the app, and Peak is still the only desktop character.",
+    sb2_page_title: "Paws drops by: chapter 2 of the story behind Peak",
+    sb2_desc: "Chapter 2 of the story behind Peak: a scene in which Paws, Peak's dog, drops by the chat. A story from an experiment, not a feature of the app.",
+    sb2_next: "Chapter 2: Paws drops by",
+    sb2_back: "Chapter 1: The story behind Peak",
+    sb2_blocks: [
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "I got up for a glass of water. When I came back, Peak was still in the same spot. I asked if we should invite Paws into the chat for a bit.",
+          "Peak didn’t move. I took that as a yes."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "He knew I was sitting. He asked as if I might have a meeting somewhere else.",
+          "Paws came in and asked straight away:",
+          {
+            "lines": [
+              "“What are you two talking about?”",
+              "“Nothing yet.”",
+              "“Then I’m right on time.”"
+            ]
+          },
+          "I hadn’t thought of an answer. Luckily, no one made me."
+        ]
+      },
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "Paws asked what I was doing. I said I had one paragraph left. Paws asked if it was the same paragraph as last time.",
+          "It was. I finished my water, laughed, and went back to work."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "Paws said goodbye and left. He went back to clattering away.",
+          "I still had a sitting shift to finish."
+        ]
+      }
+    ],
     sb_title: "The story behind Peak",
     sb_scene: "2:14 a.m. The screen is still on.",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
@@ -415,6 +461,52 @@ export const STRINGS = {
     nav_story: "Chuyện",
     sb_page_title: "Câu chuyện đằng sau Peak: vì sao có một con mèo ngồi cạnh bạn lúc nghỉ",
     sb_desc: "Vì sao Peak tồn tại: một con mèo ngồi cạnh lúc nghỉ, không phải một trợ lý. Do Vinh Codon, người làm ra Peak, và chính Peak kể.",
+    // Chapter 2 of the story (ADR-pending): English and Vietnamese only, so these keys are in EN_ONLY; the Japanese has none
+    sb2_title: "Paws ghé chơi",
+    sb2_sub: "Chương 2 của câu chuyện đằng sau Peak",
+    sb2_note: "Đây là một cảnh dựng từ thử nghiệm với Paws, chú chó của Peak. Nó là một câu chuyện, không phải thông báo: Paws chưa nằm trong ứng dụng, và Peak vẫn là nhân vật duy nhất trên màn hình máy tính.",
+    sb2_page_title: "Paws ghé chơi: chương 2 của câu chuyện đằng sau Peak",
+    sb2_desc: "Chương 2 của câu chuyện đằng sau Peak: cảnh Paws, chú chó của Peak, ghé vào cuộc trò chuyện. Chuyện từ một thử nghiệm, không phải tính năng của ứng dụng.",
+    sb2_next: "Chương 2: Paws ghé chơi",
+    sb2_back: "Chương 1: Câu chuyện đằng sau Peak",
+    sb2_blocks: [
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "Tôi đứng dậy lấy nước. Lúc quay lại, Peak vẫn ngồi chỗ cũ. Tôi hỏi có muốn mời Paws vào nói chuyện một lát không.",
+          "Peak không nhúc nhích. Tôi coi đó là đồng ý."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "Anh ấy biết tôi đang ngồi. Hỏi như thể tôi có thể đứng dậy đi họp ở chỗ khác vậy.",
+          "Paws vào, hỏi ngay:",
+          {
+            "lines": [
+              "— Hai người đang nói chuyện gì đấy?",
+              "— Chưa nói gì.",
+              "— Thế thì mình tới đúng lúc."
+            ]
+          },
+          "Tôi chưa kịp nghĩ ra câu trả lời. Cũng may, không ai bắt tôi phải nghĩ."
+        ]
+      },
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "Paws hỏi tôi đang làm gì. Tôi bảo còn một đoạn nữa. Paws hỏi có phải vẫn là cái đoạn lần trước không.",
+          "Đúng là cái đoạn lần trước. Tôi uống nốt nước, cười một cái rồi quay lại làm."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "Paws chào rồi đi. Anh ấy lại gõ lạch cạch.",
+          "Tôi vẫn còn ca ngồi."
+        ]
+      }
+    ],
     sb_title: "Câu chuyện đằng sau Peak",
     sb_scene: "02:14. Màn hình vẫn sáng.",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
@@ -803,6 +895,6 @@ export const HTML_KEYS = new Set(["hero_lead", "alpha_note", "s1", "s2", "s3", "
 /** The strings the sticker page script needs, besides UI_KEYS (written into that page only). */
 export const STICKER_UI_KEYS = ["st_lines", "st_night", "st_copy_failed", "st_share", "st_search_count", "st_search_none", "st_search_off"];
 /** Keys that exist in English only: the changelog and the 404 page are not translated. */
-export const EN_ONLY = new Set(["cl_feed", "cl_page_title", "cl_desc", "cl_title", "cl_intro", "nf_title", "nf_text"]);
+export const EN_ONLY = new Set(["sb2_title", "sb2_sub", "sb2_note", "sb2_page_title", "sb2_desc", "sb2_next", "sb2_back", "sb2_blocks", "cl_feed", "cl_page_title", "cl_desc", "cl_title", "cl_intro", "nf_title", "nf_text"]);
 /** The keys the page scripts need (share button, copy note, pose labels); the build puts them in each page. */
 export const UI_KEYS = ["share_btn", "link_copied", "tour_pause", "tour_play", "cap_push", "dl_started", ...SCENES.map((s) => `cap_${s.id}`)];
