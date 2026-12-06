@@ -6,6 +6,7 @@ mod platform;
 mod spike; // the duo render spike (exp/duo-prototype only)
 mod duo;
 mod fade; // T3a: the clock of the chat box's automatic fade and the tray's act on the box (pure)
+mod press; // T3b1: where a press goes with the group chat (pure)
 mod duo_keys; // the duo prototype, behind STREAKBOOM_DUO=1 (exp/duo-prototype only)
 mod openai;
 mod picture;
@@ -766,6 +767,15 @@ fn bubble_fit(app: AppHandle, state: State<AppState>, w: f64, h: f64, interactiv
         append_trace(&app, "bubble-trace.log", &format!("fit interactive={} was_visible={} focus={} result={}", interactive as u8, was_visible as u8, focus as u8, outcome));
     }
     outcome
+}
+
+/// T3b1: the shortcut while Peak's chat bubble is already open gives it the keyboard again (the person's press; read back and reported, never assumed).
+#[tauri::command]
+fn bubble_keyboard(app: AppHandle, state: State<AppState>) -> String {
+    let b = state.bubble.lock().unwrap().clone();
+    let Some(bubble) = app.get_webview_window("bubble") else { return "no bubble".into() };
+    if !(b.visible && b.interactive) { return "not an open input".into(); }
+    keyboard_outcome(take_keyboard(&bubble))
 }
 
 /// The answer of the system to a keyboard request, as the bubble reports it: "keyboard taken" only when it was read back.
@@ -1942,6 +1952,8 @@ pub fn run() {
         // does not open a second pet. It must be the first plugin. The running Peak is only made visible if it was hidden:
         // whoever starts it again most likely cannot find it.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // T3b1: with the group chat a second start is routed (a hidden Peak shown with the system pair in solo, the box focused in a visit, deferred during an entry)
+            if duo::chat_member() { duo::press(app, press::Press::SecondStart); return; }
             // T2a (row 28a): while the page enters a group visit, a second start waits for the entry; the page then focuses its box (experiment only)
             if duo::entry_pending() { let _ = app.emit_to("main", "duo-open-deferred", "second-start"); return; }
             second_start_show(app);
@@ -2092,6 +2104,8 @@ pub fn run() {
             duo::chatbox_showing,
             duo::duo_touch,
             duo::duo_open_box,
+            duo::duo_press,
+            bubble_keyboard,
             duo::duo_entry_gen,
             duo::duo_entry_show,
             duo::duo_entry_focus,

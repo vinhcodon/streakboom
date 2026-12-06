@@ -254,7 +254,9 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
                         let _ = std::fs::write(dir.join("duo-cmd-result.txt"), format!("{l} -> {}", match r { Ok(_) => "ok".to_string(), Err(e) => format!("refused: {e}") }));
                     }
                 }
-                "hotbox" => chatbox_toggle(&app), // what the global shortcuts do, without the keys
+                "hotbox" => if chat_member() { press(&app, crate::press::Press::Shortcut) } else { chatbox_toggle(&app) }, // what the global shortcut does, without the keys
+                // T3b1: a press without the mouse or the keys (`press:double click`, `press:shortcut`, `press:second-start`, `press:tray`), routed as the real one
+                l if l.starts_with("press:") => { if let Some(p) = crate::press::Press::parse(&l[6..]) { press(&app, p); } }
                 "boxclose" => chatbox_hide(app.clone()), // an explicit close of the box (its Esc), without the key (T2a: a close during an entry)
                 "hotall" => tray(&app),
                 // T3a test aids: the box gives the keyboard back as on a blur (the native path), and a draft in the box's own field, without a key
@@ -1146,7 +1148,8 @@ pub fn tray_single(app: &AppHandle) {
     dismiss_tray_flyout();
     TRAY_GEN.fetch_add(1, Ordering::SeqCst);
     let app = app.clone();
-    std::thread::spawn(move || box_toggle(&app, true)); // no double click any more (ADR-0160): no wait to tell the two apart
+    // no double click any more (ADR-0160): no wait to tell the two apart. With the group chat the press is routed (T3b1): in solo the tray hides or shows Peak
+    std::thread::spawn(move || if chat_member() { press(&app, crate::press::Press::Tray) } else { box_toggle(&app, true) });
 }
 
 /// A double click on the tray (with the flag): it cancels the single click that came with it, then everyone goes in or the last one comes out.
@@ -1396,6 +1399,7 @@ pub fn duo_focus_box(app: AppHandle) {
 
 /// The shortcut (ADR-0159): open the box, or give it the keyboard if it is showing; never hide it (Esc, a click elsewhere and the fade do that).
 pub fn chatbox_open(app: &AppHandle) {
+    if chat_member() { press(app, crate::press::Press::Shortcut); return; } // T3b1: routed; in solo it opens Peak's solo input, never the box
     if entry_pending() { log(app, "shortcut during an entry: deferred to the page"); let _ = app.emit_to("main", "duo-open-deferred", "shortcut"); return; }
     open_box_now(app);
 }
@@ -1412,6 +1416,49 @@ pub fn chatbox_toggle(app: &AppHandle) { box_toggle(app, false); }
 /// Paws is a member of the chat now (the chat-member mode with Paws out): a visit is open.
 fn visit_open(app: &AppHandle) -> bool {
     chat_member() && app.try_state::<Duo>().is_some_and(|d| d.state.lock().unwrap().pets.paws.out)
+}
+
+/// T3b1 (issue 28): a press with the group chat, routed by `press::route` and done here. Logged with its route (no text, no title).
+pub fn press(app: &AppHandle, p: crate::press::Press) { press_as(app, p, false); }
+fn press_as(app: &AppHandle, p: crate::press::Press, settled: bool) {
+    use crate::press::Route;
+    let peak_visible = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false));
+    let (pending, in_visit) = (entry_pending() && !settled, visit_open(app));
+    let r = crate::press::route(p, pending, in_visit, peak_visible);
+    log(app, &format!("press {}: entry={pending} visit={in_visit} peak_visible={peak_visible} -> {r:?}", p.name()));
+    match r {
+        Route::Defer => { let _ = app.emit_to("main", "duo-open-deferred", p.name()); }
+        Route::FocusBox => {
+            dismiss_tray_flyout();
+            if p == crate::press::Press::DoubleClick { duo_open_box(app.clone(), "peak".into()); } else { open_box_now(app); } // a double click keeps ADR-0145's `@Name`
+        }
+        Route::BoxTray => box_toggle(app, true),
+        Route::SoloInput { show_peak } => {
+            if show_peak { peak_shown_by_press(app, true); }
+            let _ = app.emit_to("main", "duo-solo-input", p.name());
+        }
+        Route::ShowPeak => peak_shown_by_press(app, true),
+        Route::TogglePeak => peak_shown_by_press(app, !peak_visible),
+        Route::Nothing => {}
+    }
+}
+
+/// A press shows or hides Peak in solo (the tray, a second start, the shortcut with Peak hidden): its window with the system pair (`set_peak_visible`, as the tray
+/// without the experiment; ADR-0186 decision 6) and the saved state with it, so that the check of ADR-0158 does not undo it. At once, no walk (as without the
+/// experiment).
+fn peak_shown_by_press(app: &AppHandle, show: bool) {
+    peak_present(app, show);
+    crate::set_peak_visible(app, show);
+}
+
+/// The page asks for a press (its double click, a press it kept during an entry): routed as the native ones. `settled`: the page says the entry this press
+/// waited for has its outcome, so it is not deferred again (the native generation may not be cleared yet when this arrives).
+#[tauri::command]
+pub fn duo_press(app: AppHandle, press: String, settled: Option<bool>) {
+    if !chat_member() { return; }
+    let Some(p) = crate::press::Press::parse(&press) else { return };
+    let settled = settled.unwrap_or(false);
+    std::thread::spawn(move || press_as(&app, p, settled));
 }
 
 /// The tray and the shortcut on the box (`fade::tray_act`): the person writing in it asks again, off the screen; showing but the mouse goes through it, it takes
@@ -1726,7 +1773,7 @@ pub fn chatbox_hold(app: AppHandle, held: bool, seq: u64) {
 #[tauri::command]
 pub fn chatbox_end(app: AppHandle, round: u64) {
     // the guards are read now, when the answer arrives, not at the watcher's next look (Codex's R1): the pointer, the keyboard, a draft, the pin; a box whose
-    // pointer cannot be read counts as mattering (no end on a state not seen; the question is asked again)
+    // pointer cannot be read counts as mattering (no end on a state not seen): the clock is reset and this completion is void, so the 20 s start again
     let matters = match app.get_webview_window(BOX_LABEL) {
         Some(w) if w.is_visible().unwrap_or(false) => match pointer_on_box(&app, &w) { Some((inside, ..)) => box_matters(inside, &w), None => true },
         _ => false,

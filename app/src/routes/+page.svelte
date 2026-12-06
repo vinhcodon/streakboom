@@ -141,6 +141,7 @@
   import { escapeRow, initialLane, stepLane, type LaneOut } from "$lib/lane";
   import { engage as engagePure, markShown as markShownPure, minuteIncrement, noShown, type DayCounter, type DayStat } from "$lib/bond";
   import { HOLD_ACTS_ON_FADE, HoldReporter, answerFadeDone, held as fadeHeld, type Pending as FadePending } from "$lib/fade";
+  import { boxAmbientNow, soloInputAct } from "$lib/press";
 
   // Pet window layout (logical px) - keep in sync with src-tauri/src/lib.rs.
   const PET_LEFT = 10;
@@ -1991,14 +1992,37 @@
   function onDblClick() {
     clearTimeout(clickTimer);
     if (quiet || suppressClick) return;
-    if (duoOn) { if (entries.pending()) { deferredOpen = "double click"; void invoke("duo_log", { line: "entry: a double click waits for the entry" }).catch(() => {}); return; } void invoke("duo_open_box", { pet: "peak" }); return; } // ADR-0145: the chat box takes the keyboard, not the old input above Peak
+    if (duoOn) {
+      if (entries.pending()) { deferredOpen = "double click"; void invoke("duo_log", { line: "entry: a double click waits for the entry" }).catch(() => {}); return; }
+      // T3b1 (row 26): with the group chat a double click is routed natively: Peak's solo input in solo (the native side answers with duo-solo-input), the box in a visit
+      if (pawsMode === "chat") { void invoke("duo_press", { press: "double click" }).catch(() => {}); return; }
+      void invoke("duo_open_box", { pet: "peak" }); return; // ADR-0145: the chat box takes the keyboard, not the old input above Peak (the older duo modes)
+    }
     if (panel) return closePanel();
+    soloOpen();
+  }
+
+  /** Peak's solo input, as a double click opens it without the experiment: the ask card while there is no brain yet, else the chat. */
+  function soloOpen() {
     engage(); // answering the pet's line by opening the chat (a typed message never counts)
     data = { ...data, brain: { ...data.brain, menuOpens: data.brain.menuOpens + 1 } };
     track("first_interaction");
     if (shouldAskBrain(data, Date.now(), hasKey)) showAsk();
     else openChat();
     scheduleSave();
+  }
+
+  /** T3b1 (rows 26 and 28b, ADR-0167 decision 4): a press routed to Peak's solo input with the group chat (lib/press.ts decides; the native side showed a hidden
+   *  Peak first). */
+  function soloInput(press: string) {
+    const act = soloInputAct(press, { quiet, dozing: isDozing(pose), panel });
+    void invoke("duo_log", { line: `solo input (${press}): ${act.join(", ") || "nothing"}` }).catch(() => {});
+    for (const a of act) {
+      if (a === "wake") enter("idle");
+      else if (a === "keyboard") void invoke("bubble_keyboard").catch(() => {});
+      else if (a === "close") closePanel();
+      else if (a === "open") soloOpen();
+    }
   }
 
   function openChat() {
@@ -2510,7 +2534,10 @@
       endGen: (g) => void invoke("duo_entry_end", { g }).catch(() => {}),
       memberStuck: () => { void refreshPawsOut(); },
       takeDeferred: () => { const d = deferredOpen; deferredOpen = null; return d; },
-      doDeferred: (press) => { if (press === "second-start") void invoke("duo_second_start_resume").catch(() => {}); void invoke("duo_focus_box").catch(() => {}); },
+      doDeferred: (press) => {
+        if (pawsMode === "chat") { void invoke("duo_press", { press, settled: true }).catch(() => {}); return; } // T3b1: routed after the outcome (a failed entry: solo, never the box)
+        if (press === "second-start") void invoke("duo_second_start_resume").catch(() => {}); void invoke("duo_focus_box").catch(() => {});
+      },
       log: (line) => void invoke("duo_log", { line }).catch(() => {}),
     });
   }
@@ -2570,7 +2597,8 @@
     const s = JSON.stringify(v);
     if (!force && s === lastBox) return;
     lastBox = s;
-    if (boxTurns.length > lastBoxTurns) void invoke("duo_box_ambient").catch(() => {}); // a message arrived: the ambient log shows it (no focus taken)
+    // a message arrived: the ambient log shows it (no focus taken). T3b1: with the group chat only in a visit or an entry; in solo the talk is Peak's bubble
+    if (boxTurns.length > lastBoxTurns && boxAmbientNow(pawsMode, pawsOutNow, entries.busy())) void invoke("duo_box_ambient").catch(() => {});
     lastBoxTurns = boxTurns.length;
     void emitTo("chatbox", "chatbox-view", v).catch(() => {});
   }
@@ -3932,10 +3960,12 @@
       }));
       cleanups.push(await win.listen<string>("duo-open-deferred", (e) => {
         if (entries.pending()) { deferredOpen = e.payload; void invoke("duo_log", { line: `entry: a ${e.payload} waits for the entry` }).catch(() => {}); }
+        else if (pawsMode === "chat") void invoke("duo_press", { press: e.payload, settled: true }).catch(() => {}); // T3b1: the entry already has its outcome here
         else if (e.payload === "second-start") void invoke("duo_second_start_resume").catch(() => {});
         else void invoke("duo_focus_box").catch(() => {});
       }));
       cleanups.push(await win.listen<BoxAction>("chatbox-action", (e) => onBoxAction(e.payload)));
+      cleanups.push(await win.listen<string>("duo-solo-input", (e) => soloInput(e.payload))); // T3b1: a press routed to Peak's solo input
       cleanups.push(await win.listen<string>("duo-type", (e) => void sendChat(e.payload))); // developer channel: a message typed without the box
       cleanups.push(await win.listen<PetId>("duo-tucked", (e) => { talk.tucked(e.payload); dropPetLines(e.payload); if (e.payload === "peak") soloWork.cancel(); if (e.payload === "paws") endEntry("Paws tucked in"); void refreshPawsOut(); }));
       cleanups.push(await win.listen("duo-visit-ended", () => {
