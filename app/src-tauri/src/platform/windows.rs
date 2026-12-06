@@ -113,6 +113,11 @@ pub fn precise_sleep(ms: u64) {
     });
 }
 
+/// The system handle (the HWND) of one of the program's own windows, as the number the functions below take; None if Tauri cannot give it.
+pub fn own_handle(win: &WebviewWindow) -> Option<isize> {
+    win.hwnd().ok().map(|h| h.0 as isize)
+}
+
 /// Show a window without making it the active one (`SW_SHOWNOACTIVATE`), so that Peak reappearing by itself never takes
 /// the keyboard focus. If the call fails, it is an ordinary `show`.
 pub fn show_without_activating(win: &WebviewWindow) {

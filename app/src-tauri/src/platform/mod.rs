@@ -11,6 +11,8 @@
 //! - `timer_period(begin)`: ask for a finer system timer while a flight runs, and give it back.
 //! - `pointer_pos() -> Option<(i32, i32)>`, `window_rect_of(hwnd) -> Option<(i32, i32, i32, i32)>`: the pointer's position, and the rectangle of one of the program's own visible windows; read by the fine sampler near Peak (ADR-0135, a test build only for now).
 //! - `precise_sleep(ms)`: sleep with a timer of the calling thread that keeps a short period (8 ms) without a finer system timer for the whole program.
+//! - `own_handle(window) -> Option<isize>`: the system handle of one of the program's own windows, as the number `cover_at`, `raise_own`,
+//!   `window_rect_of` and `set_capture_exclusion` take; None where there is none (the stubs).
 //! - `show_without_activating(window)`: show a window without taking the keyboard focus.
 //! - `ground_of_point(x, y) -> Ground`: the **kind** of thing at a physical point (the desktop, the taskbar, a window, the window in front, Peak itself), never what it is.
 //! - `window_id_at(x, y) -> u64`, `window_holds(id, x, y) -> bool`: an opaque number for the ordinary window at a point, and whether it is still there.

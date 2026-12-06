@@ -772,6 +772,22 @@ pub fn delete_key(p: Provider) -> Result<(), AiError> {
 // ------------------------------------------------------------------- tests
 
 #[cfg(test)]
+mod keystore_tests {
+    /// The platform's own credential store is compiled in, not the `keyring` mock (which keeps a password only inside the `Entry` that set
+    /// it): a throwaway string set through one entry is read through a new one, then deleted. It touches the real store (the Keychain, the
+    /// Credential Manager) under a test-only service, never the app's, so it is run by hand: `cargo test keystore -- --ignored`.
+    #[test]
+    #[ignore]
+    fn the_native_store_keeps_a_value_between_entries() {
+        let (service, user) = ("com.streakboom.app.test", "throwaway");
+        keyring::Entry::new(service, user).unwrap().set_password("not-a-key").unwrap();
+        let read = keyring::Entry::new(service, user).unwrap().get_password();
+        let _ = keyring::Entry::new(service, user).unwrap().delete_credential();
+        assert_eq!(read.ok().as_deref(), Some("not-a-key"), "a new entry must read what another one stored");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     /// A fingerprint of the persona for every language, tier and tone, ignoring runs of spaces (so a stray double space is
     /// not a change): FNV-1a over the words. RX-5 splits the persona into files and must not change a word of it.

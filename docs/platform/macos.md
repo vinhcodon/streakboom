@@ -1,6 +1,6 @@
 # Streakboom on macOS (a working document of the spike)
 
-**Status:** started 2026-11-21 (ADR-0132; the author has a Mac with Apple Silicon and develops and tries it on his own machine first). Nothing here is verified on a Mac yet: **everything in the "to verify" columns comes from general knowledge, not from a run.** The session on the Mac keeps this file true as it learns; the facts stay here, the choices go to ADRs and the checks to `docs/plans/verification-debt.md` (prefix **M-n** for the macOS checks).
+**Status:** started 2026-11-21 (ADR-0132; the author has a Mac with Apple Silicon and develops and tries it on his own machine first). **M0 was reached on 2026-12-07** (the last section); the "to verify" column below still comes from general knowledge, not from a run. The session on the Mac keeps this file true as it learns; the facts stay here, the choices go to ADRs and the checks to `docs/plans/verification-debt.md` (prefix **M-n** for the macOS checks).
 
 ## Scope of the spike (not distribution)
 Run on the author's Mac, from source (`npm run tauri dev`). **Not in scope now:** signing, notarization, a `dmg`, the auto-update, the CI release, a download on the website (each comes with the first distribution; Apple Developer account and the oldest macOS supported are open).
@@ -32,4 +32,16 @@ Everything the program asks of the system goes through `app/src-tauri/src/platfo
 | transparent window | works | needs `macOSPrivateApi` (set in `tauri.macos.conf.json`, with the `macos-private-api` feature of `tauri`) |
 
 ## What the session found (append here, dated)
-_Nothing yet._
+
+### 2026-12-07: M0 reached (session `Streakboom · macOS (C8)`, branch `macos-spike`)
+**The machine:** macOS 27.2.1 on Apple Silicon (arm64), a 14-inch Retina screen of 1470 points with a notch, Node 24.14.1, Rust 1.100.1 installed with rustup. The choices of ADR-0193: Apple Silicon only, macOS 13 or newer, `objc2` for the senses.
+
+**What did not build, and the fix:**
+1. `tauri-build` stopped: *"the tauri dependency features on the Cargo.toml file does not match the allowlist"*. It reads only the main `tauri` entry, not the `cfg(target_os = "macos")` table. This is V-178 seen from the other side: `macos-private-api` is now on the main `tauri` dependency and `macOSPrivateApi: true` in `tauri.conf.json` (both do nothing on Windows); `tauri.macos.conf.json` keeps the same flag, harmless, and is where the macOS bundle settings will go.
+2. Four calls to `WebviewWindow::hwnd()` in `lib.rs` (`cover_probe`, the cover check of the hit-test thread, `spawn_fast_pass`, the capture exclusion) exist only on Windows. A new contract function `own_handle(window) -> Option<isize>` (Windows: the HWND as before; the stub: `None`) replaces them, so no caller asks Tauri for a Windows handle directly.
+
+**What runs:** `cargo check --all-targets` (6 warnings: Windows helpers unused on the Mac), `cargo test` 118 passed, 8 ignored; `npm test` 422 passed; `svelte-check` 0 errors; `npm run tauri dev` opens Peak, the author: "peak có hiện ra giống trong windows". Peak's window is 140 by 140 points at window level 5, bottom right. The data folder is `~/Library/Application Support/com.streakboom.app/` (created by this first run; there was none to back up). The Keychain is the store (`cargo test keystore -- --ignored`: a throwaway value set through one entry is read through a new one; the `keyring` mock would fail that).
+
+**The menu bar item:** it exists (the app reported its place, right of the notch), and a left click showed and hid Peak as on Windows, but a right click did nothing, so Settings could not be reached; "Hide Streakboom" and "Quit Streakboom" were macOS's own application menu. ADR-0193: on macOS a click opens the menu (`show_menu_on_left_click(cfg!(target_os = "macos"))`, the left-click show and hide only off macOS). Seen by the author: the left and the right click open the menu, Settings opens, Show / Hide works.
+
+**Not verified:** M-1 and M-2 in `docs/plans/verification-debt.md` (a real key across a restart, a release build, macOS 13, monitors and Spaces, the menu in other languages and in a dark or full menu bar, Windows after these changes). **Next, M1:** no Dock icon (`ActivationPolicy::Accessory`), Peak on every Space and over full-screen apps, clicks through the transparent part, showing without taking the focus, the drag and the bubble, the work area under the menu bar and above the Dock.

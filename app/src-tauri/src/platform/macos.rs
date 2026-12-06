@@ -32,6 +32,11 @@ pub fn window_rect_of(_hwnd: isize) -> Option<(i32, i32, i32, i32)> {
     None
 }
 
+/// No handle yet: every function here that takes one is still a stub (the spike gives it a meaning when a sense needs it).
+pub fn own_handle(_win: &WebviewWindow) -> Option<isize> {
+    None
+}
+
 pub fn show_without_activating(win: &WebviewWindow) {
     let _ = win.show();
 }

@@ -10,7 +10,7 @@ mod updater;
 
 use brain::{AiError, Kind, Turn};
 use layout::Area;
-use platform::{busy_now, last_input_idle_ms, pointer_pos, primary_button_raw, precise_sleep, show_without_activating, timer_period, window_rect_of};
+use platform::{busy_now, last_input_idle_ms, own_handle, pointer_pos, primary_button_raw, precise_sleep, show_without_activating, timer_period, window_rect_of};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -496,7 +496,7 @@ fn cat_covered_at(x: i32, y: i32, scale: f64, own: isize, raise: bool) -> bool {
 
 #[tauri::command]
 fn cover_probe(window: WebviewWindow, points: Vec<(i32, i32)>, raise: bool) -> Result<Vec<bool>, String> {
-    let own = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let own = own_handle(&window).ok_or("no window handle")?;
     let ask = |pts: &[(i32, i32)]| pts.iter().map(|(x, y)| ground::cover_at(own, *x, *y)).collect::<Vec<bool>>();
     let mut out = ask(&points);
     if raise && out.iter().any(|c| *c) {
@@ -1319,8 +1319,8 @@ fn spawn_hit_test(app: AppHandle, win: WebviewWindow) {
             // 3 seconds while it lasts (it may have been busy the first time)
             if cover_checked.elapsed() >= Duration::from_secs(1) && win.is_visible().unwrap_or(false) {
                 cover_checked = Instant::now();
-                if let (Ok(pos), Ok(scale), Ok(h)) = (win.outer_position(), win.scale_factor(), win.hwnd()) {
-                    let covered = cat_covered_at(pos.x, pos.y, scale, h.0 as isize, true);
+                if let (Ok(pos), Ok(scale), Some(h)) = (win.outer_position(), win.scale_factor(), own_handle(&win)) {
+                    let covered = cat_covered_at(pos.x, pos.y, scale, h, true);
                     if covered != was_covered || (covered && cover_told.elapsed() >= Duration::from_secs(3)) {
                         was_covered = covered;
                         cover_told = Instant::now();
@@ -1368,7 +1368,7 @@ fn spawn_fast_pass(app: AppHandle, win: WebviewWindow) {
         return; // the second condition is for the A/B measurement of the cost (a test build, set by hand)
     }
     std::thread::spawn(move || {
-        let hwnd = win.hwnd().ok().map(|h| h.0 as isize);
+        let hwnd = own_handle(&win);
         let mut scale = win.scale_factor().unwrap_or(1.0);
         let mut scale_at = Instant::now();
         let epoch = Instant::now();
@@ -1540,7 +1540,7 @@ async fn screen_grid(app: AppHandle) -> Option<ScreenGrid> {
     let (gw, gh) = picture::grid_dims(w, h)?;
     // Peak's own windows (the pet, the bubble, the overlay) are taken out of the capture for the moment of taking it (they were found to be in it)
     // (only the ones that are on the screen: a hidden window is not in the picture, and Windows may refuse the change for it)
-    let hwnds: Vec<isize> = ["main", "bubble", "overlay"].iter().filter_map(|l| app.get_webview_window(l)).filter(|w| w.is_visible().unwrap_or(false)).filter_map(|w| w.hwnd().ok()).map(|h| h.0 as isize).collect();
+    let hwnds: Vec<isize> = ["main", "bubble", "overlay"].iter().filter_map(|l| app.get_webview_window(l)).filter(|w| w.is_visible().unwrap_or(false)).filter_map(|w| own_handle(&w)).collect();
     // the diagnostic picture with our windows in it (the count of `own_cells` on the overlay) is taken only while the overlay is open
     let diagnostic = app.get_webview_window("overlay").is_some();
     let hwnds_n = hwnds.len();
@@ -1778,7 +1778,9 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id("tray")
         .tooltip("Streakboom")
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        // Windows: the left click shows or hides Peak and the right click opens the menu. macOS shows no menu on a right click of a
+        // menu bar item, so there the left click opens the menu (the habit of the platform) and Show / Hide is in it.
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "toggle" => toggle_visibility(app),
             "settings" => open_settings_async(app),
@@ -1800,6 +1802,7 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
                 button_state: MouseButtonState::Up,
                 ..
             } = event
+                && !cfg!(target_os = "macos")
             {
                 toggle_visibility(tray.app_handle());
             }

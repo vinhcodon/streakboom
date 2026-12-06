@@ -1,0 +1,26 @@
+# ADR-0193: The macOS spike targets Apple Silicon on macOS 13 or newer, calls the system through objc2, and the menu bar item opens its menu on a click
+
+- **Status:** accepted on 2026-12-07. **The number is provisional:** the coordinator (C1) assigns ADR numbers (ADR-0189) and could not be reached from the Mac; 0193 was the next free number on every branch of `origin` on 2026-12-07. It authorises no push, release, signing or distribution.
+- **Date:** 2026-12-07
+- **Decided by:** Vinh (author), as multiple choices: "đồng ý cả 4 đề xuất" (the oldest macOS, the chip, the bindings, and starting M0), then "Trái mở menu" and, after trying it, "chuột phải cũng mở menu, giữ nguyên vậy". Recorded by Claude, the macOS session (`Streakboom · macOS (C8)`; the role code C8 is also to be confirmed by C1).
+
+## Context
+ADR-0132 planned a macOS spike on the author's Apple Silicon Mac after the platform layer, and left the oldest macOS supported and an Intel build open. M0 (docs/platform/macos.md) was reached on 2026-12-07: the program compiles and runs from source on the Mac and Peak shows as on Windows. On the Mac the menu bar item (the tray) showed Peak and hid it on a left click, as on Windows, but a right click did nothing, so Settings, Quiet mode and Quit could not be reached (the "Hide Streakboom" and "Quit Streakboom" the author found are the application menu macOS adds, not ours).
+
+## Decision
+1. **Oldest macOS: 13 (Ventura).** Nothing older is tried or promised.
+2. **Apple Silicon only** (`aarch64-apple-darwin`). No Intel or universal build for now.
+3. **The macOS senses call the system through the `objc2` family of crates** (`objc2`, `objc2-app-kit`, `objc2-core-graphics` and their siblings), not the older `cocoa` and `core-graphics` crates. Each sense is still its own decision under ADR-0031 and ADR-0132.
+4. **On macOS a click on the menu bar item opens its menu** (Show / Hide, Settings..., Quiet mode, Quit), the habit of the platform; a left click no longer shows or hides Peak there, Show / Hide does. The right click opens the same menu (seen, not chosen in code). **Windows is unchanged**: the left click shows or hides Peak and the right click opens the menu.
+
+## Alternatives considered
+- macOS 12, or only the author's own macOS: 12 costs testing for few users; "only mine" leaves no floor to state.
+- A universal build: twice the build and a machine to try it on, for no user yet.
+- `cocoa` and `core-graphics`: older, less maintained, untyped `id` calls.
+- On macOS, keep the left click for show and hide and open the menu on a right click by hand (catch the click, pop the menu): more code against the platform's habit, and not tried.
+
+## Consequences
+- `tauri.conf.json` gets `"bundle.macOS.minimumSystemVersion": "13.0"` when a macOS bundle is first made (not in the spike).
+- `lib.rs` `build_tray`: `show_menu_on_left_click(cfg!(target_os = "macos"))`, and the left-click show and hide only off macOS.
+- The menu bar item's picture is the colour app icon; whether it should be a template image (black and white, following the menu bar) is open.
+- Not verified: macOS 13 itself (the author's Mac runs 27.2.1), the Windows build after the change (by CI or a Windows machine).
