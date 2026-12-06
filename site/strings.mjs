@@ -189,21 +189,23 @@ export const STRINGS = {
               "“Then I’m right on time.”"
             ]
           },
-          "I hadn’t thought of an answer. Luckily, no one made me."
+          "“You two.” As if I were one of the people. I let it go. I was feeling generous.",
+          "As for “right on time”, I’m not sure. I’ve been sitting here from the start, and I have never seen a moment that needed a dog."
         ]
       },
       {
         "who": "Vinh Codon",
         "parts": [
-          "Paws asked what I was doing. I said I had one paragraph left, the same one as last time. Paws asked permission to stand guard over it.",
+          "Paws asked what I was doing. I said I had one bug left, the same one as last time. Paws asked permission to stand guard over it.",
           "I finished my water, laughed, and went back to work."
         ]
       },
       {
         "who": "Peak",
         "parts": [
-          "Paws said goodbye and left. My human went back to clattering away.",
-          "I still had a sitting shift to finish."
+          "Paws guarded the bug very seriously. The bug hid better than ever. Paws called that good guarding.",
+          "Then Paws said goodbye and backed out, bowing to every icon on the screen. It took a while. My human went back to clattering away.",
+          "I still had a sitting shift to finish. Mine needs no guard. When you’re this good, it doesn’t."
         ]
       }
     ],
@@ -489,21 +491,23 @@ export const STRINGS = {
               "— Thế thì tôi tới đúng lúc."
             ]
           },
-          "Tôi chưa kịp nghĩ ra câu trả lời. Cũng may, không ai bắt tôi phải nghĩ."
+          "Nó gọi tôi là người. Tôi bỏ qua, hôm nay tôi rộng lượng.",
+          "Còn \"đúng lúc\" thì tôi không chắc. Tôi ngồi đây từ đầu, chưa thấy lúc nào cần thêm một con chó."
         ]
       },
       {
         "who": "Vinh Codon",
         "parts": [
-          "Paws hỏi tôi đang làm gì. Tôi bảo còn một đoạn nữa, đoạn này tôi viết từ lần trước. Paws xin phép đứng canh nó.",
+          "Paws hỏi tôi đang làm gì. Tôi bảo còn một con bug, con này tôi sửa từ lần trước. Paws xin phép đứng canh nó.",
           "Tôi uống nốt nước, cười một cái rồi quay lại làm."
         ]
       },
       {
         "who": "Peak",
         "parts": [
-          "Paws chào rồi đi. Chủ tôi lại gõ lạch cạch.",
-          "Tôi vẫn còn ca ngồi."
+          "Paws canh con bug rất nghiêm. Con bug trốn kỹ hơn hẳn. Paws bảo thế là canh tốt.",
+          "Rồi Paws chào, lùi ra, cúi chào từng cái icon trên màn hình. Mất một lúc. Chủ tôi lại gõ lạch cạch.",
+          "Tôi vẫn còn ca ngồi. Ca của tôi không cần ai canh. Giỏi thì không cần."
         ]
       }
     ],
