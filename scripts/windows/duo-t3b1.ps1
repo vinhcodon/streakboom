@@ -20,7 +20,14 @@
 #   passive     solo, the stand-in in front: Peak's passive line shows its bubble and the stand-in keeps the keyboard (E3)
 #   recreate    the bubble is destroyed after it stays unused (45 s), and a double click makes and opens it again
 #   typing      ADR-0187: typing into Peak's bubble input while a reply line arrives in it, against no line (-Trials each), the field read with UI Automation
-# Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act).
+# Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
+# precondition or stimulus was not there). Decided BEFORE the run (R2 of #28, Codex X1):
+#   typing    every counted trial with lost, added or changed text is a FAIL (with the reply or without it). A trial counts only if its stimulus is valid: a reply
+#             line must be logged after the first key and before the last (while keys were sent) and the bubble must still show and have the keyboard; a control
+#             counts only if no line came by itself. Fewer than -MinValid (default 75% of -Trials) valid trials of either kind: the case is INCONCLUSIVE, a VOID (exit 2),
+#             never a pass.
+#   ending    (row 28b) the box must show before the tray (an open visit), and the shortcut must be routed after the visit ended and within -HideOutMs (300) of
+#             it; a press outside that window did not test the hide-out: VOID, not a pass.
 #
 # -Dry: offline, for the dry run only, with the same control flow. Only these primitives differ: the program is t3b1-fakeprogram.ps1 (the same command file
 # and log lines, its own Peak, bubble and box windows, read with UI Automation), the window in front is the one the stand-in program says (never taken),
@@ -32,7 +39,7 @@ param([string]$Exe = "", [Parameter(Mandatory = $true)][string]$Out,
       [int]$Trials = 20, [int]$KeyMs = 70, [int]$Seed = 0, [int]$RecreateWaitSec = 55, [int]$StartWaitSec = 9,
       [int]$IdleCapSec = 360, [int]$IdleMarginMs = 10000, [string]$IdleFile = "",
       [switch]$Dry, [string]$Fault = "", [string]$FakeProgram = "", [string]$StandIn = "",
-      [string]$Lease = "", [string]$LockFile = "", [int]$NeedMinutes = 25)
+      [string]$Lease = "", [string]$LockFile = "", [int]$NeedMinutes = 25, [int]$MinValid = 0, [int]$HideOutMs = 300)
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path # $PSScriptRoot is empty in a default of PowerShell 5.1
 . (Join-Path $here "live-lock.ps1") # ADR-0190: a live run holds the exact lease before it starts the program, sends input or touches app data. This script never releases it (the data restore of the runner comes after); the runner does.
@@ -318,6 +325,7 @@ try {
     if ($list -contains "ending") {
       Note "CASE" "ending: the tray ends the visit; the shortcut right after goes to Peak's bubble and the box does not come back"
       # the tray and the shortcut in ONE write: the program reads the lines one after the other, so the shortcut comes inside the box's 0.3 s hide-out (row 28b)
+      if (-not (Shown $BOX)) { VoidErr "ending: precondition not met: the box is not showing, so there is no open visit to end (row 28b not exercised)" }
       $t = NowMs
       CmdNoWait "press:tray`npress:shortcut"
       if (-not (CmdConsumed)) { VoidErr "ending: the program did not read the commands" }
@@ -326,7 +334,8 @@ try {
       Check ([bool]$e) "ending: the visit ends"
       $r2 = WaitLine $t '^press shortcut: ' 3000
       $gap = if ($e -and $r2) { $r2.ms - $e.ms } else { -1 }
-      Note "INFO" ("ending: the shortcut was routed {0} ms after the visit ended (the box hides over 300 ms)" -f $gap)
+      Note "INFO" ("ending: the shortcut was routed {0} ms after the visit ended (the box hides over {1} ms)" -f $gap, $HideOutMs)
+      if ($gap -lt 0 -or $gap -ge $HideOutMs) { VoidErr "ending: the shortcut was routed $gap ms after the visit ended, not within the box's $HideOutMs ms hide-out: row 28b was not exercised" }
       Check ($r2 -and $r2.t -match '-> SoloInput \{ show_peak: false \}$') "ending: the shortcut goes to Peak's solo input"
       Check (WaitShown $BOX $false 2000) "ending: the box is hidden and does not come back"
       Start-Sleep 1; Check (-not (Shown $BOX)) "ending: the box is still hidden a second later"
@@ -364,7 +373,8 @@ try {
     $b = Win $BUBBLE
     if (-not (WaitFront $b 3000)) { VoidErr "typing: the bubble input did not take the keyboard" }
     $kinds = @(@("line") * $Trials + @("control") * $Trials) | Sort-Object { $rng.Next() }
-    $tally = @{ line = @(0, 0); control = @(0, 0); spont = 0; noline = 0 }
+    $tally = @{ line = @(0, 0); control = @(0, 0); spont = 0; noline = 0; late = 0; nosurface = 0 }
+    if ($MinValid -le 0) { $MinValid = [int][math]::Ceiling(0.75 * $Trials) }
     $n = 0
     foreach ($k in $kinds) {
       $n++
@@ -375,25 +385,33 @@ try {
       Start-Sleep -Milliseconds 400
       if ((FieldText $b) -ne "") { VoidErr "typing trial ${n}: the field could not be cleared" }
       $t0 = NowMs; $trig = -1; $act = $null
-      if ($k -eq "line") { $trig = $rng.Next(15, 70); $act = [Action] { CmdNoWait "type:a4 ping $n" } }
+      $script:trigAt = 0
+      if ($k -eq "line") { $trig = $rng.Next(15, 70); $act = [Action] { $script:trigAt = NowMs; CmdNoWait "type:a4 ping $n" } }
       $r = TypeInto $b $Text $trig $act
+      $typedEnd = NowMs
       if ($r.stop -eq "front") { VoidErr "typing trial ${n}: the bubble lost the keyboard during the trial" }
       if ($act -and -not (CmdConsumed)) { VoidErr "typing trial ${n}: the program did not read the command" }
       Start-Sleep -Milliseconds 800
       $got = FieldText $b
       $i = 0; while ($i -lt $Text.Length -and $i -lt $got.Length -and $Text[$i] -eq $got[$i]) { $i++ }
       $whole = $Text -ceq $got
-      $arrived = @(LinesAfter $t0 '^line peak say').Count
+      $lineLogs = @(LinesAfter $t0 '^line peak say'); $arrived = $lineLogs.Count
       $counted = $true; $note = ""
       if ($k -eq "control" -and $arrived -gt 0) { $counted = $false; $tally.spont++; $note = "a line arrived by itself: not counted" }
       if ($k -eq "line" -and $arrived -eq 0) { $counted = $false; $tally.noline++; $note = "no line arrived: not counted" }
-      if ($counted) { if ($whole) { $tally[$k][0]++ } else { $tally[$k][1]++ } }
+      # the stimulus must have come while keys were being sent: after the trigger key, before the last key (not merely sometime after the trial began)
+      if ($k -eq "line" -and $arrived -gt 0 -and -not ($lineLogs | Where-Object { $_.ms -ge $script:trigAt -and $_.ms -le $typedEnd })) { $counted = $false; $tally.late++; $note = "the line was not logged while keys were sent: not counted" }
+      # and the own-input surface must have been there to see it: the bubble still shows and has the keyboard
+      if ($k -eq "line" -and $counted -and -not ((Shown $BUBBLE) -and (Front) -eq $b)) { $counted = $false; $tally.nosurface++; $note = "the bubble input was not showing with the keyboard after the line: not counted" }
+      if ($counted) { if ($whole) { $tally[$k][0]++ } else { $tally[$k][1]++; Note "FAIL" ("typing trial {0} ({1}): the text was not whole (missing {2}, extra {3}, first difference at {4})" -f $n, $k, [math]::Max(0, $Text.Length - $got.Length), [math]::Max(0, $got.Length - $Text.Length), $i) } }
       Add-Content -Encoding utf8 $csv ("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10}" -f $n, $k, $r.sent, $whole, [math]::Max(0, $Text.Length - $got.Length), [math]::Max(0, $got.Length - $Text.Length), $(if ($whole) { -1 } else { $i }), $trig, $arrived, $counted, (("$note " + $(if ($whole) { "" } else { "got: $got" })).Trim() -replace ',', ';'))
       if ($k -eq "line") { Start-Sleep -Milliseconds 1500 } # the reply settles before the next trial
     }
-    $summary["typing"] = ("with a reply arriving {0} whole, {1} broken; without {2} whole, {3} broken; not counted: {4} lines that came by themselves, {5} trials with no line" -f $tally.line[0], $tally.line[1], $tally.control[0], $tally.control[1], $tally.spont, $tally.noline)
+    $summary["typing"] = ("with a reply arriving {0} whole, {1} broken; without {2} whole, {3} broken; not counted: {4} lines that came by themselves, {5} trials with no line, {6} lines outside the typing window, {7} without the bubble's keyboard" -f $tally.line[0], $tally.line[1], $tally.control[0], $tally.control[1], $tally.spont, $tally.noline, $tally.late, $tally.nosurface)
     Note "RESULT" "typing: $($summary['typing'])"
     BubbleEsc
+    $validLine = $tally.line[0] + $tally.line[1]; $validControl = $tally.control[0] + $tally.control[1]
+    if ($validLine -lt $MinValid -or $validControl -lt $MinValid) { VoidErr "typing: inconclusive: $validLine valid trials with a reply and $validControl without, fewer than the $MinValid required (the stimulus or the control was not there)" }
   }
 } catch {
   $m = $_.Exception.Message

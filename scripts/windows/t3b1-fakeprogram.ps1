@@ -7,6 +7,8 @@
 #   boxonsolo   a solo double click shows the box;            noshow      a second start does not show a hidden Peak;
 #   stealfront  a passive line takes the front;               dropletter  a reply arriving drops the field's last letter;
 #   reopenbox   a press during the end of a visit shows the box again;   nodestroy  the bubble is never destroyed;   strayfront  someone else comes in front while typing
+#   noline      a typed command never brings a reply line (no stimulus);   lateline  the line comes 2.5 s late, after the typing;
+#   latepress   a shortcut in the box's hide-out is routed 600 ms late (outside the 0.3 s);   nobox  an invitation commits without showing the box
 param([Parameter(Mandatory = $true)][string]$Data, [string]$Fault = "none", [switch]$Second, [int]$DestroySec = 3)
 $ErrorActionPreference = "Stop"
 $cmdFile = Join-Path $Data "duo-cmd.txt"; $logFile = Join-Path $Data "duo-log.txt"; $frontFile = Join-Path $Data "dry-front.txt"; $keyFile = Join-Path $Data "dry-key.txt"
@@ -56,6 +58,7 @@ function OpenInput { $b = BubbleWin; $script:bubbleGen++; $script:bubbleField.Te
 function PeakShow([bool]$on) { if ($on) { $peak.Show() } else { $peak.Hide(); BubbleHide } }
 
 function Press([string]$p) {
+  if ($Fault -eq "latepress" -and $p -eq "shortcut" -and $S.ending -gt 0 -and (NowMs) - $S.ending -lt 2000 -and -not $script:replay) { Later 600 { $script:replay = $true; try { Press "shortcut" } finally { $script:replay = $false } }; return }
   $pv = $peak.IsVisible
   $r = if ($p -eq "tray") { if ($S.entry -or $S.visit) { "BoxTray" } else { "TogglePeak" } }
        elseif ($S.entry) { "Defer" } elseif ($S.visit) { "FocusBox" }
@@ -85,12 +88,13 @@ function Handle([string]$c) {
   if ($c -like "press:*") { Press $c.Substring(6) }
   elseif ($c -eq "type:@paws hi") {
     $S.gen++; $g = $S.gen
-    Log "entry g=${g}: committed"; $box.Show(); SetFront (Hwnd $box); $S.visit = $true
+    Log "entry g=${g}: committed"; if ($Fault -ne "nobox") { $box.Show(); SetFront (Hwnd $box) }; $S.visit = $true
     Log "entry g=${g}: the box shown and focused at the commit"
     Later 1200 { Log "box hold false" }
   }
   elseif ($c -like "type:*") {
-    Later 250 {
+    if ($Fault -eq "noline") { return }
+    Later $(if ($Fault -eq "lateline") { 2500 } else { 250 }) {
       Log "line peak say to=person Fine, as usual."
       if ($script:bubble -and $S.panel -eq "chat") { $script:bubbleLine.Text = "Fine, as usual."; if ($Fault -eq "dropletter") { $script:drops = 10 } }
     }
@@ -114,7 +118,7 @@ function HandleKey([string]$k) {
 
 $timer = New-Object System.Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(30)
-$script:typed = 0; $script:drops = 0
+$script:typed = 0; $script:drops = 0; $script:replay = $false
 $timer.Add_Tick({
   foreach ($pair in @(@($cmdFile, "cmd"), @($keyFile, "key"))) {
     try {

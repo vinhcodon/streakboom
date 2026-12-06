@@ -1,0 +1,82 @@
+# Offline dry runs of the T3b1 harness (duo-t3b1.ps1 -Dry) and of its runner (run-t3b1.ps1 -Dry) in a scratch folder: no build, no real input, no app data, no real
+# lock (a scratch lock file only). The harness runs against t3b1-fakeprogram.ps1 (the same command file and log lines, its own windows, never the foreground).
+# Each case checks the exit code and the log lines. The boundaries of R2 and R3 of #28 (Codex X1) are exercised here: real text loss fails, a missing, late or
+# unseen stimulus is inconclusive (VOID), the row 28b hide-out and the ending precondition are asserted, and the runner touches no data while a program is still running.
+# Exit 0 all pass, 1 a failure.
+param([string]$Scratch = "", [string]$Only = "")
+$ErrorActionPreference = "Stop"
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Harness = Join-Path $here "duo-t3b1.ps1"; $Runner = Join-Path $here "run-t3b1.ps1"
+. (Join-Path $here "live-lock.ps1")
+if (-not $Scratch) { $Scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("t3b1-dry-" + [guid]::NewGuid().ToString("N")) }
+New-Item -ItemType Directory -Force $Scratch | Out-Null
+$idle = Join-Path $Scratch "idle.txt"; Set-Content $idle "300000 200000" -Encoding ascii
+$never = Join-Path $Scratch "idle-never.txt"; Set-Content $never "-1 200000" -Encoding ascii
+$data = Join-Path $Scratch "data"
+$results = @()
+function Case([string]$name, [int]$want, [string[]]$must, [string[]]$a) {
+  if ($Only -and $name -ne $Only) { return }
+  $out = Join-Path $Scratch "out-$name"; if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+  if (Test-Path $data) { Remove-Item $data -Recurse -Force }; New-Item -ItemType Directory -Force $data | Out-Null; Set-Content (Join-Path $data "pet.json") "{}" -Encoding ascii
+  & powershell -NoProfile -ExecutionPolicy Bypass -File $Harness -Dry -Out $out -Data $data -StartWaitSec 4 -KeyMs 5 -RecreateWaitSec 6 -Seed 42 @a *> (Join-Path $Scratch "console-$name.txt")
+  $code = $LASTEXITCODE
+  $log = (@(Get-Content (Join-Path $out "duo-t3b1-log.txt") -ErrorAction SilentlyContinue) -join "`n")
+  $bad = @($must | Where-Object { $log -notmatch $_ })
+  if ($code -eq $want -and $bad.Count -eq 0) { $script:results += "PASS $name (exit $code)" } else { $script:results += "FAIL $name (exit $code, wanted $want; missing: $($bad -join ' | '))" }
+}
+Case "clean" 0 @("done: 47 passed, 0 failed", "typing: with a reply arriving 2 whole, 0 broken; without 2 whole, 0 broken", "ending: the shortcut was routed \d+ ms after the visit ended") @("-IdleFile", $idle, "-Trials", "2")
+Case "boxonsolo" 1 @("FAIL\s+dblclick: the box does not show") @("-IdleFile", $idle, "-Fault", "boxonsolo", "-Cases", "dblclick")
+Case "noshow" 1 @("FAIL\s+second: Peak is shown") @("-IdleFile", $idle, "-Fault", "noshow", "-Cases", "second")
+Case "stealfront" 1 @("FAIL\s+passive: the stand-in keeps the keyboard") @("-IdleFile", $idle, "-Fault", "stealfront", "-Cases", "passive")
+Case "reopenbox" 1 @("FAIL\s+ending: the box is (hidden and does not come back|still hidden)") @("-IdleFile", $idle, "-Fault", "reopenbox", "-Cases", "ending")
+Case "nodestroy" 1 @("FAIL\s+recreate: the bubble window is gone") @("-IdleFile", $idle, "-Fault", "nodestroy", "-Cases", "dblclick,recreate")
+Case "strayfront" 2 @("VOID\s+typing stopped: the window in front is neither") @("-IdleFile", $idle, "-Fault", "strayfront", "-Cases", "typing", "-Trials", "2")
+Case "idle-notmet" 2 @("VOID\s+the person was not idle long enough") @("-IdleFile", $never, "-IdleCapSec", "3", "-Cases", "dblclick")
+# R2: real text loss fails (before: exit 0)
+Case "dropletter" 1 @("FAIL\s+typing trial \d+ \(line\): the text was not whole", "typing: with a reply arriving 0 whole, 3 broken; without 3 whole, 0 broken") @("-IdleFile", $idle, "-Fault", "dropletter", "-Cases", "typing", "-Trials", "3")
+# R2: no stimulus, a stimulus after the typing: inconclusive, never a pass (before: exit 0)
+Case "noline" 2 @("VOID\s+typing: inconclusive: 0 valid trials with a reply") @("-IdleFile", $idle, "-Fault", "noline", "-Cases", "typing", "-Trials", "3")
+Case "lateline" 2 @("VOID\s+typing: inconclusive", "3 trials with no line") @("-IdleFile", $idle, "-Fault", "lateline", "-Cases", "typing", "-Trials", "3")
+# R2: row 28b: a press outside the box's hide-out did not test it; the ending needs an open visit (before: a pass)
+Case "latepress" 2 @("VOID\s+ending: the shortcut was routed \d+ ms after the visit ended, not within the box's 300 ms hide-out") @("-IdleFile", $idle, "-Fault", "latepress", "-Cases", "ending")
+Case "nobox" 2 @("VOID\s+ending: precondition not met: the box is not showing") @("-IdleFile", $idle, "-Fault", "nobox", "-Cases", "ending")
+
+# R3: the runner. A scratch lock, a stub harness that tampers with the data folder and (in one case) leaves a program running.
+function RunnerCase([string]$name, [bool]$stoppable) {
+  if ($Only -and $name -ne $Only) { return }
+  $dir = Join-Path $Scratch "runner-$name"; if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }; New-Item -ItemType Directory -Force $dir | Out-Null
+  $d = Join-Path $dir "data"; New-Item -ItemType Directory -Force $d | Out-Null; Set-Content (Join-Path $d "pet.json") '{"a":1}' -Encoding ascii
+  $lock = Join-Path $dir "live.lock"; $lease = New-LiveLease $lock "C2" "#28" "dry" 60
+  $fake = Join-Path $dir ("streakboomfake" + $name + ".exe"); Copy-Item (Join-Path $PSHOME "powershell.exe") $fake
+  $stub = Join-Path $dir "stub-harness.ps1"
+  Set-Content $stub -Encoding ascii @"
+param([string]`$Exe, [string]`$Out, [string]`$Data, [string]`$Lease, [string]`$LockFile, [switch]`$Dry)
+Set-Content (Join-Path `$Data "tamper.txt") "x" -Encoding ascii
+Remove-Item (Join-Path `$Data "pet.json")
+Start-Process "$fake" -ArgumentList @("-NoProfile", "-Command", "Start-Sleep 90") -WindowStyle Hidden | Out-Null
+Start-Sleep 1
+exit 0
+"@
+  $filter = "streakboomfake$name*"
+  $exe = if ($stoppable) { $fake } else { Join-Path $dir "not-the-running-program.exe" } # the runner stops only a process of its own -Exe
+  $ErrorActionPreference = "Continue" # the runner's refusal is a line on its error stream; its exit code is the result
+  & powershell -NoProfile -ExecutionPolicy Bypass -File $Runner -Dry -Lease $lease -Exe $exe -Root (Join-Path $dir "run") -Data $d -LockFile $lock -Harness $stub -ProcessFilter $filter -NeedMinutes 0 *> (Join-Path $dir "console.txt")
+  $code = $LASTEXITCODE; $ErrorActionPreference = "Stop"
+  $running = [bool](Get-Process $filter -ErrorAction SilentlyContinue)
+  $note = Get-Content (Join-Path $dir "run\runner.txt") -ErrorAction SilentlyContinue | Select-Object -Last 1
+  $bakThere = Test-Path (Join-Path $dir "run\backup"); $tamper = Test-Path (Join-Path $d "tamper.txt"); $petBack = Test-Path (Join-Path $d "pet.json"); $lockThere = Test-Path $lock
+  Get-Process $filter -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  if ($stoppable) {
+    $ok = ($code -eq 0) -and (-not $bakThere) -and (-not $tamper) -and $petBack -and (-not $lockThere) -and ($note -match "program stopped: True; restored: 1 files, every hash matches; lock: released")
+    $script:results += $(if ($ok) { "PASS runner-$name (the program stopped: data restored, backup dropped, lock released)" } else { "FAIL runner-$name (exit $code; backup $bakThere tamper $tamper pet $petBack lock $lockThere; $note)" })
+  } else {
+    $ok = ($code -ne 0) -and $bakThere -and $tamper -and (-not $petBack) -and $lockThere -and ($note -match "program stopped: False; not restored: the program is still running, the data folder was not touched") -and $running
+    $script:results += $(if ($ok) { "PASS runner-$name (a program still running: the data folder untouched, the backup and the lock kept, nonzero exit)" } else { "FAIL runner-$name (exit $code; backup $bakThere tamper $tamper pet $petBack lock $lockThere running $running; $note)" })
+  }
+}
+RunnerCase "closed" $false
+RunnerCase "stopped" $true
+
+$results | Set-Content (Join-Path $Scratch "dry-result.txt")
+$results
+if (@($results | Where-Object { $_ -like "FAIL*" }).Count) { exit 1 } else { exit 0 }
