@@ -13,15 +13,18 @@ const page = (c, path) => c.pages.find((p) => p.path === path);
 const tryRun = (mutate) => { const c = { ctx: { ...b.ctx }, pages: b.pages.map((p) => ({ ...p })), files: { ...b.files }, out: b.out }; mutate(c); return () => check(c); };
 const text = (h) => h.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, "\n");
 
-test("Chapter 3 exists in English and Vietnamese, not in Japanese; the approved Vietnamese is kept word for word, the English has the same exchange", () => {
+test("Chapter 3 exists in English and Vietnamese, not in Japanese; the final copy (C4's voice edits, accepted by X1) is on the page in both languages", () => {
   assert.ok(page(b, "/story/chapter-3/") && page(b, "/vi/story/chapter-3/"));
   assert.ok(!b.pages.some((p) => p.path.startsWith("/ja/story/chapter-3")), "no Japanese Chapter 3");
   assert.equal(STRINGS.ja.sb3_blocks, undefined);
   const en = text(page(b, "/story/chapter-3/").html), vi = text(page(b, "/vi/story/chapter-3/").html);
-  for (const w of ["Peak, xê ra", "Tôi mở một cửa sổ nhỏ để điền tên. Peak đang ngồi ngay dưới ô nhập. Tôi vừa rê chuột tới thì nó đã nhảy sang mép cửa sổ bên cạnh.", "— Peak, xê ra tí.", "Lần trước tôi tránh nó. Lần này nó đi theo tôi.", "— Anh bảo tôi hay bảo nó?", "— Bảo mày.", "— Tôi hỏi cho chắc. Nó cũng đang ở đây.", "Tôi nhích sang một bước. Anh ấy kéo thêm một đoạn nữa.", "Tôi gõ “Vinh”.", "Cuối cùng cái cửa sổ cũng chịu xê.", "Tôi không nói gì. Mới biết làm thì đừng chê."]) assert.ok(vi.includes(w), w);
-  for (const w of ["Peak, move over", "I opened a small window to type my name.", "Peak was sitting right under the field.", "“Peak, move over a bit.”", "Last time I dodged it. This time it was following me.", "“Are you talking to me or to it?”", "“You.”", "“I’m asking to be sure. It’s here too.”", "I typed “Vinh”.", "In the end the window agreed to move over."]) assert.ok(en.includes(w), w);
+  for (const w of ["Peak, xê ra", "Tôi mở một cửa sổ nhỏ để điền tên. Peak đang ngồi ngay dưới ô nhập. Tôi vừa rê chuột tới thì nó đã nhảy sang mép cửa sổ bên cạnh.", "— Peak, xê ra tí.", "Lần trước tôi tránh nó. Lần này nó đi theo tôi.", "— Bạn bảo mình hay bảo nó?", "— Bảo mày.", "— Mình hỏi cho chắc. Nó cũng đang ở đây.", "Tôi nhích sang một bước. Anh ấy kéo thêm một đoạn nữa.", "Tôi nhích lại gần. Cửa sổ to thế này, chắc phải điền cái gì dài lắm.", "Tôi gõ “Vinh”.", "Cuối cùng cái cửa sổ cũng chịu xê.", "Tôi không nói gì. Cửa sổ mới tập xê. Mới tập thì đừng chê."]) assert.ok(vi.includes(w), w);
+  // C4's edits: Peak says mình/bạn, Peak does not want to see the text, the beginner is the window and never the person
+  assert.doesNotMatch(vi, /Anh bảo tôi|Tôi hỏi cho chắc|xem anh ấy định điền|Mới biết làm/);
+  for (const w of ["Peak, scoot over", "I opened a small window to fill in a name.", "Peak was sitting right under the input field.", "“Peak, scoot over a bit.”", "Last time I dodged it. This time it followed me.", "“Do you mean me, or it?”", "“You.”", "“Just checking. It’s here too.”", "I edged closer. A window this big must be for something long.", "I typed “Vinh”.", "At last, the window scooted over.", "The window is still learning to scoot. Beginners get a pass."]) assert.ok(en.includes(w), w);
+  assert.doesNotMatch(en, /only just learned how|see what he was going to type|I’m asking to be sure/);
   // the order of the joke: Peak moves first, the command comes after the window edge has caught up
-  assert.ok(en.indexOf("hopped onto the edge") < en.indexOf("Its edge ran straight") && en.indexOf("Its edge ran straight") < en.indexOf("“Peak, move over a bit.”"));
+  assert.ok(en.indexOf("hopped to the edge") < en.indexOf("Its edge ran right up") && en.indexOf("Its edge ran right up") < en.indexOf("“Peak, scoot over a bit.”"));
   assert.ok(vi.indexOf("nhảy sang mép") < vi.indexOf("Mép cửa sổ chạy tới") && vi.indexOf("Mép cửa sổ chạy tới") < vi.indexOf("— Peak, xê ra tí."));
   // four voices: the author twice, Peak twice, the exchange in one block
   for (const path of ["/story/chapter-3/", "/vi/story/chapter-3/"]) {
@@ -39,7 +42,7 @@ test("the scene stays out of AI, bug-fixing and any claim that the app reads the
 });
 
 test("the links: Chapter 2 ends with the link to Chapter 3 (after its link back), Chapter 3 links back to Chapter 2, Chapter 1 and the Japanese pages are not touched", () => {
-  assert.match(page(b, "/story/chapter-2/").html, /<p class="story-next"><a href="\/story\/">Chapter 1: The story behind Peak<\/a><\/p>\s*<p class="story-next"><a href="\/story\/chapter-3\/">Chapter 3: Peak, move over<\/a><\/p>/);
+  assert.match(page(b, "/story/chapter-2/").html, /<p class="story-next"><a href="\/story\/">Chapter 1: The story behind Peak<\/a><\/p>\s*<p class="story-next"><a href="\/story\/chapter-3\/">Chapter 3: Peak, scoot over<\/a><\/p>/);
   assert.match(page(b, "/vi/story/chapter-2/").html, /<p class="story-next"><a href="\/vi\/story\/">Chương 1: Câu chuyện đằng sau Peak<\/a><\/p>\s*<p class="story-next"><a href="\/vi\/story\/chapter-3\/">Chương 3: Peak, xê ra<\/a><\/p>/);
   assert.match(page(b, "/story/chapter-3/").html, /<p class="story-next"><a href="\/story\/chapter-2\/">Chapter 2: Paws drops by<\/a><\/p>/);
   assert.match(page(b, "/vi/story/chapter-3/").html, /<p class="story-next"><a href="\/vi\/story\/chapter-2\/">Chương 2: Paws ghé chơi<\/a><\/p>/);
