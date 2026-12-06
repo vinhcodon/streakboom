@@ -18,8 +18,8 @@ test("Chapter 2 exists in English and Vietnamese, not in Japanese; the scene's o
   assert.ok(!b.pages.some((p) => p.path.startsWith("/ja/story/") && p.path !== "/ja/story/"), "no Japanese Chapter 2");
   assert.equal(STRINGS.ja.sb2_blocks, undefined);
   const en = text(page(b, "/story/chapter-2/").html), vi = text(page(b, "/vi/story/chapter-2/").html);
-  for (const w of ["Paws drops by", "I got up for a glass of water.", "“Then I’m right on time.”", "I still had a sitting shift to finish."]) assert.ok(en.includes(w), w);
-  for (const w of ["Paws ghé chơi", "Tôi đứng dậy lấy nước.", "— Thế thì mình tới đúng lúc.", "Tôi vẫn còn ca ngồi."]) assert.ok(vi.includes(w), w);
+  for (const w of ["Paws drops by", "I got up for a glass of water.", "“Then I’m right on time.”", "“Nothing yet,” he said.", "Paws asked permission to stand guard over it.", "My human went back to clattering away.", "I still had a sitting shift to finish."]) assert.ok(en.includes(w), w);
+  for (const w of ["Paws ghé chơi", "Tôi đứng dậy lấy nước.", "— Thế thì tôi tới đúng lúc.", "— Chưa nói gì, anh ấy đáp.", "Paws xin phép đứng canh nó.", "Chủ tôi lại gõ lạch cạch.", "Tôi vẫn còn ca ngồi."]) assert.ok(vi.includes(w), w);
   // the voices: the author twice, Peak twice, the dialogue lines in one block
   for (const path of ["/story/chapter-2/", "/vi/story/chapter-2/"]) {
     const h = page(b, path).html;
@@ -33,6 +33,8 @@ test("it says it is a story and not a feature, and Peak the only desktop charact
   const en = text(page(b, "/story/chapter-2/").html), vi = text(page(b, "/vi/story/chapter-2/").html);
   assert.match(en, /not an announcement: Paws is not part of the app, and Peak is still the only desktop character/);
   assert.match(vi, /không phải thông báo: Paws chưa nằm trong ứng dụng, và Peak vẫn là nhân vật duy nhất/);
+  // C4 gate G4: Paws never judges the person's speed; the old line about the same paragraph is gone
+  assert.doesNotMatch(en, /same paragraph as last time|It was\. I finished/); assert.doesNotMatch(vi, /vẫn là cái đoạn lần trước|Đúng là cái đoạn lần trước|mình tới đúng lúc/);
   for (const t of [en, vi]) assert.doesNotMatch(t, /coming soon|sắp ra mắt|will be (added|available)|sẽ có|illustrat|minh họa|download|tải về/i);
 });
 

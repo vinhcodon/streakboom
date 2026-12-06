@@ -185,7 +185,7 @@ export const STRINGS = {
           {
             "lines": [
               "“What are you two talking about?”",
-              "“Nothing yet.”",
+              "“Nothing yet,” he said.",
               "“Then I’m right on time.”"
             ]
           },
@@ -195,14 +195,14 @@ export const STRINGS = {
       {
         "who": "Vinh Codon",
         "parts": [
-          "Paws asked what I was doing. I said I had one paragraph left. Paws asked if it was the same paragraph as last time.",
-          "It was. I finished my water, laughed, and went back to work."
+          "Paws asked what I was doing. I said I had one paragraph left, the same one as last time. Paws asked permission to stand guard over it.",
+          "I finished my water, laughed, and went back to work."
         ]
       },
       {
         "who": "Peak",
         "parts": [
-          "Paws said goodbye and left. He went back to clattering away.",
+          "Paws said goodbye and left. My human went back to clattering away.",
           "I still had a sitting shift to finish."
         ]
       }
@@ -485,8 +485,8 @@ export const STRINGS = {
           {
             "lines": [
               "— Hai người đang nói chuyện gì đấy?",
-              "— Chưa nói gì.",
-              "— Thế thì mình tới đúng lúc."
+              "— Chưa nói gì, anh ấy đáp.",
+              "— Thế thì tôi tới đúng lúc."
             ]
           },
           "Tôi chưa kịp nghĩ ra câu trả lời. Cũng may, không ai bắt tôi phải nghĩ."
@@ -495,14 +495,14 @@ export const STRINGS = {
       {
         "who": "Vinh Codon",
         "parts": [
-          "Paws hỏi tôi đang làm gì. Tôi bảo còn một đoạn nữa. Paws hỏi có phải vẫn là cái đoạn lần trước không.",
-          "Đúng là cái đoạn lần trước. Tôi uống nốt nước, cười một cái rồi quay lại làm."
+          "Paws hỏi tôi đang làm gì. Tôi bảo còn một đoạn nữa, đoạn này tôi viết từ lần trước. Paws xin phép đứng canh nó.",
+          "Tôi uống nốt nước, cười một cái rồi quay lại làm."
         ]
       },
       {
         "who": "Peak",
         "parts": [
-          "Paws chào rồi đi. Anh ấy lại gõ lạch cạch.",
+          "Paws chào rồi đi. Chủ tôi lại gõ lạch cạch.",
           "Tôi vẫn còn ca ngồi."
         ]
       }
