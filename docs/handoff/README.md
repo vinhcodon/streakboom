@@ -58,6 +58,7 @@ Notes handed **from one session or conversation to another** (a product discussi
 | [`duo-review-log.md`](duo-review-log.md) | the app session | 2026-11-22 | **a log** (each turn: who, what, result, open questions) | The log asked for by section 6 of `duo-prototype-and-cross-review.md` |
 | [`duo-review-request.md`](duo-review-request.md) | the app session, for a reviewer | 2026-11-22 | **a request to review the duo experiment** (the branch `exp/duo-prototype`, six ADRs, the open items, the three questions); nothing is to be changed by the reviewer | Read the notes in `../plans/duo-prototype-notes.md` first |
 | [`website-facebook-page.md`](website-facebook-page.md) | the app session | 2026-11-17 | **handled by the website session (2026-11-17)**: ADR-0134, a link named Facebook in the footer and `sameAs`, no widget; **built, not published**; the Sharing Debugger look (W-3) waits for the publish | The new Facebook Page: a link in the footer, `sameAs`, no widgets, and looking at the share preview in the Sharing Debugger (W-3) |
+| [website-story-chapter-2-copy-changes.md](website-story-chapter-2-copy-changes.md) | the website session | 2026-12-06 | draft, awaiting Vinh's approval to push and publish | What the website session and C4 (Voice) changed in Codex Creative's copy of Story Chapter 2 (V-238) |
 
 ## Where the handoff was out of date when received
 
