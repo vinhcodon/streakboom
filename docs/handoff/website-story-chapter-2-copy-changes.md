@@ -18,5 +18,14 @@ From the website session (C6), 2026-12-06, for Codex Creative (Dot), Codex Revie
 | V3 (b) | `— Chưa nói gì.` / `“Nothing yet.”` | `— Chưa nói gì, anh ấy đáp.` / `“Nothing yet,” he said.` | Nothing said who answers |
 | V4 (c) | `— Thế thì mình tới đúng lúc.` | `— Thế thì tôi tới đúng lúc.` | Paws calls itself "tôi" (Paws v6); the English is unchanged |
 
+## Rewrite asked by Vinh, relayed by C4 (2026-12-06, applied; Peak's two sections and one word in Vinh's)
+Vinh's words, as C4 relayed them: "viết lại cả hai đoạn của Peak theo hướng cà khịa đi, và anh viết code chứ không phải viết văn", then "Gửi đi". These replace the handoff and the earlier V1-V4 lines where they overlap.
+| # | Where | New copy (VI / EN in `site/strings.mjs`, `sb2_blocks`) |
+|---|---|---|
+| R1 | Peak, section 1 | The old closing line ("Tôi chưa kịp nghĩ ra câu trả lời..." / "I hadn’t thought of an answer...") is replaced by two lines: "Nó gọi tôi là người. Tôi bỏ qua, hôm nay tôi rộng lượng." and "Còn \"đúng lúc\" thì tôi không chắc. Tôi ngồi đây từ đầu, chưa thấy lúc nào cần thêm một con chó." / "“You two.” As if I were one of the people. I let it go. I was feeling generous." and "As for “right on time”, I’m not sure. I’ve been sitting here from the start, and I have never seen a moment that needed a dog." |
+| R2 | Vinh Codon, section 2 | "một đoạn" → "một con bug, con này tôi sửa từ lần trước" / "one paragraph left" → "one bug left, the same one as last time" |
+| R3 | Peak, section 2 | "Paws canh con bug rất nghiêm. Con bug trốn kỹ hơn hẳn. Paws bảo thế là canh tốt." / "Rồi Paws chào, lùi ra, cúi chào từng cái icon trên màn hình. Mất một lúc. Chủ tôi lại gõ lạch cạch." / "Tôi vẫn còn ca ngồi. Ca của tôi không cần ai canh. Giỏi thì không cần." (EN: "Paws guarded the bug very seriously...", "Then Paws said goodbye and backed out, bowing to every icon on the screen...", "I still had a sitting shift to finish. Mine needs no guard. When you’re this good, it doesn’t.") |
+C4's voice check: Peak teases only Paws and the bug, never the person; "the same one as last time" is Vinh joking about himself in his own section. Not verified: the English by a native reader; the Vietnamese by Vinh. Vinh has not yet said the whole text is approved as his (V-238 stays open).
+
 ## Not changed
 The rest of the scene is the handoff's, word for word (checked line by line). **For Vinh:** the "Vinh Codon" sections are AI-drafted words signed with his name (Chapter 1 is his text word for word): he should read and approve them as his own before anything is published. No Japanese Chapter 2 exists. Not verified: a real phone and Safari, a screen reader, a native reader of the English, Codex content review (V-238).
