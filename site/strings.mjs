@@ -256,6 +256,7 @@ export const STRINGS = {
         ]
       }
     ],
+    sb_chapters: "Chapters",
     sb_title: "The story behind Peak",
     sb_scene: "2:14 a.m. The screen is still on.",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
@@ -605,6 +606,7 @@ export const STRINGS = {
         ]
       }
     ],
+    sb_chapters: "Các chương",
     sb_title: "Câu chuyện đằng sau Peak",
     sb_scene: "02:14. Màn hình vẫn sáng.",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
@@ -976,6 +978,7 @@ export const STRINGS = {
         ]
       }
     ],
+    sb_chapters: "章一覧",
     sb_title: "Peak誕生の物語",
     sb_scene: "午前2時14分。画面はまだついている。",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
