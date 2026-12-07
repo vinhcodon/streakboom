@@ -1,6 +1,6 @@
 # ADR-0194: Paws has an avatar in the dialogue lines of Story Chapter 2, as a visitor without a block of his own
 
-- **Status:** accepted on 2026-12-06 as a decision; the art and the page wait for the author's look at the built pages (AGENTS.md rule 8) before anything is committed to main or published. It builds only what is described here.
+- **Status:** accepted on 2026-12-06; published on 2026-12-07 after Vinh looked at the built pages and ordered it.
 - **Date:** 2026-12-06
 - **Decided by:** Vinh (author). He said yes to an avatar for Paws (relayed by Art & UX, C5, who made the head crop, option "c", a circle on a cream ground from the mochi Paws of ADR-0131), then chose by multiple choice in the website session's chat: "Chỉ trong dòng thoại" (only in the dialogue lines).
 
