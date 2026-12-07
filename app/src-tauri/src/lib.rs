@@ -460,6 +460,14 @@ fn ground_at(points: Vec<(i32, i32)>) -> Vec<ground::Ground> {
     points.into_iter().take(256).map(|(x, y)| ground::ground_of_point(x, y)).collect()
 }
 
+/// The opaque number of the ordinary window at each point (0 for the desktop, a bar, Peak's own window or nothing): the same numbers
+/// as the ground map's `ids`, so that the page can find where one known window really begins (the real edge of a ledge or a wall
+/// when the thing beside it is another window, not the desktop). Nothing else about a window.
+#[tauri::command]
+fn ground_ids_at(points: Vec<(i32, i32)>) -> Vec<u64> {
+    points.into_iter().take(256).map(|(x, y)| ground::cell_at(x, y).1).collect()
+}
+
 #[derive(Serialize)]
 struct GroundUnder {
     /// What the cat stands over, from the points just below its feet.
@@ -1985,7 +1993,7 @@ pub fn run() {
             edge_room,
             vertical_room,
             ground_at,
-            ground_under_cat, cover_probe, window_holds, persona_preview, ground_map, overlay_toggle, screen_grid,
+            ground_under_cat, cover_probe, window_holds, ground_ids_at, persona_preview, ground_map, overlay_toggle, screen_grid,
             monitors_info,
             move_to,
             pet_place,

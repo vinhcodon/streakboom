@@ -53,31 +53,240 @@ pub fn window_rect_of(_hwnd: isize) -> Option<(i32, i32, i32, i32)> {
     None
 }
 
-/// No handle yet: every function here that takes one is still a stub (the spike gives it a meaning when a sense needs it).
-pub fn own_handle(_win: &WebviewWindow) -> Option<isize> {
-    None
+/// macOS: the window number the window server gives one of the program's own windows (`-[NSWindow windowNumber]`), the id that the
+/// window list below uses. None elsewhere.
+pub fn own_handle(win: &WebviewWindow) -> Option<isize> {
+    #[cfg(target_os = "macos")]
+    {
+        let ptr = win.ns_window().ok()?;
+        if ptr.is_null() {
+            return None;
+        }
+        // SAFETY: `ptr` is the live NSWindow of a window of this program, given by Tauri; `windowNumber` is a plain getter with no
+        // arguments that returns an NSInteger.
+        let n: isize = unsafe { objc2::msg_send![ptr as *const objc2::runtime::AnyObject, windowNumber] };
+        return (n > 0).then_some(n);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = win;
+        None
+    }
 }
 
 pub fn show_without_activating(win: &WebviewWindow) {
     let _ = win.show();
 }
 
-pub fn ground_of_point(_x: i32, _y: i32) -> Ground {
-    Ground::Unknown
+// ---------------------------------------------------------------- the ground: the windows of the screen (M2, ADR-0193)
+//
+// macOS has no "window at a point": the window server gives a list of the windows on screen, front to back
+// (`CGWindowListCopyWindowInfo`). Only four things of each are read: its number, its layer, its rectangle and whether it is one of
+// Peak's own (by the process id, compared with ours and dropped). **No title, no owner name** (macOS gives no title without the Screen
+// Recording permission anyway, and we do not ask for it). The list is kept for a moment, because one map of the ground asks about 150
+// points (ADR-0031: shapes and activity, never meaning).
+
+/// One window of the list, in points of the global display space (top left of the main display).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Win {
+    pub id: u64,
+    pub own: bool,
+    pub layer: i64,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 
-pub fn window_id_at(_x: i32, _y: i32) -> u64 {
-    0
+impl Win {
+    fn holds(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
 }
 
-pub fn window_holds(_id: u64, _x: i32, _y: i32) -> bool {
-    true
+/// The layers of the system bars: the Dock (20) and the menu bar (24, 25). They play the part of the taskbar.
+fn bar_layer(layer: i64) -> bool {
+    matches!(layer, 20 | 24 | 25)
 }
 
-pub fn cover_at(_own: isize, _x: i32, _y: i32) -> bool {
-    false
+/// A bar is thin. The Dock also keeps a clear window over the whole screen in its layer (seen on macOS 27, 2026-12-07); it is not a
+/// bar and is passed through, or every point would be "the taskbar".
+const BAR_MAX_H: f64 = 200.0;
+
+/// A system veil: a window outside the ordinary layer that lies exactly over the whole main display (the Dock's clear window in
+/// layer 20, another in layer 23, both seen on macOS 27, 2026-12-08). It is neither a surface nor a cover, and is left out of the
+/// list; without this Peak was "covered" everywhere and could not sit on a window's edge.
+pub(crate) fn is_veil(w: &Win, screen: (f64, f64, f64, f64)) -> bool {
+    let (sx, sy, sw, sh) = screen;
+    let near = |a: f64, b: f64| (a - b).abs() < 1.0;
+    w.layer != 0 && sw > 0.0 && near(w.x, sx) && near(w.y, sy) && near(w.w, sw) && near(w.h, sh)
 }
 
+/// The kind of thing at a point and, for an ordinary window, its number (0 otherwise). Peak's own windows are passed through (they are
+/// click-through where Peak is not); the windows above the menu bar (the screen saver, the cursor, overlays) are passed through too.
+/// The window in front is the first ordinary window of the list (layer 0), which belongs to the program the person is using.
+pub(crate) fn kind_at(wins: &[Win], x: f64, y: f64) -> (Ground, u64) {
+    let front = wins.iter().find(|w| !w.own && w.layer == 0).map(|w| w.id);
+    for w in wins.iter().filter(|w| !w.own && w.holds(x, y)) {
+        match w.layer {
+            0 => return (if Some(w.id) == front { Ground::Foreground } else { Ground::App }, w.id),
+            l if bar_layer(l) && w.h < BAR_MAX_H => return (Ground::Taskbar, 0),
+            1..=19 => return (Ground::App, w.id),
+            _ => continue,
+        }
+    }
+    (Ground::Desktop, 0)
+}
+
+/// A window of another program in a layer above Peak's own (and not a system bar) at that point: it hides the cat.
+pub(crate) fn covered_at(wins: &[Win], own: u64, x: f64, y: f64) -> bool {
+    let Some(mine) = wins.iter().find(|w| w.id == own).map(|w| w.layer) else { return false };
+    wins.iter().any(|w| !w.own && w.layer > mine && w.layer < 1000 && !bar_layer(w.layer) && w.holds(x, y))
+}
+
+#[cfg(target_os = "macos")]
+mod cg {
+    use super::Win;
+    use objc2_core_foundation::{CFDictionary, CFNumber, CFNumberType, CFString, CGRect};
+    use objc2_core_graphics::{
+        CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGMainDisplayID, CGRectMakeWithDictionaryRepresentation,
+        CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowNumber,
+        kCGWindowOwnerPID,
+    };
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// How long one reading of the list is used for: a map of the ground is one burst of calls.
+    const KEEP: Duration = Duration::from_millis(120);
+    static LAST: Mutex<Option<(Instant, Arc<Vec<Win>>, f64)>> = Mutex::new(None);
+
+    fn real(d: &CFDictionary, key: &CFString) -> Option<f64> {
+        // SAFETY: as `number`; the alpha of a window is a CFNumber of a float.
+        let v = unsafe { d.value(key as *const CFString as *const _) } as *const CFNumber;
+        let n = unsafe { v.as_ref() }?;
+        let mut out: f64 = 0.0;
+        // SAFETY: `out` is a valid f64 for the double type asked for.
+        unsafe { n.value(CFNumberType::DoubleType, &mut out as *mut f64 as *mut _) }.then_some(out)
+    }
+
+    fn number(d: &CFDictionary, key: &CFString) -> Option<i64> {
+        // SAFETY: the key is a CFString and the value of these keys is a CFNumber (CGWindow.h); a missing key gives null.
+        let v = unsafe { d.value(key as *const CFString as *const _) } as *const CFNumber;
+        let n = unsafe { v.as_ref() }?;
+        let mut out: i64 = 0;
+        // SAFETY: `out` is a valid i64 for the 64-bit integer type asked for.
+        unsafe { n.value(CFNumberType::SInt64Type, &mut out as *mut i64 as *mut _) }.then_some(out)
+    }
+
+    /// Physical pixels (Tauri's) per point of the main display: 2 on a Retina screen.
+    fn scale() -> f64 {
+        let mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
+        let (pw, w) = (CGDisplayMode::pixel_width(mode.as_deref()), CGDisplayMode::width(mode.as_deref()));
+        if pw > 0 && w > 0 { pw as f64 / w as f64 } else { 1.0 }
+    }
+
+    fn read() -> Vec<Win> {
+        let me = std::process::id() as i64;
+        let opts = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+        let Some(list) = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) else { return Vec::new() };
+        let b = CGDisplayBounds(CGMainDisplayID());
+        let screen = (b.origin.x, b.origin.y, b.size.width, b.size.height);
+        let mut out = Vec::new();
+        for i in 0..list.count() {
+            // SAFETY: each element of the array this call returns is a CFDictionary (CGWindow.h); it lives as long as `list`.
+            let d = unsafe { (list.value_at_index(i) as *const CFDictionary).as_ref() };
+            let Some(d) = d else { continue };
+            // SAFETY: reading the system's constant key strings (extern statics).
+            let read = unsafe { (number(d, kCGWindowNumber), number(d, kCGWindowLayer), number(d, kCGWindowOwnerPID)) };
+            let (Some(id), Some(layer), Some(pid)) = read else { continue };
+            // a window drawn fully clear (alpha 0) is on screen for the window server but shows nothing: not a surface
+            // SAFETY: reading the system's constant key string.
+            if unsafe { real(d, kCGWindowAlpha) }.is_some_and(|a| a <= 0.01) {
+                continue;
+            }
+            // SAFETY: the bounds value is a CFDictionary of a rectangle; `r` is a valid CGRect to fill.
+            let mut r = CGRect::default();
+            let b = unsafe { (d.value(kCGWindowBounds as *const CFString as *const _) as *const CFDictionary).as_ref() };
+            if b.is_none() || !unsafe { CGRectMakeWithDictionaryRepresentation(b, &mut r) } {
+                continue;
+            }
+            let w = Win { id: id as u64, own: pid == me, layer, x: r.origin.x, y: r.origin.y, w: r.size.width, h: r.size.height };
+            if !super::is_veil(&w, screen) {
+                out.push(w);
+            }
+        }
+        out
+    }
+
+    /// The windows on screen, front to back, and the scale; read again after `KEEP`.
+    pub fn windows() -> (Arc<Vec<Win>>, f64) {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, wins, s)) = last.as_ref() {
+            if at.elapsed() < KEEP {
+                return (wins.clone(), *s);
+            }
+        }
+        let wins = Arc::new(read());
+        let s = scale();
+        *last = Some((Instant::now(), wins.clone(), s));
+        (wins, s)
+    }
+}
+
+pub fn ground_of_point(x: i32, y: i32) -> Ground {
+    #[cfg(target_os = "macos")]
+    {
+        let (wins, s) = cg::windows();
+        return kind_at(&wins, x as f64 / s, y as f64 / s).0;
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (x, y);
+        Ground::Unknown
+    }
+}
+
+pub fn window_id_at(x: i32, y: i32) -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        let (wins, s) = cg::windows();
+        return kind_at(&wins, x as f64 / s, y as f64 / s).1;
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (x, y);
+        0
+    }
+}
+
+/// macOS: the window is still on screen (not closed, not minimized, not on another Space) and its rectangle holds the point.
+pub fn window_holds(id: u64, x: i32, y: i32) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let (wins, s) = cg::windows();
+        return wins.iter().any(|w| w.id == id && w.holds(x as f64 / s, y as f64 / s));
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (id, x, y);
+        true
+    }
+}
+
+pub fn cover_at(own: isize, x: i32, y: i32) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let (wins, s) = cg::windows();
+        return covered_at(&wins, own as u64, x as f64 / s, y as f64 / s);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (own, x, y);
+        false
+    }
+}
+
+/// Not done on macOS yet: ordering a window to the front belongs to the main thread, and the callers are on others.
 pub fn raise_own(_own: isize) {}
 
 pub fn capture_gray_with(_x: i32, _y: i32, _w: i32, _h: i32, _gw: u32, _gh: u32, _include_layered: bool) -> Option<Vec<u8>> {
@@ -87,4 +296,126 @@ pub fn capture_gray_with(_x: i32, _y: i32, _w: i32, _h: i32, _gw: u32, _gh: u32,
 /// `Some(code)`: the windows could not be left out of the picture, so none is given (there is no picture on this platform yet).
 pub fn set_capture_exclusion(_hwnds: &[isize], _exclude: bool) -> Option<u32> {
     Some(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Win, covered_at, is_veil, kind_at};
+    use crate::ground::Ground;
+
+    fn w(id: u64, own: bool, layer: i64, x: f64, y: f64, wd: f64, h: f64) -> Win {
+        Win { id, own, layer, x, y, w: wd, h }
+    }
+
+    #[test]
+    fn the_kind_at_a_point_follows_the_list_front_to_back() {
+        // front to back: Peak (own, layer 5), the menu bar, a front window, a window behind it, the Dock
+        let wins = [
+            w(9, true, 5, 100.0, 100.0, 70.0, 70.0),
+            w(1, false, 24, 0.0, 0.0, 1470.0, 33.0),
+            w(2, false, 0, 50.0, 50.0, 400.0, 300.0),
+            w(3, false, 0, 300.0, 200.0, 400.0, 300.0),
+            w(4, false, 20, 300.0, 880.0, 800.0, 76.0),
+        ];
+        // the Dock's clear window over the whole screen, in front of everything of its layer, must not make every point a bar
+        let mut with_veil = vec![w(5, false, 20, 0.0, 0.0, 1470.0, 956.0)];
+        with_veil.extend_from_slice(&wins);
+        assert_eq!(kind_at(&with_veil, 600.0, 400.0), (Ground::App, 3), "the Dock's full-screen veil is passed through");
+        assert_eq!(kind_at(&with_veil, 1300.0, 600.0), (Ground::Desktop, 0));
+        assert_eq!(kind_at(&wins, 120.0, 120.0), (Ground::Foreground, 2), "Peak's own window is passed through");
+        assert_eq!(kind_at(&wins, 600.0, 400.0), (Ground::App, 3));
+        assert_eq!(kind_at(&wins, 10.0, 10.0), (Ground::Taskbar, 0), "the menu bar");
+        assert_eq!(kind_at(&wins, 500.0, 900.0), (Ground::Taskbar, 0), "the Dock");
+        assert_eq!(kind_at(&wins, 1300.0, 600.0), (Ground::Desktop, 0));
+    }
+
+    #[test]
+    fn a_window_above_peaks_layer_covers_it_and_the_bars_do_not() {
+        let wins = [w(7, false, 101, 0.0, 0.0, 500.0, 500.0), w(9, true, 5, 100.0, 100.0, 70.0, 70.0), w(1, false, 24, 0.0, 0.0, 1470.0, 33.0)];
+        assert!(covered_at(&wins, 9, 120.0, 120.0));
+        assert!(!covered_at(&wins, 9, 600.0, 600.0));
+        assert!(!covered_at(&wins, 9, 1000.0, 10.0), "the menu bar is not a cover");
+        assert!(!covered_at(&wins, 8, 120.0, 120.0), "an unknown own window: no answer");
+    }
+
+    #[test]
+    fn a_system_veil_over_the_whole_screen_is_left_out() {
+        let screen = (0.0, 0.0, 1470.0, 956.0);
+        assert!(is_veil(&w(4, false, 23, 0.0, 0.0, 1470.0, 956.0), screen), "layer 23 over the whole screen");
+        assert!(is_veil(&w(5, false, 20, 0.0, 0.0, 1470.0, 956.0), screen), "the Dock's clear window");
+        assert!(!is_veil(&w(3, false, 0, 0.0, 0.0, 1470.0, 956.0), screen), "an ordinary window filling the screen is a window");
+        assert!(!is_veil(&w(7, false, 101, 0.0, 0.0, 500.0, 500.0), screen), "a smaller window above Peak still covers it");
+        assert!(!is_veil(&w(1, false, 24, 0.0, 0.0, 1470.0, 33.0), screen), "the menu bar");
+    }
+
+    #[test]
+    fn the_window_list_reads_no_title_and_no_owner_name() {
+        let src = include_str!("macos.rs");
+        let src = src.split("#[cfg(test)]").next().unwrap_or(src);
+        for bad in ["kCGWindowName", "kCGWindowOwnerName", "localizedName", "bundleIdentifier"] {
+            assert!(!src.contains(bad), "macos.rs must not read {bad}: shapes, never meaning (ADR-0031)");
+        }
+    }
+
+    /// By hand, to look at what Peak believes: `cargo test print_the_ground -- --ignored --nocapture` prints a 32 by 18 map of the
+    /// main display (D desktop, T a bar, F the window in front, A another window). Only kinds are printed.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn print_the_ground() {
+        let (wins, s) = super::cg::windows();
+        let w = wins.iter().filter(|w| w.layer == 24).map(|w| w.w).fold(0.0, f64::max) * s;
+        let h = w * 0.65;
+        for r in 0..18 {
+            let line: String = (0..32)
+                .map(|c| {
+                    let (x, y) = (((c as f64 + 0.5) / 32.0 * w) as i32, ((r as f64 + 0.5) / 18.0 * h) as i32);
+                    match super::ground_of_point(x, y) {
+                        Ground::Desktop => 'D',
+                        Ground::Taskbar => 'T',
+                        Ground::Foreground => 'F',
+                        Ground::App => 'A',
+                        _ => '?',
+                    }
+                })
+                .collect();
+            eprintln!("{line}");
+        }
+        eprintln!("scale {s}, width {w} px, {} windows on screen", wins.len());
+        for w in wins.iter() {
+            eprintln!("layer {:>4} own {} at {:.0},{:.0} size {:.0}x{:.0}", w.layer, w.own, w.x, w.y, w.w, w.h);
+        }
+    }
+
+    /// By hand: the 16 by 9 ground map of the main display below the menu bar, as the `ground_map` command builds it (kinds and window
+    /// numbers only), printed as one JSON line for the page's own `surfaces()` to read (`cargo test print_the_ground_map -- --ignored --nocapture`).
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn print_the_ground_map() {
+        let (wins, s) = super::cg::windows();
+        let menu = wins.iter().filter(|w| w.layer == 24).map(|w| w.h).fold(0.0, f64::max);
+        let full = wins.iter().filter(|w| w.layer == 20).map(|w| (w.w, w.h)).fold((0.0, 0.0), |a, b| if b.0 > a.0 { b } else { a });
+        let (x, y, w, h) = (0i32, (menu * s) as i32, (full.0 * s) as i32, ((full.1 - menu) * s) as i32);
+        let (cols, rows) = (16usize, 9usize);
+        let (mut cells, mut ids) = (Vec::new(), Vec::new());
+        for r in 0..rows {
+            for c in 0..cols {
+                let px = x + ((c as f64 + 0.5) * w as f64 / cols as f64) as i32;
+                let py = y + ((r as f64 + 0.5) * h as f64 / rows as f64) as i32;
+                let (g, id) = crate::ground::cell_at(px, py);
+                cells.push(format!("\"{}\"", serde_json::to_value(g).unwrap().as_str().unwrap()));
+                ids.push(id.to_string());
+            }
+        }
+        eprintln!("MAP {{\"x\":{x},\"y\":{y},\"w\":{w},\"h\":{h},\"cols\":{cols},\"rows\":{rows},\"cells\":[{}],\"ids\":[{}]}}", cells.join(","), ids.join(","));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mac_lists_the_windows_on_screen() {
+        let (wins, s) = super::cg::windows();
+        assert!(s >= 1.0, "a scale of at least one pixel per point: {s}");
+        assert!(wins.iter().any(|w| w.layer == 24 || w.layer == 25), "the menu bar is on screen: {} windows", wins.len());
+    }
 }

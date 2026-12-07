@@ -116,7 +116,7 @@
   import { NOTICE, wordsAtMs, type Beat } from "$lib/beats";
   import { chooseBeat, moodBeat } from "$lib/choose";
   import { endReaction, mayReact, newGate, startReaction } from "$lib/reactions";
-  import { desktopShare, ledges, summary, type GroundKind, type GroundMap } from "$lib/groundmap";
+  import { desktopShare, firstHit, idAtPoint, ledges, summary, type GroundKind, type GroundMap } from "$lib/groundmap";
   import { surfacesBelow, surfaces, wallFor, type Wall } from "$lib/terrain";
   import { clipReply, nfc } from "$lib/clip";
   import { analyse, edgeSpots, fuseSpots, hasRoom, reachability, standSpots, type StandSpot } from "$lib/picture";
@@ -889,7 +889,10 @@
       const pts: [number, number][] = [];
       for (let y = Math.round(top - cellH * 0.5); y <= Math.round(top + cellH * 0.5); y += 4) pts.push([colX, y]); // the real edge is between the centres of the two cells
       const kinds = await invoke<string[]>("ground_at", { points: pts });
-      const hit = kinds.findIndex((k) => k === "app" || k === "foreground");
+      // the window of the ledge: where it begins is the edge, even when another window (not the desktop) is above it
+      const target = map.ids?.[row * map.cols + col] ?? 0;
+      const ids = target ? await invoke<number[]>("ground_ids_at", { points: pts }).catch(() => null) : null;
+      const hit = firstHit(kinds, ids, target);
       note(`edge at ${pts[Math.max(0, hit)][1]} (the cell said ${Math.round(top)})`);
       return hit > 0 ? pts[hit][1] : Math.round(top);
     } catch {
@@ -1415,7 +1418,10 @@
       if (wall.dir === 1) for (let x = Math.round(wall.x - cellW * 0.5); x <= Math.round(wall.x + cellW * 0.75); x += 4) pts.push([x, y]);
       else for (let x = Math.round(wall.x + cellW * 0.5); x >= Math.round(wall.x - cellW * 0.75); x -= 4) pts.push([x, y]);
       const kinds = await invoke<string[]>("ground_at", { points: pts });
-      const hit = kinds.findIndex((k) => k === "app" || k === "foreground");
+      // the window climbed: just inside the wall, under its top edge (another window beside it is not the wall)
+      const target = idAtPoint(map, wall.x + wall.dir * cellW * 0.5, y);
+      const ids = target ? await invoke<number[]>("ground_ids_at", { points: pts }).catch(() => null) : null;
+      const hit = firstHit(kinds, ids, target);
       note(`wall at ${hit >= 0 ? pts[hit][0] : "?"} (the cell said ${wall.x})`);
       return hit >= 0 ? pts[hit][0] : wall.x;
     } catch {
