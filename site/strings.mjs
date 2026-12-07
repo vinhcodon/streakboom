@@ -3,6 +3,11 @@
 // HTML_KEYS (and only those) may carry HTML. Placeholders: {version}, {date}, {exe}.
 import { SCENES } from "./scenes.js";
 
+/** Shown at the top of every story chapter whose text is an AI translation that no native speaker has read yet (ADR-0195); the line is Voice's. */
+export const STORY_AI_NOTE = {
+  ja: "この章の日本語はAIが翻訳したもので、日本語を母語とする人にはまだ読んでもらっていないため、不自然な表現があるかもしれません。",
+};
+
 export const STRINGS = {
   en: {
     title: "Streakboom: meet Peak, a desktop pet cat for Windows", nav_install: "Install", nav_privacy: "Privacy", nav_faq: "FAQ",

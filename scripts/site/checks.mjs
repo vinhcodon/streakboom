@@ -15,7 +15,7 @@ import { formatCount } from "./downloads.mjs";
 import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 import { pageList } from "./files.mjs";
 import { CHARTER_URL, CODE_SIGNING_URL, RESEARCH_URL, HOME_FAQ, HOW_FAQ, PROMISES, PATHS, CHAPTERS, esc } from "./pages.mjs";
-import { STRINGS, EN_ONLY, FEATURE_IDS, HTML_KEYS, LANGS, UI_KEYS } from "../../site/strings.mjs";
+import { STORY_AI_NOTE, STRINGS, EN_ONLY, FEATURE_IDS, HTML_KEYS, LANGS, UI_KEYS } from "../../site/strings.mjs";
 import { SCENES } from "../../site/scenes.js";
 
 /** The size budget (ADR-0040 N5): what the browser must download to show a page stays small. Limits are in bytes. */
@@ -712,6 +712,14 @@ export function check({ ctx, pages, files, out }) {
         if (links.filter((m) => m[2]).map((m) => m[1]).join(",") !== PATHS[l][current]) bad(`${page.path}: the ${shape} chapter list does not mark this page as the current one`);
       }
     }
+  }
+
+  // The AI-translation note (ADR-0195): on every story chapter of a language that has one, and on no other
+  for (const l of LANGS) for (const [kind] of CHAPTERS) {
+    const page = PATHS[l][kind] && byPath.get(PATHS[l][kind]);
+    if (!page) continue;
+    const has = page.html.includes('class="note story-ai-note"');
+    if (STORY_AI_NOTE[l] ? !(has && page.html.includes(esc(STORY_AI_NOTE[l]))) : has) bad(`${page.path}: the AI-translation note is ${has ? "wrong here" : "missing"}`);
   }
 
   // 9. the files exist and are not empty
