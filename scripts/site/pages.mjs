@@ -436,7 +436,7 @@ ${CHAPTERS.filter(([kind]) => PATHS[lang][kind]).map(([kind, title]) => `       
 ${article}
       <nav class="chapters chapters-wide" aria-label="${label}">
         <p class="chapters-label">${label}</p>
-        ${list}
+        ${list.replace("<ol>", '<ol role="list">')}
       </nav>
     </div>
 `;
