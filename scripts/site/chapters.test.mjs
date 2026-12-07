@@ -24,7 +24,7 @@ test("nine chapter pages, each with the list folded before the article and as a 
     assert.ok(h.indexOf("chapters-narrow") < h.indexOf("<article") && h.indexOf("</article>") < h.indexOf("chapters-wide"), path + ": the order a screen reader reads");
     for (const [, shape, name, inner] of found) {
       assert.equal(name, STRINGS[l].sb_chapters, path);
-      assert.match(inner, /<ol>/, path);
+      assert.match(inner, shape === "wide" ? /<ol role="list">/ : /<ol>/, path); // the column hides the numbers, so it keeps its list role by name
       assert.deepEqual([...inner.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => [m[1], m[2]]), CHAPTERS.map(([kind, title]) => [PATHS[l][kind], STRINGS[l][title]]), `${path} ${shape}`);
       assert.deepEqual([...inner.matchAll(/<a href="([^"]+)" aria-current="page">/g)].map((m) => m[1]), [path], `${path} ${shape}: only this page is current`);
     }
@@ -48,6 +48,9 @@ test("the style: the column from a width in em, sticky; one of the two shown; th
   assert.match(css, /\n\.chapters-wide \{ display: none; \}/);
   assert.match(css, /\.chapters a\[aria-current="page"\] \{ font-weight: 700;/);
   assert.match(css, /\.chapters-narrow a \{ min-height: 44px;/);
+  assert.match(wide, /\.chapters-wide ol \{ list-style: none;/);
+  assert.match(wide, /\.chapters-wide a \{ color: var\(--muted\); text-decoration: none; \}/);
+  assert.match(wide, /\.chapters-wide a:hover, \.chapters-wide a:focus-visible \{[^}]*text-decoration: underline;/);
   for (const rule of css.split("\n").filter((r) => r.includes(".chapters"))) assert.doesNotMatch(rule, /transition|animation/, rule);
 });
 

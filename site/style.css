@@ -369,6 +369,11 @@ html[data-want="en"] a.lang[hreflang="en"], html[data-want="vi"] a.lang[hreflang
   .story-layout { display: grid; grid-template-columns: minmax(0, 760px) minmax(12em, 1fr); column-gap: 40px; }
   .chapters-narrow { display: none; }
   .chapters-narrow + .story { padding-top: 56px; }
-  .chapters-wide { display: block; position: sticky; top: 16px; align-self: start; margin-top: 56px; font-size: .9rem; }
-  .chapters-label { margin: 0 0 8px; font-weight: 700; color: var(--muted); }
+  .chapters-wide { display: block; position: sticky; top: 16px; align-self: start; margin-top: 68px; padding-left: 12px; border-left: 1px solid var(--line); font-size: .9rem; }
+  .chapters-label { margin: 0 0 8px; padding-left: 11px; font-weight: 700; color: var(--muted); }
+  /* quiet beside the story: no numbers, no underline until it is pointed at or focused, the other chapters muted */
+  .chapters-wide ol { list-style: none; padding-left: 0; }
+  .chapters-wide a { color: var(--muted); text-decoration: none; }
+  .chapters-wide a:hover, .chapters-wide a:focus-visible { color: var(--ink); text-decoration: underline; }
+  .chapters-wide a[aria-current="page"] { color: var(--ink); }
 }
