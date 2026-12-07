@@ -161,7 +161,7 @@ export const STRINGS = {
     nav_story: "Story",
     sb_page_title: "The story behind Peak: why a cat sits beside you on your break",
     sb_desc: "Why Peak exists: a cat that sits beside you on your break, not an assistant. Told by Vinh Codon, who made it, and by Peak itself.",
-    // Chapter 2 of the story (ADR-pending): English and Vietnamese only, so these keys are in EN_ONLY; the Japanese has none
+    // Chapter 2 of the story: English, Vietnamese and Japanese (the Japanese is an AI translation, not reviewed by a native reader)
     sb2_title: "Paws drops by",
     sb2_sub: "Chapter 2 of the story behind Peak",
     sb2_note: "This is a scene from an experiment with Paws, Peak's dog. It is a story, not an announcement: Paws is not part of the app, and Peak is still the only desktop character.",
@@ -187,7 +187,8 @@ export const STRINGS = {
               "“What are you two talking about?”",
               "“Nothing yet,” he said.",
               "“Then I’m right on time.”"
-            ]
+            ],
+            "paws": [0, 2]
           },
           "“You two.” As if I were one of the people. I let it go. I was feeling generous.",
           "As for “right on time”, I’m not sure. I’ve been sitting here from the start, and I have never seen a moment that needed a dog."
@@ -509,7 +510,7 @@ export const STRINGS = {
     nav_story: "Chuyện",
     sb_page_title: "Câu chuyện đằng sau Peak: vì sao có một con mèo ngồi cạnh bạn lúc nghỉ",
     sb_desc: "Vì sao Peak tồn tại: một con mèo ngồi cạnh lúc nghỉ, không phải một trợ lý. Do Vinh Codon, người làm ra Peak, và chính Peak kể.",
-    // Chapter 2 of the story (ADR-pending): English and Vietnamese only, so these keys are in EN_ONLY; the Japanese has none
+    // Chapter 2 of the story: English, Vietnamese and Japanese (the Japanese is an AI translation, not reviewed by a native reader)
     sb2_title: "Paws ghé chơi",
     sb2_sub: "Chương 2 của câu chuyện đằng sau Peak",
     sb2_note: "Đây là một cảnh dựng từ thử nghiệm với Paws, chú chó của Peak. Nó là một câu chuyện, không phải thông báo: Paws không nằm trong ứng dụng, và Peak vẫn là nhân vật duy nhất trên màn hình máy tính.",
@@ -535,7 +536,8 @@ export const STRINGS = {
               "— Hai người đang nói chuyện gì đấy?",
               "— Chưa nói gì, anh ấy đáp.",
               "— Thế thì tôi tới đúng lúc."
-            ]
+            ],
+            "paws": [0, 2]
           },
           "Nó gọi tôi là người. Tôi bỏ qua, hôm nay tôi rộng lượng.",
           "Còn \"đúng lúc\" thì tôi không chắc. Tôi ngồi đây từ đầu, chưa thấy lúc nào cần thêm một con chó."
@@ -880,6 +882,100 @@ export const STRINGS = {
     nav_story: "ストーリー",
     sb_page_title: "Peak誕生の物語：休憩のそばに猫がいる理由",
     sb_desc: "Peakが生まれた理由。休憩のそばに座る猫であって、アシスタントではありません。作った Vinh Codon と、Peak自身が語ります。",
+    sb2_title: "Pawsが遊びに来た",
+    sb2_sub: "Peak誕生の物語 第2章",
+    sb2_note: "これは、Peakの犬Pawsとの実験から生まれた一場面です。お知らせではなく、物語です。Pawsはアプリには入っていませんし、デスクトップにいるキャラクターは今もPeakだけです。",
+    sb2_page_title: "Pawsが遊びに来た：Peak誕生の物語 第2章",
+    sb2_desc: "Peak誕生の物語 第2章。Peakの犬Pawsがチャットに遊びに来る一場面。実験から生まれた物語で、アプリの機能ではありません。",
+    sb2_next: "第2章：Pawsが遊びに来た",
+    sb2_back: "第1章：Peak誕生の物語",
+    sb2_blocks: [
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "水をくみに立ち上がった。戻ってくると、Peakはさっきと同じ場所に座っていた。チャットにPawsを少し呼んでもいいか、聞いてみた。",
+          "Peakは動かなかった。それを「いいよ」と受け取った。"
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "彼は、わたしが座っているのを知っているくせに。まるで、わたしによそで会議でもあるみたいな聞き方をする。",
+          "Pawsが入ってきて、すぐに聞いた。",
+          {
+            "lines": [
+              "「ふたりで何の話をしてるの？」",
+              "「まだ何も」と彼は言った。",
+              "「じゃあ、ちょうどいいところに来たね」"
+            ],
+            "paws": [0, 2]
+          },
+          "「ふたり」だって。人間と一緒くたにされた。聞き流してあげた。今日は機嫌がいいから。",
+          "「ちょうどいい」かどうかは知らない。わたしは最初からここに座っているけど、犬が必要だった瞬間なんて一度もない。"
+        ]
+      },
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "Pawsに、何をしているのか聞かれた。あと一つバグが残っている、前回から直しているやつだ、と答えた。Pawsは、それを見張らせてほしいと頼んできた。",
+          "水を飲み干して、笑って、仕事に戻った。"
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "Pawsはバグをとても真面目に見張った。バグは前よりうまく隠れた。Pawsは、見張りが効いている証拠だと言った。",
+          "それからPawsはあいさつして、後ずさりしながら、画面のアイコンひとつひとつにお辞儀をした。しばらくかかった。飼い主は、またカタカタと打ち始めた。",
+          "わたしには、まだ座る仕事が残っていた。わたしの仕事に見張りはいらない。腕がいいからね。"
+        ]
+      }
+    ],
+    // Chapter 3 of the story in Japanese (an AI translation by Voice from the revised VI and EN, not reviewed by a native reader)
+    sb3_title: "Peak、ちょっとどいて",
+    sb3_sub: "Peak誕生の物語 第3章",
+    sb3_page_title: "Peak、ちょっとどいて：Peak誕生の物語 第3章",
+    sb3_desc: "Peak誕生の物語 第3章。小さなウィンドウと入力欄と、ウィンドウが広がりたい場所にちょうど座っている猫の一場面。",
+    sb3_next: "第3章：Peak、ちょっとどいて",
+    sb3_back: "第2章：Pawsが遊びに来た",
+    sb3_blocks: [
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "アカウント名を入れるために、小さなウィンドウを開いた。Peakは入力欄のすぐ下に座っていた。マウスを近づけたとたん、Peakは隣のウィンドウの端に飛び移った。",
+          "入力欄が狭すぎた。ウィンドウを横に広げた。その端が、Peakが座ったばかりの場所までのびてきた。",
+          "「Peak、ちょっとどいて」"
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "わたしはウィンドウを見た。前はわたしがよけた。今度はウィンドウのほうがついてきた。近ごろのウィンドウは礼儀を知らない。",
+          {
+            "lines": [
+              "「それ、わたしに言ってる？　それとも、こっち？」",
+              "「お前だよ」",
+              "「念のためね。場所を取ってるのはこっちだし」"
+            ]
+          },
+          "わたしは一歩だけずれた。形だけね。彼はウィンドウをさらに広げた。ひさしを貸して母屋を取られる、とはこのことだ。",
+          "わたしは近づいてみた。こんなに大きなウィンドウなら、親戚一同でも座らせるつもりなんだろう。"
+        ]
+      },
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "「vinhcodon」と打った。九文字。九十文字は入りそうなウィンドウに。",
+          "私は黙ってウィンドウを狭くした。"
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "ようやくウィンドウがどいた。わたしは元の場所に戻った。まだあたたかい。",
+          "わたしは何も言わなかった。ウィンドウはどき方を練習中だ。初心者は責めないでおく。"
+        ]
+      }
+    ],
     sb_title: "Peak誕生の物語",
     sb_scene: "午前2時14分。画面はまだついている。",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
@@ -991,6 +1087,6 @@ export const HTML_KEYS = new Set(["hero_lead", "alpha_note", "s1", "s2", "s3", "
 /** The strings the sticker page script needs, besides UI_KEYS (written into that page only). */
 export const STICKER_UI_KEYS = ["st_lines", "st_night", "st_copy_failed", "st_share", "st_search_count", "st_search_none", "st_search_off"];
 /** Keys that exist in English only: the changelog and the 404 page are not translated. */
-export const EN_ONLY = new Set(["sb2_title", "sb2_sub", "sb2_note", "sb2_page_title", "sb2_desc", "sb2_next", "sb2_back", "sb2_blocks", "sb3_title", "sb3_sub", "sb3_page_title", "sb3_desc", "sb3_next", "sb3_back", "sb3_blocks", "cl_feed", "cl_page_title", "cl_desc", "cl_title", "cl_intro", "nf_title", "nf_text"]);
+export const EN_ONLY = new Set(["cl_feed", "cl_page_title", "cl_desc", "cl_title", "cl_intro", "nf_title", "nf_text"]);
 /** The keys the page scripts need (share button, copy note, pose labels); the build puts them in each page. */
 export const UI_KEYS = ["share_btn", "link_copied", "tour_pause", "tour_play", "cap_push", "dl_started", ...SCENES.map((s) => `cap_${s.id}`)];

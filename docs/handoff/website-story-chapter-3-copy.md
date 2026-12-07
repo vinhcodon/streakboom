@@ -1,4 +1,4 @@
-# Story Chapter 3, "Peak, xê ra" / "Peak, scoot over": the copy on the website (draft, not published)
+# Story Chapter 3, "Peak, xê ra" / "Peak, scoot over" / "Peak、ちょっとどいて": the copy on the website (draft, not published)
 
 From the website session (C6), 2026-12-06, for Vinh, Codex Creative (Dot), Codex Review (X1), the coordinator and Voice (C4). The first text is Codex Creative's `web-story3-handoff.md` (a starting draft); C4 (Voice) edited it for voice, charter and privacy wording under Vinh's standing instruction, and X1 accepted the three edits below. The page is built in `site/strings.mjs` (`sb3_*` keys) on the branch `web-story-ch3`. **Nothing here is pushed or published; Vinh decides the merge and the publication.** Vinh approved the Vietnamese of the second revision below, with his own edits (relayed by C4); he has not seen the built page yet.
 
@@ -27,6 +27,9 @@ Peak cannot read the letters typed, so no line may let Peak know or react to wha
 | 8 | Peak, section 1 | VI "Cửa sổ to thế này, chắc phải điền tên cả họ nội họ ngoại." / EN "A window this big must be for a name with the whole family tree in it." | VI "Cửa sổ to thế này, chắc định mời cả họ nội họ ngoại vào ngồi." / EN "A window this big must be meant to seat the whole extended family." | Peak guessed the window was for a name (the field's meaning); now it reads the window as a place to sit, a shape and cat logic |
 | 9 | Vinh Codon, section 2 | VI "Tôi gõ “vinhcodon”. Chín chữ cái." / "Peak nhìn tôi. Tôi lặng lẽ thu cửa sổ hẹp lại." / EN "I typed “vinhcodon”. Nine letters." / "Peak looked at me. I quietly made the window narrower." | VI "Tôi gõ “vinhcodon”. Chín chữ cái, trong một cái cửa sổ đủ chỗ cho chín mươi." / "Tôi lặng lẽ thu nó hẹp lại." / EN "I typed “vinhcodon”. Nine letters, in a window wide enough for ninety." / "I quietly made it narrower." | Peak's look right after the typed letters was a reaction to the typed text; now Vinh notices the mismatch himself and Peak only sees the window shrink in the next section |
 
+### Japanese lines of the privacy fix (rows 8 and 9)
+"わたしは近づいてみた。こんなに大きなウィンドウなら、親戚一同でも座らせるつもりなんだろう。" (was "…親戚一同の名前でも入れるんだろう。"); "「vinhcodon」と打った。九文字。九十文字は入りそうなウィンドウに。" and "私は黙ってウィンドウを狭くした。" (the line "Peakが私を見た。" is gone).
+
 ## English (adapted by C4 from the edited Vietnamese; the rhyme cannot carry over)
 - All English lines on the page are C4's final adaptation, applied as sent. The website session only chose where each line goes. The title is "Peak, scoot over" (C4's recommendation, so that "scooted over" and "still learning to scoot" echo it).
 - Lines that carry the first-revision changes: "“Do you mean me, or it?” / “You.” / “Just checking. It’s here too.”", "I edged closer. A window this big must be for something long.", "I said nothing. The window is still learning to scoot. Beginners get a pass."
@@ -34,6 +37,6 @@ Peak cannot read the letters typed, so no line may let Peak know or react to wha
 
 ## Scope
 - **No note under the subtitle:** the note of Chapter 2 says it is a story about an experiment; Chapter 3 is not about the experiment.
-- **Japanese:** Vinh said yes to a Japanese Chapter 3, to be done after Voice finishes its calibration, with the three languages brought in step; not built yet.
-- **Links:** Chapter 2 ends with its link back to Chapter 1 and then a link to Chapter 3; Chapter 3 links back to Chapter 2. hreflang only en, vi and x-default; the sitemap and llms.txt list it.
+- **Japanese:** at Vinh's order ("làm luôn bản tiếng Nhật Chương 3") C4 translated the revised Vietnamese and English; the page is `/ja/story/chapter-3/` (title "Peak、ちょっとどいて"; conventions as in the Japanese Chapter 2: Peak わたし, plain form, no です/ます; Vinh 私; Peak says こっち for the window because the Japanese has no address rule). **It is an unreviewed AI translation**, like the Japanese Chapter 1 and 2. The xê/chê rhyme cannot carry over, so the close keeps the dry forgiveness aimed at the window (G4); "give an inch, take a mile" became the idiom ひさしを貸して母屋を取られる. C4 could not judge: お前だよ (Vinh to the cat), the idiom, 初心者は責めないでおく. The Japanese Chapter 3 is built on top of the Japanese Chapter 2 and Paws's avatar of ADR-0194 (branch `web-story-ch3-ja`, a merge of `web-story-ch3` and `web-story-ch2-ja`).
+- **Links:** Chapter 2 ends with its link back to Chapter 1 and then a link to Chapter 3; Chapter 3 links back to Chapter 2. hreflang en, ja, vi and x-default; the sitemap and llms.txt list it.
 - **The chapter list of ADR-0193 (wait for a third chapter):** Chapter 3 reaches its trigger; the list is **not** built here, Vinh decides.
