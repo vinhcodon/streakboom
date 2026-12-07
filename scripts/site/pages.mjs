@@ -15,7 +15,7 @@ import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 export const PATHS = {
   en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/", story2: "/story/chapter-2/", story3: "/story/chapter-3/" },
   vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/", story2: "/vi/story/chapter-2/", story3: "/vi/story/chapter-3/" },
-  ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/" },
+  ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/", story2: "/ja/story/chapter-2/", story3: "/ja/story/chapter-3/" },
   changelog: "/changelog/",
   feed: "/changelog.xml",
 };
@@ -404,7 +404,7 @@ function voiceBlocks(blocks) {
   return blocks.map((b) => {
     const peak = b.who === "Peak";
     const parts = b.parts.map((p) => typeof p === "string" ? `        <p>${esc(p)}</p>`
-      : p.lines ? `        <blockquote><p>${p.lines.map((l) => esc(l)).join("<br>\n")}</p></blockquote>`
+      : p.lines ? `        <blockquote><p>${p.lines.map((l, i) => `<span class="vl">${(p.paws || []).includes(i) ? '<img class="voice-paws" src="/assets/paws-avatar.svg" width="22" height="22" alt="">' : ""}${esc(l)}</span>`).join("\n")}</p></blockquote>`
       : `        <blockquote><p>${p.q.map(([who, say]) => `<strong>${esc(who)}</strong> ${esc(say)}`).join("<br>\n")}</p></blockquote>`).join("\n");
     return `      <section class="voice ${peak ? "voice-peak" : "voice-author"}">
         <h2 class="voice-name">${peak ? '<img src="/assets/peak-logo.png" width="22" height="22" alt="">' : ""}${esc(b.who)}</h2>

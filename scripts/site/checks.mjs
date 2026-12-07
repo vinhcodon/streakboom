@@ -657,11 +657,10 @@ export function check({ ctx, pages, files, out }) {
     if (!app || !Array.isArray(app.sameAs) || !app.sameAs.includes(FACEBOOK_URL)) bad(`${p.path}: the structured data has no sameAs with ${FACEBOOK_URL}`);
   }
 
-  // Chapter 2 of the story: English and Vietnamese only. Each has the note that it is a story and not a feature, the link back to Chapter 1, hreflang for the
-  // two languages and x-default and nothing else, no language link and no suggestion for a language that has no Chapter 2; Chapter 1 links to it in those two
-  // languages and the Japanese Chapter 1 does not
+  // Chapter 2 of the story: English, Vietnamese and Japanese. Each has the note that it is a story and not a feature, the link back to Chapter 1, hreflang for
+  // the three languages and x-default and nothing else; Chapter 1 links to it in each. A language without a Chapter 2 would get no link, no chip, no hreflang
   {
-    const have = ["en", "vi"];
+    const have = ["en", "vi", "ja"];
     for (const l of LANGS) {
       const ch1 = byPath.get(PATHS[l].story), ch2 = PATHS[l].story2 && byPath.get(PATHS[l].story2);
       if (have.includes(l)) {
@@ -670,8 +669,7 @@ export function check({ ctx, pages, files, out }) {
         if (!ch2.html.includes(`<p class="story-next"><a href="${PATHS[l].story}">`)) bad(`${ch2.path}: Chapter 2 does not link back to Chapter 1`);
         if (!ch2.html.includes('class="story-note"')) bad(`${ch2.path}: the note that this is a story and not a feature is missing`);
         const hl = [...ch2.html.matchAll(/<link rel="alternate" hreflang="([^"]+)"/g)].map((m) => m[1]).sort().join(",");
-        if (hl !== "en,vi,x-default") bad(`${ch2.path}: hreflang is "${hl}" (en, vi and x-default only)`);
-        if (/hreflang="ja"|lang="ja"|"ja":\{"href"|\/ja\//.test(ch2.html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, ""))) bad(`${ch2.path}: a link or suggestion for Japanese, which has no Chapter 2`);
+        if (hl !== "en,ja,vi,x-default") bad(`${ch2.path}: hreflang is "${hl}" (en, ja, vi and x-default only)`);
       } else {
         if (PATHS[l].story2) bad(`PATHS: ${l} has a Chapter 2 address but no page`);
         if (/chapter-2/.test(ch1.html)) bad(`${ch1.path}: a link to a Chapter 2 that does not exist in ${l}`);
@@ -679,10 +677,10 @@ export function check({ ctx, pages, files, out }) {
     }
   }
 
-  // Chapter 3 of the story: English and Vietnamese only. Chapter 2 links on to it at its end, it links back to Chapter 2, hreflang for the two languages and
-  // x-default and nothing else, no language link and no suggestion for a language that has no Chapter 3
+  // Chapter 3 of the story: English, Vietnamese and Japanese. Chapter 2 links on to it at its end, it links back to Chapter 2, hreflang for the three languages
+  // and x-default and nothing else; a language without a Chapter 3 would get no link, no chip, no hreflang
   {
-    const have = ["en", "vi"];
+    const have = ["en", "vi", "ja"];
     for (const l of LANGS) {
       const ch2 = PATHS[l].story2 && byPath.get(PATHS[l].story2), ch3 = PATHS[l].story3 && byPath.get(PATHS[l].story3);
       if (have.includes(l)) {
@@ -690,8 +688,7 @@ export function check({ ctx, pages, files, out }) {
         if (!ch2.html.includes(`<p class="story-next"><a href="${PATHS[l].story3}">`)) bad(`${ch2.path}: Chapter 2 does not link to Chapter 3 at its end`);
         if (!ch3.html.includes(`<p class="story-next"><a href="${PATHS[l].story2}">`)) bad(`${ch3.path}: Chapter 3 does not link back to Chapter 2`);
         const hl = [...ch3.html.matchAll(/<link rel="alternate" hreflang="([^"]+)"/g)].map((m) => m[1]).sort().join(",");
-        if (hl !== "en,vi,x-default") bad(`${ch3.path}: hreflang is "${hl}" (en, vi and x-default only)`);
-        if (/hreflang="ja"|lang="ja"|"ja":\{"href"|\/ja\//.test(ch3.html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, ""))) bad(`${ch3.path}: a link or suggestion for Japanese, which has no Chapter 3`);
+        if (hl !== "en,ja,vi,x-default") bad(`${ch3.path}: hreflang is "${hl}" (en, ja, vi and x-default only)`);
       } else {
         if (PATHS[l].story3) bad(`PATHS: ${l} has a Chapter 3 address but no page`);
         if (ch2 && /chapter-3/.test(ch2.html)) bad(`${ch2.path}: a link to a Chapter 3 that does not exist in ${l}`);

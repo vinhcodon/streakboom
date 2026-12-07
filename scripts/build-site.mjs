@@ -80,8 +80,8 @@ export function build({ out = OUT, downloads = null, stickerDir, extraStickerDir
     ...LANGS.map((l) => ({ path: PATHS[l].stickers, file: fileOf(PATHS[l].stickers), lang: l, html: stickersPage(l, ctx) })),
     ...LANGS.map((l) => ({ path: PATHS[l].privacy, file: fileOf(PATHS[l].privacy), lang: l, html: privacyPage(l, ctx) })),
     ...LANGS.map((l) => ({ path: PATHS[l].story, file: fileOf(PATHS[l].story), lang: l, html: storyPage(l, ctx) })),
-    ...["en", "vi"].map((l) => ({ path: PATHS[l].story3, file: fileOf(PATHS[l].story3), lang: l, html: storyChapter3Page(l, ctx) })), // Chapter 3: only the languages that have it
-    ...["en", "vi"].map((l) => ({ path: PATHS[l].story2, file: fileOf(PATHS[l].story2), lang: l, html: storyChapter2Page(l, ctx) })), // Chapter 2: only the languages that have it
+    ...["en", "vi", "ja"].map((l) => ({ path: PATHS[l].story3, file: fileOf(PATHS[l].story3), lang: l, html: storyChapter3Page(l, ctx) })), // Chapter 3: only the languages that have it
+    ...["en", "vi", "ja"].map((l) => ({ path: PATHS[l].story2, file: fileOf(PATHS[l].story2), lang: l, html: storyChapter2Page(l, ctx) })), // Chapter 2: only the languages that have it
     { path: PATHS.changelog, file: "changelog/index.html", lang: "en", html: changelogPage(ctx) },
     { path: "/404.html", file: "404.html", lang: "en", html: notFoundPage(ctx) },
   ];
