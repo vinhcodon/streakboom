@@ -358,7 +358,7 @@ html[data-want="en"] a.lang[hreflang="en"], html[data-want="vi"] a.lang[hreflang
 /* the chapter list (ADR-0193): folded above the article on a narrow screen, a column that stays in view on a wide one; the width is in em, so zoom folds it */
 .chapters ol { margin: 0; padding-left: 1.4em; }
 .chapters a { display: block; padding: 4px 0 4px 8px; border-left: 3px solid transparent; }
-.chapters a[aria-current="page"] { font-weight: 700; border-left-color: var(--gold); color: var(--ink); text-decoration: none; }
+.chapters a[aria-current="page"] { font-weight: 700; border-left-color: var(--link); color: var(--ink); text-decoration: none; }
 .chapters-narrow { margin-top: 16px; }
 .chapters-narrow summary { min-height: 44px; }
 .chapters-narrow ol { margin-bottom: 8px; }

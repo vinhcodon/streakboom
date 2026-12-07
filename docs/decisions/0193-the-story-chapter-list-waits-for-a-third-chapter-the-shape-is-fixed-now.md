@@ -1,6 +1,6 @@
 # ADR-0193: The story's chapter list waits for a third chapter; its shape is fixed now
 
-- **Status:** accepted on 2026-12-06. It decides when and how the website shows a list of the story's chapters; it builds nothing and changes no page today.
+- **Status:** accepted on 2026-12-06; built on 2026-12-07 with the third chapter in all three languages, and published after Vinh looked at the built pages and ordered it.
 - **Date:** 2026-12-06
 - **Decided by:** Vinh (author), by multiple choice in the website session's chat, option "C: wait for three chapters", after he asked whether a chapter list in the empty right-hand side of the article would please readers. The options were weighed by the website session (C6) and Art & UX (C5), who both chose C.
 

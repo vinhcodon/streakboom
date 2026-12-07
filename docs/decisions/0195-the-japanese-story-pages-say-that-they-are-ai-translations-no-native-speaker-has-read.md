@@ -1,6 +1,6 @@
 # ADR-0195: The Japanese story pages say that they are AI translations no native speaker has read
 
-- **Status:** accepted on 2026-12-07; built on the branch `web-story-ja-list` (PR #35), not published.
+- **Status:** accepted on 2026-12-07; published the same day (PR #35) by Vinh's order after he was shown the built pages.
 - **Date:** 2026-12-07
 - **Decided by:** Vinh (author), by multiple choice in the website session's chat ("Thêm cho cả 3 chương"), and through the coordinator ("Đăng, ghi rõ AI dịch").
 
