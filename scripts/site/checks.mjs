@@ -14,7 +14,7 @@ import { STICKER_DIR } from "./stickers.mjs";
 import { formatCount } from "./downloads.mjs";
 import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 import { pageList } from "./files.mjs";
-import { CHARTER_URL, CODE_SIGNING_URL, RESEARCH_URL, HOME_FAQ, HOW_FAQ, PROMISES, PATHS, esc } from "./pages.mjs";
+import { CHARTER_URL, CODE_SIGNING_URL, RESEARCH_URL, HOME_FAQ, HOW_FAQ, PROMISES, PATHS, CHAPTERS, esc } from "./pages.mjs";
 import { STRINGS, EN_ONLY, FEATURE_IDS, HTML_KEYS, LANGS, UI_KEYS } from "../../site/strings.mjs";
 import { SCENES } from "../../site/scenes.js";
 
@@ -692,6 +692,24 @@ export function check({ ctx, pages, files, out }) {
       } else {
         if (PATHS[l].story3) bad(`PATHS: ${l} has a Chapter 3 address but no page`);
         if (ch2 && /chapter-3/.test(ch2.html)) bad(`${ch2.path}: a link to a Chapter 3 that does not exist in ${l}`);
+      }
+    }
+  }
+
+  // The chapter list (ADR-0193): every chapter page has it twice (folded, and as a column), each time with exactly the chapters of its language, in order,
+  // under a translated name, and the page itself marked as the current one
+  for (const l of LANGS) {
+    const kinds = CHAPTERS.map(([kind]) => kind).filter((kind) => PATHS[l][kind]);
+    for (const current of kinds) {
+      const page = byPath.get(PATHS[l][current]);
+      if (!page) continue;
+      const navs = [...page.html.matchAll(/<nav class="chapters chapters-(narrow|wide)" aria-label="([^"]*)">([\s\S]*?)<\/nav>/g)];
+      if (navs.map((m) => m[1]).join(",") !== "narrow,wide") { bad(`${page.path}: the chapter list is not there folded and as a column`); continue; }
+      for (const [, shape, name, inner] of navs) {
+        if (name !== esc(STRINGS[l].sb_chapters)) bad(`${page.path}: the ${shape} chapter list has no translated name`);
+        const links = [...inner.matchAll(/<li><a href="([^"]+)"( aria-current="page")?>/g)];
+        if (links.map((m) => m[1]).join(",") !== kinds.map((kind) => PATHS[l][kind]).join(",")) bad(`${page.path}: the ${shape} chapter list is not the chapters of ${l} in order`);
+        if (links.filter((m) => m[2]).map((m) => m[1]).join(",") !== PATHS[l][current]) bad(`${page.path}: the ${shape} chapter list does not mark this page as the current one`);
       }
     }
   }
