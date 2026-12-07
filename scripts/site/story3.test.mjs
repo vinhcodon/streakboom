@@ -40,7 +40,8 @@ test("Chapter 3 exists in English, Vietnamese and Japanese; the final copy (C4's
 });
 
 test("the scene stays out of AI, bug-fixing and any claim that the app reads the screen; no promise, no download", () => {
-  const art = (p) => text(page(b, p).html.match(/<article[\s\S]*?<\/article>/)[0]);
+  // the scene only: the line about the translation (ADR-0195) names AI and is not part of it
+  const art = (p) => text(page(b, p).html.match(/<article[\s\S]*?<\/article>/)[0].replace(/<p class="note story-ai-note">[^<]*<\/p>/, ""));
   const en = art("/story/chapter-3/"), vi = art("/vi/story/chapter-3/"), ja = art("/ja/story/chapter-3/");
   for (const t of [en, vi, ja]) assert.doesNotMatch(t, /\bAI\b|chatbot|reads? (your|the) (screen|text)|đọc (màn hình|chữ)|画面を読|\bbug\b|バグ|coming soon|sắp ra mắt|sẽ có|近日公開|download|tải về|ダウンロード|healing|therapy|lonel/i);
 });

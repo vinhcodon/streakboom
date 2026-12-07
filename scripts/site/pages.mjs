@@ -1,6 +1,6 @@
 // The pages of the website as functions of (language, release facts). Output is plain static HTML that GitHub Pages
 // serves as it is; nothing here runs in the visitor's browser. Text comes from site/strings.mjs, facts from facts.mjs.
-import { STRINGS, FEATURE_IDS, HTML_KEYS, STICKER_UI_KEYS, UI_KEYS, LANGS } from "../../site/strings.mjs";
+import { STORY_AI_NOTE, STRINGS, FEATURE_IDS, HTML_KEYS, STICKER_UI_KEYS, UI_KEYS, LANGS } from "../../site/strings.mjs";
 import { SCENES } from "../../site/scenes.js";
 import { AUTHOR, FACEBOOK_URL, ORIGIN, RELEASES_URL, REPO_URL, fmtDate } from "./facts.mjs";
 import { formatCount } from "./downloads.mjs";
@@ -413,6 +413,9 @@ ${parts}
   }).join("\n");
 }
 
+/** The line that says a chapter is an AI translation no native speaker has read (ADR-0195); nothing for a language without one. */
+const storyAiNote = (lang) => STORY_AI_NOTE[lang] ? `      <p class="note story-ai-note">${esc(STORY_AI_NOTE[lang])}</p>\n` : "";
+
 /** The chapters of the story, in order: the one source of the chapter list (ADR-0193). A language lists only the chapters it has a page for. */
 export const CHAPTERS = [["story", "sb_title"], ["story2", "sb2_title"], ["story3", "sb3_title"]];
 
@@ -446,7 +449,7 @@ export function storyChapter2Page(lang, ctx) {
   const article = `    <article class="section prose story">
       <h1>${t("sb2_title")}</h1>
       <p class="story-scene"><em>${t("sb2_sub")}</em></p>
-      <p class="story-note">${t("sb2_note")}</p>
+${storyAiNote(lang)}      <p class="story-note">${t("sb2_note")}</p>
 ${voiceBlocks(STRINGS[lang].sb2_blocks)}
       <p class="story-next"><a href="${PATHS[lang].story}">${t("sb2_back")}</a></p>
 ${PATHS[lang].story3 ? `      <p class="story-next"><a href="${PATHS[lang].story3}">${t("sb3_next")}</a></p>
@@ -467,7 +470,7 @@ export function storyChapter3Page(lang, ctx) {
   const article = `    <article class="section prose story">
       <h1>${t("sb3_title")}</h1>
       <p class="story-scene"><em>${t("sb3_sub")}</em></p>
-${voiceBlocks(STRINGS[lang].sb3_blocks)}
+${storyAiNote(lang)}${voiceBlocks(STRINGS[lang].sb3_blocks)}
       <p class="story-next"><a href="${PATHS[lang].story2}">${t("sb3_back")}</a></p>
       <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
     </article>`;
@@ -486,7 +489,7 @@ export function storyPage(lang, ctx) {
   const article = `    <article class="section prose story">
       <h1>${t("sb_title")}</h1>
       <p class="story-scene"><em>${t("sb_scene")}</em></p>
-${blocks}
+${storyAiNote(lang)}${blocks}
 ${next}      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
     </article>`;
   const main = storyLayout(lang, "story", ctx, article);

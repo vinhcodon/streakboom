@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { CHAPTERS, PATHS } from "./pages.mjs";
-import { STRINGS, LANGS } from "../../site/strings.mjs";
+import { STORY_AI_NOTE, STRINGS, LANGS } from "../../site/strings.mjs";
 
 const b = build({ out: join(mkdtempSync(join(tmpdir(), "sb-ch-")), "_site") });
 const page = (c, path) => c.pages.find((p) => p.path === path);
@@ -57,4 +57,14 @@ test("the build refuses: a list that is missing, misses a chapter, marks the wro
   assert.throws(change("/vi/story/chapter-2/", '<li><a href="/vi/story/chapter-3/">', '<li><a href="/vi/">'), /not the chapters of vi in order/);
   assert.throws(change("/ja/story/chapter-3/", ' aria-current="page"', ""), /does not mark this page/);
   assert.throws(change("/story/chapter-2/", 'aria-label="Chapters"', 'aria-label=""'), /no translated name/);
+});
+
+test("every Japanese chapter says at its top that it is an AI translation no native speaker has read; the others say nothing of it", () => {
+  for (const { l, path } of all) {
+    const h = page(b, path).html;
+    if (l !== "ja") { assert.ok(!h.includes("story-ai-note"), path); continue; }
+    assert.match(h, new RegExp(`</em></p>\\s*<p class="note story-ai-note">${STORY_AI_NOTE.ja}</p>`), path);
+  }
+  assert.match(STORY_AI_NOTE.ja, /AIが翻訳/);
+  assert.throws(tryRun((c) => { const p = page(c, "/ja/story/"); p.html = p.html.replace("note story-ai-note", "note"); }), /AI-translation note is missing/);
 });
