@@ -241,6 +241,7 @@ $runStart = NowMs; $code = 0; $script:proc = $null; $script:standinProc = $null;
 Note "INFO" ("T3b1 harness; cases {0}; seed {1}; {2}" -f ($list -join ","), $Seed, $(if ($Dry) { "DRY RUN (the stand-in program; no key sent)" } else { "exe sha256 " + (Get-FileHash $Exe -Algorithm SHA256).Hash }))
 try {
   if (-not $Dry -or $Lease) { $lk = Assert-LiveLease $LockFile $Lease $(if ($Dry) { 0 } else { $NeedMinutes }); Note "INFO" ("holds the live-test lease {0} (owner {1}, ticket {2}), expires {3}" -f $lk.id, $lk.owner, $lk.ticket, $lk.expires.ToString("o")) }
+  if (-not $Dry) { . (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "exe-identity.ps1"); try { Assert-ExeIdentity $Exe $Data } catch { VoidErr $_.Exception.Message } }
   if (-not $Dry -and (Get-Process streakboom* -ErrorAction SilentlyContinue)) { VoidErr "a streakboom program is running: not touching it" }
   if (-not (Test-Path $Data)) { VoidErr "no data folder $Data (the runner makes it)" }
   Remove-Item (Join-Path $Data "duo-log.txt"), (Join-Path $Data "duo.json"), (Join-Path $Data "duo-cmd.txt"), (Join-Path $Data "dry-front.txt"), (Join-Path $Data "dry-key.txt") -ErrorAction SilentlyContinue

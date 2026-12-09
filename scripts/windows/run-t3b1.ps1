@@ -14,6 +14,7 @@ if ($Dry -and ($Data -eq "$env:APPDATA\com.streakboom.duospike")) { throw "a dry
 $null = Assert-LiveLease $LockFile $Lease $NeedMinutes # before the process check, the backup or any data use
 if (-not $Dry -and (Get-Process $ProcessFilter -ErrorAction SilentlyContinue)) { throw "a streakboom program is running: not run (the lock is kept)" }
 if (-not $Dry -and -not (Test-Path $Exe)) { throw "no build at $Exe (the lock is kept)" }
+if (-not $Dry) { . (Join-Path $here "exe-identity.ps1"); Assert-ExeIdentity $Exe $Data } # before any backup or start (the lock is kept)
 if (-not (Test-Path $Data)) { New-Item -ItemType Directory -Force $Data | Out-Null } # absent or empty is a valid start (the program writes its files on a first start); the restore puts it back empty
 if (Test-Path (Join-Path $Root "runner.txt")) { throw "$Root already holds a run: a run never writes over an earlier one (the lock is kept)" }
 New-Item -ItemType Directory -Force $Root | Out-Null

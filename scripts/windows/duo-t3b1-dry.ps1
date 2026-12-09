@@ -83,6 +83,19 @@ exit 0
     $script:results += $(if ($ok) { "PASS runner-$name (a program still running: the data folder untouched, the backup and the lock kept, nonzero exit)" } else { "FAIL runner-$name (exit $code; backup $bakThere tamper $tamper pet $petBack lock $lockThere running $running; $note)" })
   }
 }
+# the build must carry the identifier of the data folder (2026-12-10: a build made without the duospike config ran on the installed Peak's real data)
+if (-not $Only -or $Only -eq "identity") {
+  . (Join-Path $here "exe-identity.ps1")
+  $dir = Join-Path $Scratch "identity"; if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }; New-Item -ItemType Directory -Force $dir | Out-Null
+  $enc = [System.Text.Encoding]::ASCII
+  [System.IO.File]::WriteAllBytes((Join-Path $dir "spike.exe"), $enc.GetBytes("MZ junk com.streakboom.duospike junk"))
+  [System.IO.File]::WriteAllBytes((Join-Path $dir "app.exe"), $enc.GetBytes("MZ junk com.streakboom.app junk"))
+  [System.IO.File]::WriteAllBytes((Join-Path $dir "both.exe"), $enc.GetBytes("MZ com.streakboom.duospike com.streakboom.app"))
+  $spikeData = "C:\x\com.streakboom.duospike"; $realData = "C:\x\com.streakboom.app"
+  function Refuses($exe, $data, $word) { try { Assert-ExeIdentity (Join-Path $dir $exe) $data; return $false } catch { return ($_.Exception.Message -match $word) } }
+  $ok = (-not (Refuses "spike.exe" $spikeData "x")) -and (Refuses "app.exe" $spikeData "does not carry the identifier com\.streakboom\.duospike") -and (Refuses "both.exe" $spikeData "real data") -and (Refuses "spike.exe" $realData "does not carry the identifier com\.streakboom\.app") -and (-not (Refuses "app.exe" $realData "x")) -and (-not (Refuses "app.exe" (Join-Path $dir "scratchdata") "x"))
+  $script:results += $(if ($ok) { "PASS identity (the exe must carry its data folder's identifier, and not the real one for another folder)" } else { "FAIL identity" })
+}
 # -Cases as a list (the form that failed on 2026-12-10 with "Cannot convert value to type System.String")
 if (-not $Only -or $Only -eq "runner-caselist") {
   $dir = Join-Path $Scratch "runner-caselist"; if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }; New-Item -ItemType Directory -Force $dir | Out-Null
