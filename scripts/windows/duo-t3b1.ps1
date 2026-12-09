@@ -75,6 +75,8 @@ public static class T3 {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+    public static string ClassOf(IntPtr h) { var s = new StringBuilder(128); GetClassNameW(h, s, 128); return s.ToString(); }
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
@@ -137,10 +139,17 @@ $frontFn = [Func[IntPtr]] { Front }
 function WaitFront([IntPtr]$h, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { if ((Front) -eq $h) { return $true }; Start-Sleep -Milliseconds 100 }; (Front) -eq $h }
 function FrontIsOurs { $f = Front; if ($f -eq [IntPtr]::Zero) { return $false }; $p = [T3]::PidOf($f); ($p -eq $script:progPid) -or ($script:standinProc -and $f -eq $script:standinH) }
 
+# What is in front, by names only (process name, window class, whether it is the program's or the stand-in): never a title or any content.
+function FrontDesc {
+  $f = Front; if ($f -eq [IntPtr]::Zero) { return "no window (a focus change in progress or the desktop)" }
+  $p = [T3]::PidOf($f); $n = try { (Get-Process -Id $p -ErrorAction Stop).ProcessName } catch { "?" }
+  "hwnd {0}, pid {1} ({2}), class {3}, {4}" -f [int64]$f, $p, $n, [T3]::ClassOf($f), $(if ($p -eq $script:progPid) { "the program's" } elseif ($script:standinProc -and $f -eq $script:standinH) { "the stand-in" } else { "not ours" })
+}
 # ---------------------------------------------------------------- keys: only after reading the window in front
 function DryKey([string]$k) { [System.IO.File]::WriteAllText((Join-Path $Data "dry-key.txt"), $k, [System.Text.Encoding]::ASCII); $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path (Join-Path $Data "dry-key.txt")) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 } }
 function KeysTo([IntPtr]$allowed, [string]$what, [string]$dry, [uint16[]]$vks) {
-  if ((Front) -ne $allowed) { if (FrontIsOurs) { return $false }; VoidErr "before '$what' the window in front is neither the test's nor the program's: no key sent" }
+  if ((Front) -ne $allowed -and -not (FrontIsOurs)) { $end = (Get-Date).AddMilliseconds(1500); while ((Get-Date) -lt $end -and (Front) -ne $allowed -and -not (FrontIsOurs)) { Start-Sleep -Milliseconds 50 } } # a focus change in progress settles; a stray window does not
+  if ((Front) -ne $allowed) { if (FrontIsOurs) { return $false }; VoidErr ("before '$what' the window in front is neither the test's nor the program's: no key sent. In front: " + (FrontDesc)) }
   if ($Dry) { DryKey $dry } else { [void][T3]::Chord($vks) }
   Note "INFO" "keys: $what"; return $true
 }
@@ -150,7 +159,7 @@ function TypeInto([IntPtr]$h, [string]$text, [int]$trig = -1, [Action]$trigger =
   $post = $null
   if ($Dry) { $vp = (EditOf $h).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); $post = [Action[char]] { param($c) $vp.SetValue($vp.Current.Value + [string]$c) } }
   $stop = ""; $sent = [T3]::Type($text, $KeyMs, $frontFn, $h, $trig, $trigger, $post, [ref]$stop)
-  if ($stop -eq "front" -and -not (FrontIsOurs)) { VoidErr "typing stopped: the window in front is neither the test's nor the program's" }
+  if ($stop -eq "front" -and -not (FrontIsOurs)) { VoidErr ("typing stopped: the window in front is neither the test's nor the program's. In front: " + (FrontDesc)) }
   [pscustomobject]@{ sent = $sent; stop = $stop }
 }
 
