@@ -3,7 +3,7 @@
 # stopped and the data is restored with every hash matching, and only if the lease id still matches. If the restore fails, the lock stays and the failure is reported.
 # Needs the coordinator's booked slot and Vinh's go. Hands off the machine for the whole run (about 25 minutes).
 param([Parameter(Mandatory = $true)][string]$Lease, [Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Root,
-      [string]$Data = "$env:APPDATA\com.streakboom.duospike", [string]$LockFile = "", [string]$Cases = "",
+      [string]$Data = "$env:APPDATA\com.streakboom.duospike", [string]$LockFile = "", [string[]]$Cases = @(),
       [string]$Harness = "", [int]$NeedMinutes = 35, [switch]$Dry, [string]$HarnessArgs = "", [string]$ProcessFilter = "streakboom*")
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -27,7 +27,7 @@ if (-not (Test-Path $bak)) { New-Item -ItemType Directory -Force $bak | Out-Null
 if (@(Manifest $bak).Count -ne $before.Count -or (Compare-Object @(Manifest $bak) @($before))) { Remove-Item $bak -Recurse -Force; throw "the backup does not match the data folder: not run (the lock is kept)" }
 $out = Join-Path $Root "t3b1"
 $extra = @($HarnessArgs -split "," | Where-Object { $_ })
-$caseArg = @(); if ($Cases) { $caseArg = @("-Cases", $Cases) }
+$caseArg = @(); if ($Cases.Count -gt 0) { $caseArg = @("-Cases", (($Cases | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join ",")) } # a list or one comma string, passed on as one string
 $dryArg = @(); if ($Dry) { $dryArg = @("-Dry") }
 $code = $null; $same = $false; $stopped = $false
 try {

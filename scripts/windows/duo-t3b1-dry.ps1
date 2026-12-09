@@ -43,6 +43,11 @@ Case "latepresent" 2 @("VOID\s+typing: inconclusive", "3 not presented in time")
 Case "latepress" 2 @("VOID\s+ending: the shortcut was routed \d+ ms after the visit ended, not within the box's 300 ms hide-out") @("-IdleFile", $idle, "-Fault", "latepress", "-Cases", "ending")
 Case "nobox" 2 @("VOID\s+ending: precondition not met: the box is not showing") @("-IdleFile", $idle, "-Fault", "nobox", "-Cases", "ending")
 
+# the start path (2026-12-10: a live run waited 25 minutes with no line): every step is noted, a start that does not return is a VOID, one that ends at once is a VOID
+Case "startcheck" 0 @("STEP\s+starting the program \(bounded to 20 s\)", "STEP\s+Peak is shown", "PASS\s+start check", "done: 1 passed, 0 failed") @("-IdleFile", $idle, "-StartCheck")
+Case "hangstart" 2 @("VOID\s+starting the program did not return within 3 s") @("-IdleFile", $idle, "-Fault", "hangstart", "-StartBoundSec", "3", "-Cases", "dblclick")
+Case "exitstart" 2 @("VOID\s+the program ended within 2 s of its start \(exit code 3\)") @("-IdleFile", $idle, "-Fault", "exitstart", "-Cases", "dblclick")
+Case "caselist" 0 @("cases dblclick,tray;", "done: \d+ passed, 0 failed") @("-IdleFile", $idle, "-Cases", "dblclick,tray")
 # R3: the runner. A scratch lock, a stub harness that tampers with the data folder and (in one case) leaves a program running.
 function RunnerCase([string]$name, [bool]$stoppable) {
   if ($Only -and $name -ne $Only) { return }
@@ -75,6 +80,19 @@ exit 0
     $ok = ($code -ne 0) -and $bakThere -and $tamper -and (-not $petBack) -and $lockThere -and ($note -match "program stopped: False; not restored: the program is still running, the data folder was not touched") -and $running
     $script:results += $(if ($ok) { "PASS runner-$name (a program still running: the data folder untouched, the backup and the lock kept, nonzero exit)" } else { "FAIL runner-$name (exit $code; backup $bakThere tamper $tamper pet $petBack lock $lockThere running $running; $note)" })
   }
+}
+# -Cases as a list (the form that failed on 2026-12-10 with "Cannot convert value to type System.String")
+if (-not $Only -or $Only -eq "runner-caselist") {
+  $dir = Join-Path $Scratch "runner-caselist"; if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }; New-Item -ItemType Directory -Force $dir | Out-Null
+  $d = Join-Path $dir "data"; New-Item -ItemType Directory -Force $d | Out-Null; Set-Content (Join-Path $d "pet.json") '{"a":1}' -Encoding ascii
+  $lock = Join-Path $dir "live.lock"; $lease = New-LiveLease $lock "C2" "#28" "dry" 60
+  $stub = Join-Path $dir "stub-harness.ps1"
+  Set-Content $stub -Encoding ascii 'param([string]$Exe, [string]$Out, [string]$Data, [string]$Lease, [string]$LockFile, [string]$Cases, [switch]$Dry); Set-Content ($Out + "-cases.txt") $Cases; exit 0'
+  $ErrorActionPreference = "Continue"
+  & powershell -NoProfile -ExecutionPolicy Bypass -Command "& '$Runner' -Dry -Lease '$lease' -Exe '$dir\none.exe' -Root '$dir\run' -Data '$d' -LockFile '$lock' -Harness '$stub' -NeedMinutes 0 -Cases dblclick,tray,'second'" *> (Join-Path $dir "console.txt")
+  $code = $LASTEXITCODE; $ErrorActionPreference = "Stop"
+  $got = (Get-Content (Join-Path $dir "run\t3b1-cases.txt") -ErrorAction SilentlyContinue | Select-Object -First 1)
+  $script:results += $(if ($code -eq 0 -and $got -eq "dblclick,tray,second") { "PASS runner-caselist (a list of cases reaches the harness as one string)" } else { "FAIL runner-caselist (exit $code; got '$got')" })
 }
 RunnerCase "closed" $false
 RunnerCase "stopped" $true

@@ -36,11 +36,12 @@
 # SendInput, SetForegroundWindow and the real window in front, the idle reading, the real program's routing, windows, keyboard rights and lines.
 param([string]$Exe = "", [Parameter(Mandatory = $true)][string]$Out,
       [string]$Data = "$env:APPDATA\com.streakboom.duospike",
-      [string]$Cases = "dblclick,shortcut,tray,hidden,asleep,second,visit,ending,passive,recreate,typing",
+      [string[]]$Cases = @("dblclick,shortcut,tray,hidden,asleep,second,visit,ending,passive,recreate,typing"), # a list or one comma string (-File passes a list as one string)
       [int]$Trials = 20, [int]$KeyMs = 70, [int]$Seed = 0, [int]$RecreateWaitSec = 55, [int]$StartWaitSec = 9,
       [int]$IdleCapSec = 360, [int]$IdleMarginMs = 10000, [string]$IdleFile = "",
       [switch]$Dry, [string]$Fault = "", [string]$FakeProgram = "", [string]$StandIn = "",
-      [string]$Lease = "", [string]$LockFile = "", [int]$NeedMinutes = 25, [int]$MinValid = 0, [int]$HideOutMs = 300)
+      [string]$Lease = "", [string]$LockFile = "", [int]$NeedMinutes = 25, [int]$MinValid = 0, [int]$HideOutMs = 300,
+      [int]$StartBoundSec = 20, [switch]$StartCheck) # -StartCheck: start the program, see Peak, end: no case, no input (the harmless check of the start path)
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path # $PSScriptRoot is empty in a default of PowerShell 5.1
 . (Join-Path $here "live-lock.ps1") # ADR-0190: a live run holds the exact lease before it starts the program, sends input or touches app data. This script never releases it (the data restore of the runner comes after); the runner does.
@@ -181,8 +182,28 @@ function WaitIdle {
   while ($s.idle -lt $need) {
     if (((Get-Date) - $start).TotalSeconds -ge $IdleCapSec) { VoidErr ("the person was not idle long enough within {0} s" -f $IdleCapSec) }
     Start-Sleep -Milliseconds 500; $s = IdleNow
+    $waited = [int]((Get-Date) - $start).TotalSeconds
+    if ($waited -ge 60 -and $waited % 60 -eq 0 -and $waited -ne $script:lastBeat) { $script:lastBeat = $waited; Note "WAIT" "still waiting for the person to be idle: $waited s, idle $($s.idle) ms of $need" } # a wait is never silent
   }
   Note "INFO" ("idle precondition met: {0} ms without input after {1:N0} s" -f $s.idle, ((Get-Date) - $start).TotalSeconds)
+}
+# The program is started through System.Diagnostics.Process in a runspace that is waited for at most $StartBoundSec s: a start that does not return is a VOID with
+# its reason, never a silent wait (the 2026-12-10 run waited 25 minutes with no line after the lease). $hang (dry fault only) makes the runspace stall on purpose.
+function StartProgram([string]$file, [string]$arguments) {
+  $ps = [powershell]::Create()
+  [void]$ps.AddScript({ param($f, $a, $hang, $nowin)
+    if ($hang) { Start-Sleep 60 }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $f; $psi.Arguments = $a; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $nowin
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $p
+  }).AddArgument($file).AddArgument($arguments).AddArgument(($Dry -and $Fault -eq "hangstart")).AddArgument([bool]$Dry)
+  $h = $ps.BeginInvoke()
+  if (-not $h.AsyncWaitHandle.WaitOne($StartBoundSec * 1000)) { $ps.BeginStop($null, $null) | Out-Null; VoidErr "starting the program did not return within $StartBoundSec s (the start call is stuck: nothing further was done)" }
+  try { $proc = @($ps.EndInvoke($h))[0] } catch { VoidErr ("starting the program failed: " + $_.Exception.Message) }
+  if ($ps.HadErrors -and $ps.Streams.Error.Count -gt 0) { VoidErr ("starting the program failed: " + $ps.Streams.Error[0].Exception.Message) }
+  if (-not $proc) { VoidErr "starting the program returned no process" }
+  $proc
 }
 function StartStandIn {
   $hf = Join-Path $Out "standin-hwnd.txt"; Remove-Item $hf -ErrorAction SilentlyContinue
@@ -211,7 +232,7 @@ function BubbleEsc { if (Shown $BUBBLE) { if (KeysTo (Win $BUBBLE) "Esc in the b
 $Text = "passive committee balloon coffee bookkeeper address letters glass spoon sheep apple success mississippi hello" # A4's text, 109 characters
 if ($Seed -eq 0) { $Seed = [int]((NowMs) % 100000) + 1 }
 $rng = [System.Random]::new($Seed)
-$list = @($Cases -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$list = @($Cases | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $runStart = NowMs; $code = 0; $script:proc = $null; $script:standinProc = $null; $script:standinH = [IntPtr]::Zero; $summary = [ordered]@{}
 Note "INFO" ("T3b1 harness; cases {0}; seed {1}; {2}" -f ($list -join ","), $Seed, $(if ($Dry) { "DRY RUN (the stand-in program; no key sent)" } else { "exe sha256 " + (Get-FileHash $Exe -Algorithm SHA256).Hash }))
 try {
@@ -219,14 +240,22 @@ try {
   if (-not $Dry -and (Get-Process streakboom* -ErrorAction SilentlyContinue)) { VoidErr "a streakboom program is running: not touching it" }
   if (-not (Test-Path $Data)) { VoidErr "no data folder $Data (the runner makes it)" }
   Remove-Item (Join-Path $Data "duo-log.txt"), (Join-Path $Data "duo.json"), (Join-Path $Data "duo-cmd.txt"), (Join-Path $Data "dry-front.txt"), (Join-Path $Data "dry-key.txt") -ErrorAction SilentlyContinue
+  Note "STEP" "starting the test's own stand-in window"
   StartStandIn
+  Note "STEP" "stand-in window up"
   $env:STREAKBOOM_DUO = "1"; $env:STREAKBOOM_DUO_FAKE = "1"; $env:STREAKBOOM_PAWS_CHAT = "1"
-  $script:proc = if ($Dry) { Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList @("-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", "`"$FakeProgram`"", "-Data", "`"$Data`"", "-Fault", $(if ($Fault) { $Fault } else { "none" })) } else { Start-Process $Exe -PassThru }
+  Note "STEP" "starting the program (bounded to $StartBoundSec s)"
+  $script:proc = if ($Dry) { StartProgram "powershell" $(if ($Fault -eq "exitstart") { "-NoProfile -Command exit 3" } else { "-NoProfile -STA -ExecutionPolicy Bypass -File `"$FakeProgram`" -Data `"$Data`" -Fault $(if ($Fault) { $Fault } else { 'none' })" }) } else { StartProgram $Exe "" }
   $script:progPid = [uint32]$script:proc.Id
   Note "INFO" "started the program, pid $($script:progPid)"
-  Start-Sleep $StartWaitSec
+  Start-Sleep 2
+  if ($script:proc.HasExited) { VoidErr "the program ended within 2 s of its start (exit code $($script:proc.ExitCode))" }
+  Start-Sleep ([math]::Max(0, $StartWaitSec - 2))
+  Note "STEP" "waiting for Peak's window (up to 30 s)"
   if (-not (WaitShown $PEAK $true 30000)) { VoidErr "Peak is not shown within 30 s after the start" } # a slow start is waited for, not read as a result
+  Note "STEP" "Peak is shown"
   if (Shown $BOX) { VoidErr "the box shows at the start: not a solo start" }
+  if ($StartCheck) { Check $true "start check: the program started, stayed up and showed Peak; no input was sent"; $list = @() }
 
   if ($list -contains "dblclick") {
     Note "CASE" "dblclick: solo, a double click opens Peak's bubble input"
