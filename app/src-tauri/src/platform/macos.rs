@@ -6,8 +6,27 @@
 use crate::ground::Ground;
 use tauri::WebviewWindow;
 
+/// macOS: the person is away (the session is locked or not on the console: `CGSessionCopyCurrentDictionary`) or a program fills the
+/// whole main display (a full-screen window or a presentation: a window of the ordinary layer exactly the size of the display, read from
+/// the same list of window shapes as the ground). No permission, no title, no program name. Do Not Disturb and Focus have no public
+/// reading and are not seen.
 pub fn busy_now() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        if cg::away() {
+            return true;
+        }
+        let (wins, _) = cg::windows();
+        return full_screen(&wins, cg::screen());
+    }
+    #[allow(unreachable_code)]
     false
+}
+
+/// A window of another program in the ordinary layer that covers the whole main display: a full-screen program or a presentation. A
+/// zoomed window stops under the menu bar and is not one.
+pub(crate) fn full_screen(wins: &[Win], screen: (f64, f64, f64, f64)) -> bool {
+    wins.iter().any(|w| !w.own && w.layer == 0 && fills(w, screen))
 }
 
 /// macOS: whether the left button is down now (`CGEventSourceButtonState` of the hardware state), in the form of `GetAsyncKeyState`
@@ -117,9 +136,14 @@ const BAR_MAX_H: f64 = 200.0;
 /// layer 20, another in layer 23, both seen on macOS 27, 2026-12-08). It is neither a surface nor a cover, and is left out of the
 /// list; without this Peak was "covered" everywhere and could not sit on a window's edge.
 pub(crate) fn is_veil(w: &Win, screen: (f64, f64, f64, f64)) -> bool {
+    w.layer != 0 && fills(w, screen)
+}
+
+/// The window lies exactly over the whole main display (within a point).
+fn fills(w: &Win, screen: (f64, f64, f64, f64)) -> bool {
     let (sx, sy, sw, sh) = screen;
     let near = |a: f64, b: f64| (a - b).abs() < 1.0;
-    w.layer != 0 && sw > 0.0 && near(w.x, sx) && near(w.y, sy) && near(w.w, sw) && near(w.h, sh)
+    sw > 0.0 && near(w.x, sx) && near(w.y, sy) && near(w.w, sw) && near(w.h, sh)
 }
 
 /// The kind of thing at a point and, for an ordinary window, its number (0 otherwise). Peak's own windows are passed through (they are
@@ -185,12 +209,32 @@ mod cg {
         if pw > 0 && w > 0 { pw as f64 / w as f64 } else { 1.0 }
     }
 
+    /// The main display's bounds in points (x, y, width, height).
+    pub fn screen() -> (f64, f64, f64, f64) {
+        let b = CGDisplayBounds(CGMainDisplayID());
+        (b.origin.x, b.origin.y, b.size.width, b.size.height)
+    }
+
+    /// The session is locked, or another user has the console (fast user switching). Two keys of the session dictionary, read as
+    /// yes or no; nothing else of the dictionary (it also holds the user's name) is read.
+    pub fn away() -> bool {
+        use objc2_core_foundation::CFBoolean;
+        use objc2_core_graphics::CGSessionCopyCurrentDictionary;
+        let Some(d) = CGSessionCopyCurrentDictionary() else { return false };
+        let flag = |key: &'static str| -> Option<bool> {
+            let k = CFString::from_static_str(key);
+            // SAFETY: the key is a CFString; the value of these keys is a CFBoolean, and a missing key gives null.
+            let v = unsafe { d.value(&*k as *const CFString as *const _) } as *const CFBoolean;
+            unsafe { v.as_ref() }.map(|b| b.value())
+        };
+        flag("CGSSessionScreenIsLocked") == Some(true) || flag("kCGSSessionOnConsoleKey") == Some(false)
+    }
+
     fn read() -> Vec<Win> {
         let me = std::process::id() as i64;
         let opts = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
         let Some(list) = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) else { return Vec::new() };
-        let b = CGDisplayBounds(CGMainDisplayID());
-        let screen = (b.origin.x, b.origin.y, b.size.width, b.size.height);
+        let screen = screen();
         let mut out = Vec::new();
         for i in 0..list.count() {
             // SAFETY: each element of the array this call returns is a CFDictionary (CGWindow.h); it lives as long as `list`.
@@ -300,7 +344,7 @@ pub fn set_capture_exclusion(_hwnds: &[isize], _exclude: bool) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Win, covered_at, is_veil, kind_at};
+    use super::{Win, covered_at, full_screen, is_veil, kind_at};
     use crate::ground::Ground;
 
     fn w(id: u64, own: bool, layer: i64, x: f64, y: f64, wd: f64, h: f64) -> Win {
@@ -349,6 +393,17 @@ mod tests {
     }
 
     #[test]
+    fn a_program_filling_the_whole_display_is_full_screen_and_a_zoomed_window_is_not() {
+        let screen = (0.0, 0.0, 1470.0, 956.0);
+        let bar = w(1, false, 24, 0.0, 0.0, 1470.0, 33.0);
+        assert!(full_screen(&[w(3, false, 0, 0.0, 0.0, 1470.0, 956.0)], screen), "a full-screen program or a presentation");
+        assert!(!full_screen(&[bar, w(3, false, 0, 0.0, 33.0, 1470.0, 847.0)], screen), "a zoomed window under the menu bar");
+        assert!(!full_screen(&[w(4, false, 23, 0.0, 0.0, 1470.0, 956.0)], screen), "a system veil is not a program");
+        assert!(!full_screen(&[w(9, true, 0, 0.0, 0.0, 1470.0, 956.0)], screen), "Peak's own window");
+        assert!(!full_screen(&[], screen));
+    }
+
+    #[test]
     fn the_window_list_reads_no_title_and_no_owner_name() {
         let src = include_str!("macos.rs");
         let src = src.split("#[cfg(test)]").next().unwrap_or(src);
@@ -359,6 +414,23 @@ mod tests {
 
     /// By hand, to look at what Peak believes: `cargo test print_the_ground -- --ignored --nocapture` prints a 32 by 18 map of the
     /// main display (D desktop, T a bar, F the window in front, A another window). Only kinds are printed.
+    /// By hand: `cargo test watch_busy -- --ignored --nocapture`, then go full screen, present, lock the screen; one line a second
+    /// for 90 seconds (only yes or no is printed).
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn watch_busy() {
+        let start = std::time::Instant::now();
+        while start.elapsed().as_secs() < 90 {
+            let (wins, _) = super::cg::windows();
+            let fs = full_screen(&wins, super::cg::screen());
+            let big = wins.iter().filter(|w| !w.own && w.layer == 0).max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)));
+            let big = big.map(|w| format!("{},{} {}x{}", w.x, w.y, w.w, w.h)).unwrap_or_else(|| "none".into());
+            println!("t={:>2}s busy={} away={} full_screen={} screen={:?} biggest={}", start.elapsed().as_secs(), super::busy_now(), super::cg::away(), fs, super::cg::screen(), big);
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore]

@@ -61,3 +61,10 @@ Everything the program asks of the system goes through `app/src-tauri/src/platfo
 **Seen by the author on 2026-12-08 (dev build):** the drop on an edge and the climb work.
 
 **Not verified (M-4):** several windows stacked at different heights; a second monitor (the veil rule compares with the main display only); Windows after the shared page change (the edge and the wall now ask `ground_ids_at`; without window numbers the old behaviour is kept).
+
+### 2026-12-09: M2, busy (the same session)
+**Changed:** `busy_now` on macOS is yes when the session is locked or another user has the console (`CGSessionCopyCurrentDictionary`, two yes-or-no keys, `CGSSessionScreenIsLocked` and `kCGSSessionOnConsoleKey`; the dictionary also holds the user name, which is not read), or when a window of another program in layer 0 fills the whole main display (a full-screen program or a presentation; a zoomed window stops under the menu bar and is not one). No permission. Do Not Disturb and Focus have no public reading and are not sensed. A watch by hand: `cargo test watch_busy -- --ignored --nocapture`.
+
+**Seen (the watch, the author locking the screen, 2026-12-09):** `away=true busy=true` from the lock on.
+
+**Not verified (M-5):** a full-screen program (the watch saw none; on a display with a notch the full-screen window may stop under the notch and not fill the display, and then the rule misses it); a presentation; unlocking back to not busy; fast user switching; a second monitor; the lock key is undocumented and may change in a later macOS.

@@ -36,7 +36,7 @@ windows-sys = { version = "0.59", features = ["Win32_UI_Shell", "Win32_UI_Input_
 keyring = { version = "3", features = ["apple-native"] }
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFDictionary", "CFNumber", "CFString", "CFCGTypes"] }
-objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow", "CGGeometry", "CGDirectDisplay"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow", "CGGeometry", "CGDirectDisplay", "CGSession"] }
 
 [features]
 # A developer build that adds "Terrain overlay (dev)" to the tray menu: a window that draws what Peak believes about the
