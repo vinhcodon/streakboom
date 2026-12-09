@@ -123,6 +123,7 @@ $timer.Interval = [TimeSpan]::FromMilliseconds(30)
 $script:typed = 0; $script:drops = 0; $script:replay = $false
 $timer.Add_Tick({
   foreach ($pair in @(@($cmdFile, "cmd"), @($keyFile, "key"))) {
+    if (-not $script:devOn) { continue } # as the real program: without STREAKBOOM_DUO=1 the developer command file is never read
     try {
       if ([System.IO.File]::Exists($pair[0])) { $c = ([System.IO.File]::ReadAllText($pair[0])).Trim(); if ($c) { [System.IO.File]::Delete($pair[0]); foreach ($one in @($c -split '?
 ' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) { if ($pair[1] -eq "cmd") { Handle $one } else { HandleKey $one } } } }
@@ -136,7 +137,10 @@ $timer.Add_Tick({
 })
 $peak.Show()
 $timer.Start()
+if ($Fault -eq "noenv") { Remove-Item Env:STREAKBOOM_DUO -ErrorAction SilentlyContinue } # the dry fault: the program does not get its environment
+$script:devOn = ($env:STREAKBOOM_DUO -eq "1")
 Log "fake program started"
+Log "env DUO=$env:STREAKBOOM_DUO FAKE=$env:STREAKBOOM_DUO_FAKE PAWS=$env:STREAKBOOM_PAWS_CHAT"
 $app = New-Object System.Windows.Application
 $app.ShutdownMode = "OnExplicitShutdown"
 [void]$app.Run()

@@ -193,10 +193,14 @@ function StartProgram([string]$file, [string]$arguments) {
   $ps = [powershell]::Create()
   [void]$ps.AddScript({ param($f, $a, $hang, $nowin)
     if ($hang) { Start-Sleep 60 }
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $f; $psi.Arguments = $a; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $nowin
-    $p = [System.Diagnostics.Process]::Start($psi)
-    $p
+    # Start-Process, as the runs that worked before (a program started like this has no handle of the harness's output): the bound is the only change. The
+    # first bounded version used Process.Start with UseShellExecute=false, which hands the harness's own standard handles to the program; the 2026-12-10 live run
+    # started and showed Peak that way but the program never read its command file. The environment (STREAKBOOM_*) does reach a child started from the
+    # runspace (checked with a probe), so it was not that.
+    $sp = @{ FilePath = $f; PassThru = $true }
+    if ($a) { $sp.ArgumentList = $a }
+    if ($nowin) { $sp.WindowStyle = "Hidden" }
+    Start-Process @sp
   }).AddArgument($file).AddArgument($arguments).AddArgument(($Dry -and $Fault -eq "hangstart")).AddArgument([bool]$Dry)
   $h = $ps.BeginInvoke()
   if (-not $h.AsyncWaitHandle.WaitOne($StartBoundSec * 1000)) { $ps.BeginStop($null, $null) | Out-Null; VoidErr "starting the program did not return within $StartBoundSec s (the start call is stuck: nothing further was done)" }
@@ -255,7 +259,14 @@ try {
   if (-not (WaitShown $PEAK $true 30000)) { VoidErr "Peak is not shown within 30 s after the start" } # a slow start is waited for, not read as a result
   Note "STEP" "Peak is shown"
   if (Shown $BOX) { VoidErr "the box shows at the start: not a solo start" }
-  if ($StartCheck) { Check $true "start check: the program started, stayed up and showed Peak; no input was sent"; $list = @() }
+  if ($StartCheck) {
+    Check $true "start check: the program started, stayed up and showed Peak"
+    # the proof that it runs as the test needs (STREAKBOOM_DUO=1): it reads one inert command (the same line the asleep case ends with) from its command file
+    $t = Cmd "peakpose:release"
+    Check $true "start check: the program read its command file (STREAKBOOM_DUO reached it); no key or click was sent"
+    if ($Dry) { Check ([bool](WaitLine $runStart '^env DUO=1 FAKE=1 PAWS=1$' 2000)) "start check (dry): the program's own log shows the three variables" }
+    $list = @()
+  }
 
   if ($list -contains "dblclick") {
     Note "CASE" "dblclick: solo, a double click opens Peak's bubble input"

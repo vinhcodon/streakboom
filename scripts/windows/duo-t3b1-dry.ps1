@@ -44,7 +44,9 @@ Case "latepress" 2 @("VOID\s+ending: the shortcut was routed \d+ ms after the vi
 Case "nobox" 2 @("VOID\s+ending: precondition not met: the box is not showing") @("-IdleFile", $idle, "-Fault", "nobox", "-Cases", "ending")
 
 # the start path (2026-12-10: a live run waited 25 minutes with no line): every step is noted, a start that does not return is a VOID, one that ends at once is a VOID
-Case "startcheck" 0 @("STEP\s+starting the program \(bounded to 20 s\)", "STEP\s+Peak is shown", "PASS\s+start check", "done: 1 passed, 0 failed") @("-IdleFile", $idle, "-StartCheck")
+Case "startcheck" 0 @("STEP\s+starting the program \(bounded to 20 s\)", "STEP\s+Peak is shown", "PASS\s+start check: the program read its command file", "PASS\s+start check \(dry\): the program's own log shows the three variables", "done: 3 passed, 0 failed") @("-IdleFile", $idle, "-StartCheck")
+# the 2026-12-10 symptom (the program shows Peak but never reads its command file because it did not get its environment) is a VOID, never a pass
+Case "noenv" 2 @("VOID\s+the program did not read the command 'peakpose:release' within 3 s") @("-IdleFile", $idle, "-Fault", "noenv", "-StartCheck")
 Case "hangstart" 2 @("VOID\s+starting the program did not return within 3 s") @("-IdleFile", $idle, "-Fault", "hangstart", "-StartBoundSec", "3", "-Cases", "dblclick")
 Case "exitstart" 2 @("VOID\s+the program ended within 2 s of its start \(exit code 3\)") @("-IdleFile", $idle, "-Fault", "exitstart", "-Cases", "dblclick")
 Case "caselist" 0 @("cases dblclick,tray;", "done: \d+ passed, 0 failed") @("-IdleFile", $idle, "-Cases", "dblclick,tray")
