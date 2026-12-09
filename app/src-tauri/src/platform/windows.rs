@@ -352,3 +352,8 @@ pub fn set_capture_exclusion(hwnds: &[isize], exclude: bool) -> Option<u32> {
     }
     first_error
 }
+
+/// The permission for the picture (ADR-0196): Windows asks for none, so always "yes".
+pub fn picture_access(_ask: bool) -> &'static str {
+    "yes"
+}

@@ -261,6 +261,29 @@
   const setLearn = (v: boolean) => void fromSettings({ type: "mem", action: "learn", value: v });
   const showWizard = $derived(!hasKeyHere || (isActive && !!snap?.brainBad) || replacing);
 
+  // The screen picture's permission (ADR-0196): Windows needs none ("yes"); on a Mac it is asked only when the person turns the switch on,
+  // and the switch turns itself off when the permission is missing ("no", "asked"); macOS 13 has no picture ("old": the switch is hidden).
+  const isMac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
+  let pictureAccess = $state("yes"); // what the notes show
+  let accessRead = $state(""); // read without asking when Settings opens; the settings arrive later, hence the effect
+  $effect(() => {
+    if (accessRead === "old") pictureAccess = "old";
+    if (accessRead && accessRead !== "yes" && s?.screenPicture) {
+      pictureAccess = accessRead;
+      patch("screenPicture", false); // a permission withdrawn since: the switch would only give no picture
+    }
+  });
+  async function setPicture(box: HTMLInputElement) {
+    if (!box.checked) {
+      patch("screenPicture", false);
+      return;
+    }
+    pictureAccess = await invoke<string>("picture_access", { ask: true }).catch(() => "yes");
+    accessRead = pictureAccess;
+    if (pictureAccess !== "yes") box.checked = false;
+    patch("screenPicture", pictureAccess === "yes");
+  }
+
   function patch<K extends keyof Settings>(key: K, value: Settings[K]) {
     if (snap) snap = { ...snap, settings: { ...snap.settings, [key]: value } }; // optimistic
     void fromSettings({ type: "setting", key, value });
@@ -438,6 +461,10 @@
     window.addEventListener("focus", onFocus);
     cleanups.push(() => window.removeEventListener("focus", onFocus));
     getVersion().then((v) => (version = v)).catch(() => {});
+    // read, never ask: a permission withdrawn since turns the switch off (it would only give no picture)
+    invoke<string>("picture_access", { ask: false })
+      .then((a) => (accessRead = a))
+      .catch(() => {});
     invoke<boolean>("autostart_get").then((v) => (autostart = v)).catch(() => {});
     invoke<boolean>("update_enabled").then((v) => (updatesOn = v)).catch(() => {});
     (async () => {
@@ -682,8 +709,13 @@
       <p class="muted">{ui.consentNote}</p>
       <label class="chk"><input type="checkbox" checked={s?.groundMap ?? false} onchange={(e) => patch("groundMap", e.currentTarget.checked)} /> {ui.groundMapLabel}</label>
       <p class="muted">{ui.groundMapNote}</p>
-      <label class="chk"><input type="checkbox" checked={s?.screenPicture ?? false} onchange={(e) => patch("screenPicture", e.currentTarget.checked)} /> {ui.screenPictureLabel}</label>
-      <p class="muted">{ui.screenPictureNote}</p>
+      {#if pictureAccess !== "old"}
+        <label class="chk"><input type="checkbox" checked={s?.screenPicture ?? false} onchange={(e) => void setPicture(e.currentTarget)} /> {ui.screenPictureLabel}</label>
+        <!-- the note names the system that is asked for the picture -->
+        <p class="muted">{isMac ? ui.screenPictureNote.replaceAll("Windows", "macOS") : ui.screenPictureNote}</p>
+        {#if isMac}<p class="muted">{ui.screenPictureMacNote}</p>{/if}
+        {#if pictureAccess === "asked"}<p class="muted">{ui.screenPictureMacAsked}</p>{:else if pictureAccess === "no"}<p class="muted">{ui.screenPictureMacNo}</p>{/if}
+      {/if}
       {#if snap.consent === "on"}
         <div class="row">
           <span class="lbl">{ui.dailyLabel}</span>

@@ -19,6 +19,8 @@
 //! - `cover_at(own, x, y) -> bool`, `raise_own(own)`: a window that sits over Peak and cannot be raised over, and raising Peak to the top of its layer.
 //! - `capture_gray_with(x, y, w, h, gw, gh, include_layered) -> Option<Vec<u8>>`: a grey picture of a rectangle of the screen reduced to `gw` by `gh`; None on any failure.
 //! - `set_capture_exclusion(windows, exclude) -> Option<u32>`: leave Peak's own windows out of a capture, for the instant of it; `Some(error)` when the platform refuses.
+//! - `picture_access(ask) -> "yes" | "no" | "asked" | "old"`: the permission for the picture, asked only when `ask` (the person turned the
+//!   Settings switch on, ADR-0196); Windows needs none ("yes"), macOS 13 has no picture ("old").
 //!
 //! A change here that touches what the program reads from the system is a decision (the privacy contract, ADR-0031); the privacy tests read
 //! these files as well as `picture.rs`.

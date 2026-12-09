@@ -1527,6 +1527,13 @@ pub(crate) fn picture_gate(user: bool, tray: bool, test_build: bool) -> bool {
 }
 
 /// The page tells Rust that the person's switch changed (and at the start, with the saved value).
+/// The permission for the picture (ADR-0196): Settings asks with `ask` only when the person turns the switch on, and reads it without
+/// asking when it opens; "yes", "no", "asked" or "old" (see `platform`).
+#[tauri::command]
+fn picture_access(ask: bool) -> &'static str {
+    platform::picture_access(ask)
+}
+
 #[tauri::command]
 fn picture_user(state: State<AppState>, on: bool) {
     state.picture_user.store(on, Ordering::SeqCst);
@@ -1961,6 +1968,7 @@ pub fn run() {
             leave_trace,
             perch_trace,
             picture_user,
+            picture_access,
             chat_trace,
             dev_flag,
             loop_trace,

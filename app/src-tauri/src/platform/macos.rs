@@ -203,7 +203,7 @@ mod cg {
     }
 
     /// Physical pixels (Tauri's) per point of the main display: 2 on a Retina screen.
-    fn scale() -> f64 {
+    pub fn scale() -> f64 {
         let mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
         let (pw, w) = (CGDisplayMode::pixel_width(mode.as_deref()), CGDisplayMode::width(mode.as_deref()));
         if pw > 0 && w > 0 { pw as f64 / w as f64 } else { 1.0 }
@@ -333,13 +333,138 @@ pub fn cover_at(own: isize, x: i32, y: i32) -> bool {
 /// Not done on macOS yet: ordering a window to the front belongs to the main thread, and the callers are on others.
 pub fn raise_own(_own: isize) {}
 
-pub fn capture_gray_with(_x: i32, _y: i32, _w: i32, _h: i32, _gw: u32, _gh: u32, _include_layered: bool) -> Option<Vec<u8>> {
-    None
+// ---------------------------------------------------------------- the picture of the screen (ADR-0196)
+
+/// macOS 14 or newer: the screen rectangle (`x`, `y`, `w`, `h`, physical px of the global space) reduced by the system to a `gw` by `gh`
+/// picture and read as grey (`SCScreenshotManager`), with **every window of Streakboom left out by the capture's own filter**. Nothing is
+/// asked here: without the Screen Recording permission (`CGPreflightScreenCaptureAccess`), on macOS 13, or on any failure, `None`.
+/// `include_layered` has no meaning on the Mac (Peak's windows are never in the picture).
+pub fn capture_gray_with(x: i32, y: i32, w: i32, h: i32, gw: u32, gh: u32, _include_layered: bool) -> Option<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    {
+        if w < 16 || h < 16 || gw == 0 || gh == 0 {
+            return None;
+        }
+        return shot::take(x, y, w, h, gw, gh);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (x, y, w, h, gw, gh);
+        None
+    }
 }
 
-/// `Some(code)`: the windows could not be left out of the picture, so none is given (there is no picture on this platform yet).
+/// On the Mac Peak's windows are left out by the filter of every capture, so there is nothing to switch: `None` ("left out").
 pub fn set_capture_exclusion(_hwnds: &[isize], _exclude: bool) -> Option<u32> {
-    Some(0)
+    if cfg!(target_os = "macos") { None } else { Some(0) }
+}
+
+/// The Screen Recording permission for the picture: "yes" (granted), "no" (not granted, nothing asked), "asked" (`ask` was set and the
+/// system's request was shown: the person allows it in System Settings and turns the switch on again), "old" (macOS 13: no picture).
+/// Asked only when the person turns the switch on (ADR-0196).
+pub fn picture_access(ask: bool) -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
+        if !shot::supported() {
+            return "old";
+        }
+        if CGPreflightScreenCaptureAccess() {
+            return "yes";
+        }
+        if ask {
+            return if CGRequestScreenCaptureAccess() { "yes" } else { "asked" };
+        }
+        return "no";
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = ask;
+        "old"
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod shot {
+    use block2::RcBlock;
+    use objc2::AllocAnyThread;
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGPreflightScreenCaptureAccess};
+    use objc2_foundation::{NSArray, NSError};
+    use objc2_screen_capture_kit::{SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration, SCWindow};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// `SCScreenshotManager` exists from macOS 14 on; on 13 the class is missing and nothing is called.
+    pub fn supported() -> bool {
+        objc2::runtime::AnyClass::get(c"SCScreenshotManager").is_some()
+    }
+
+    /// BGRA pixels of `img` drawn into a `gw` by `gh` bitmap, then grey (the formula of Windows, `picture::gray_from_bgra`).
+    fn gray_of(img: &CGImage, gw: usize, gh: usize) -> Option<Vec<u8>> {
+        let mut buf = vec![0u8; gw * gh * 4];
+        let space = CGColorSpace::new_device_rgb()?;
+        // premultiplied alpha first, 32-bit little endian: the bytes are blue, green, red, alpha
+        let info = 2u32 | (2u32 << 12);
+        // SAFETY: `buf` holds gw * gh * 4 bytes and outlives the context; 8 bits a component, 4 bytes a pixel.
+        let ctx = unsafe { CGBitmapContextCreate(buf.as_mut_ptr().cast(), gw, gh, 8, gw * 4, Some(&space), info) }?;
+        CGContext::draw_image(Some(&ctx), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(gw as f64, gh as f64)), Some(img));
+        drop(ctx);
+        Some(crate::picture::gray_from_bgra(&buf))
+    }
+
+    pub fn take(x: i32, y: i32, w: i32, h: i32, gw: u32, gh: u32) -> Option<Vec<u8>> {
+        if !supported() || !CGPreflightScreenCaptureAccess() {
+            return None; // never asks: the permission is asked only by the Settings switch
+        }
+        let s = super::cg::scale();
+        let rect = CGRect::new(CGPoint::new(x as f64 / s, y as f64 / s), CGSize::new(w as f64 / s, h as f64 / s));
+        let (gw, gh) = (gw as usize, gh as usize);
+        let me = std::process::id() as i32;
+        let (tx, rx) = mpsc::channel::<Option<Vec<u8>>>();
+        let done = RcBlock::new(move |content: *mut SCShareableContent, _err: *mut NSError| {
+            // SAFETY: the system gives a valid object or null, alive for the call of this block.
+            let Some(content) = (unsafe { content.as_ref() }) else {
+                let _ = tx.send(None);
+                return;
+            };
+            let centre = (rect.origin.x + rect.size.width / 2.0, rect.origin.y + rect.size.height / 2.0);
+            // SAFETY: plain reads of the lists the system gave.
+            let displays = unsafe { content.displays() };
+            let display = displays.iter().find(|d| {
+                let f = unsafe { d.frame() };
+                centre.0 >= f.origin.x && centre.0 < f.origin.x + f.size.width && centre.1 >= f.origin.y && centre.1 < f.origin.y + f.size.height
+            });
+            let Some(display) = display else {
+                let _ = tx.send(None);
+                return;
+            };
+            let mine: Vec<_> = unsafe { content.applications() }.iter().filter(|a| unsafe { a.processID() } == me).collect();
+            let mine = NSArray::from_retained_slice(&mine);
+            let none = NSArray::<SCWindow>::new();
+            // SAFETY: a new filter over that display without Streakboom's windows; a configuration of the size and region asked.
+            let filter = unsafe { SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(SCContentFilter::alloc(), &display, &mine, &none) };
+            let f = unsafe { display.frame() };
+            let config = unsafe { SCStreamConfiguration::new() };
+            unsafe {
+                config.setWidth(gw);
+                config.setHeight(gh);
+                config.setShowsCursor(false);
+                config.setSourceRect(CGRect::new(CGPoint::new(rect.origin.x - f.origin.x, rect.origin.y - f.origin.y), rect.size));
+            }
+            let tx2 = tx.clone();
+            let got = RcBlock::new(move |img: *mut CGImage, _err: *mut NSError| {
+                // SAFETY: as above; the picture is read into memory here and dropped by the system after the block.
+                let grey = unsafe { img.as_ref() }.and_then(|i| gray_of(i, gw, gh));
+                let _ = tx2.send(grey);
+            });
+            // SAFETY: the filter and configuration are kept by the call until it completes.
+            unsafe { SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(&filter, &config, Some(&got)) };
+        });
+        // SAFETY: the block is kept by the system until it is called.
+        unsafe { SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(true, true, &done) };
+        rx.recv_timeout(Duration::from_secs(3)).ok().flatten()
+    }
 }
 
 #[cfg(test)]
@@ -414,6 +539,22 @@ mod tests {
 
     /// By hand, to look at what Peak believes: `cargo test print_the_ground -- --ignored --nocapture` prints a 32 by 18 map of the
     /// main display (D desktop, T a bar, F the window in front, A another window). Only kinds are printed.
+    /// By hand: `cargo test take_a_picture -- --ignored --nocapture`. Reads the permission **without asking** and, if granted, takes one
+    /// 192 by 108 grey picture of the main display and prints only its size and mean brightness (never the picture).
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn take_a_picture() {
+        println!("supported={} access={}", super::shot::supported(), super::picture_access(false));
+        let (_, _, w, h) = super::cg::screen();
+        let s = super::cg::scale();
+        let pic = super::capture_gray_with(0, 0, (w * s) as i32, (h * s) as i32, 192, 108, false);
+        match pic {
+            Some(p) => println!("picture {} cells, mean {}", p.len(), p.iter().map(|&v| v as u64).sum::<u64>() / p.len().max(1) as u64),
+            None => println!("no picture"),
+        }
+    }
+
     /// By hand: `cargo test watch_busy -- --ignored --nocapture`, then go full screen, present, lock the screen; one line a second
     /// for 90 seconds (only yes or no is printed).
     #[cfg(target_os = "macos")]
