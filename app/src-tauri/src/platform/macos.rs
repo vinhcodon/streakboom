@@ -121,7 +121,7 @@ pub fn show_without_activating(win: &WebviewWindow) {
     let _ = win.show();
 }
 
-// ---------------------------------------------------------------- the ground: the windows of the screen (M2, ADR-0193)
+// ---------------------------------------------------------------- the ground: the windows of the screen (M2, ADR-0197)
 //
 // macOS has no "window at a point": the window server gives a list of the windows on screen, front to back
 // (`CGWindowListCopyWindowInfo`). Only four things of each are read: its number, its layer, its rectangle and whether it is one of

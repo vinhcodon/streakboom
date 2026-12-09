@@ -1,6 +1,6 @@
-# ADR-0193: The macOS spike targets Apple Silicon on macOS 13 or newer, calls the system through objc2, and the menu bar item opens its menu on a click
+# ADR-0197: The macOS spike targets Apple Silicon on macOS 13 or newer, calls the system through objc2, and the menu bar item opens its menu on a click
 
-- **Status:** accepted on 2026-12-07. **The number is provisional:** the coordinator (C1) assigns ADR numbers (ADR-0189) and could not be reached from the Mac; 0193 was the next free number on every branch of `origin` on 2026-12-07. It authorises no push, release, signing or distribution.
+- **Status:** accepted on 2026-12-07. **The number is provisional:** the coordinator (C1) assigns ADR numbers (ADR-0189) and could not be reached from the Mac; it was first written as 0193, the next free number on every branch of `origin` on 2026-12-07, but `main` had meanwhile given 0193 to the story's chapter list, so it was **renumbered 0197 on 2026-12-10** when the branch met `main` (the commits of M0 and M1 still say ADR-0193). It authorises no push, release, signing or distribution.
 - **Date:** 2026-12-07
 - **Decided by:** Vinh (author), as multiple choices: "đồng ý cả 4 đề xuất" (the oldest macOS, the chip, the bindings, and starting M0), then "Trái mở menu" and, after trying it, "chuột phải cũng mở menu, giữ nguyên vậy". Recorded by Claude, the macOS session (`Streakboom · macOS (C8)`; the role code C8 is also to be confirmed by C1).
 

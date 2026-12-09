@@ -1,6 +1,6 @@
 // The pages of the website as functions of (language, release facts). Output is plain static HTML that GitHub Pages
 // serves as it is; nothing here runs in the visitor's browser. Text comes from site/strings.mjs, facts from facts.mjs.
-import { STRINGS, FEATURE_IDS, HTML_KEYS, STICKER_UI_KEYS, UI_KEYS, LANGS } from "../../site/strings.mjs";
+import { STORY_AI_NOTE, STRINGS, FEATURE_IDS, HTML_KEYS, STICKER_UI_KEYS, UI_KEYS, LANGS } from "../../site/strings.mjs";
 import { SCENES } from "../../site/scenes.js";
 import { AUTHOR, FACEBOOK_URL, ORIGIN, RELEASES_URL, REPO_URL, fmtDate } from "./facts.mjs";
 import { formatCount } from "./downloads.mjs";
@@ -15,7 +15,7 @@ import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 export const PATHS = {
   en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/", story2: "/story/chapter-2/", story3: "/story/chapter-3/" },
   vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/", story2: "/vi/story/chapter-2/", story3: "/vi/story/chapter-3/" },
-  ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/" },
+  ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/", story2: "/ja/story/chapter-2/", story3: "/ja/story/chapter-3/" },
   changelog: "/changelog/",
   feed: "/changelog.xml",
 };
@@ -404,7 +404,7 @@ function voiceBlocks(blocks) {
   return blocks.map((b) => {
     const peak = b.who === "Peak";
     const parts = b.parts.map((p) => typeof p === "string" ? `        <p>${esc(p)}</p>`
-      : p.lines ? `        <blockquote><p>${p.lines.map((l) => esc(l)).join("<br>\n")}</p></blockquote>`
+      : p.lines ? `        <blockquote><p>${p.lines.map((l, i) => `<span class="vl">${(p.paws || []).includes(i) ? '<img class="voice-paws" src="/assets/paws-avatar.svg" width="22" height="22" alt="">' : ""}${esc(l)}</span>`).join("\n")}</p></blockquote>`
       : `        <blockquote><p>${p.q.map(([who, say]) => `<strong>${esc(who)}</strong> ${esc(say)}`).join("<br>\n")}</p></blockquote>`).join("\n");
     return `      <section class="voice ${peak ? "voice-peak" : "voice-author"}">
         <h2 class="voice-name">${peak ? '<img src="/assets/peak-logo.png" width="22" height="22" alt="">' : ""}${esc(b.who)}</h2>
@@ -413,21 +413,49 @@ ${parts}
   }).join("\n");
 }
 
+/** The line that says a chapter is an AI translation no native speaker has read (ADR-0195); nothing for a language without one. */
+const storyAiNote = (lang) => STORY_AI_NOTE[lang] ? `      <p class="note story-ai-note">${esc(STORY_AI_NOTE[lang])}</p>\n` : "";
+
+/** The chapters of the story, in order: the one source of the chapter list (ADR-0193). A language lists only the chapters it has a page for. */
+export const CHAPTERS = [["story", "sb_title"], ["story2", "sb2_title"], ["story3", "sb3_title"]];
+
+/** The chapter list around an article (ADR-0193): a folded <details> above it on a narrow screen and a column beside it on a wide one.
+ *  Both are in the HTML and the style shows one of them; the column comes after the article, so a screen reader reads the story first. No script. */
+function storyLayout(lang, current, ctx, article) {
+  const label = esc(raw(lang, "sb_chapters", ctx));
+  const list = `<ol>
+${CHAPTERS.filter(([kind]) => PATHS[lang][kind]).map(([kind, title]) => `          <li><a href="${PATHS[lang][kind]}"${kind === current ? ' aria-current="page"' : ""}>${esc(raw(lang, title, ctx))}</a></li>`).join("\n")}
+        </ol>`;
+  return `
+    <div class="story-layout">
+      <nav class="chapters chapters-narrow" aria-label="${label}">
+        <details><summary>${label}</summary>
+        ${list}
+        </details>
+      </nav>
+${article}
+      <nav class="chapters chapters-wide" aria-label="${label}">
+        <p class="chapters-label">${label}</p>
+        ${list.replace("<ol>", '<ol role="list">')}
+      </nav>
+    </div>
+`;
+}
+
 /** Chapter 2 of the story (English and Vietnamese): a standalone page under the story's address, linked from the end of Chapter 1 and back. */
 export function storyChapter2Page(lang, ctx) {
   const t = (k) => esc(raw(lang, k, ctx));
   const only = langsWith("story2");
-  const main = `
-    <article class="section prose story">
+  const article = `    <article class="section prose story">
       <h1>${t("sb2_title")}</h1>
       <p class="story-scene"><em>${t("sb2_sub")}</em></p>
-      <p class="story-note">${t("sb2_note")}</p>
+${storyAiNote(lang)}      <p class="story-note">${t("sb2_note")}</p>
 ${voiceBlocks(STRINGS[lang].sb2_blocks)}
       <p class="story-next"><a href="${PATHS[lang].story}">${t("sb2_back")}</a></p>
 ${PATHS[lang].story3 ? `      <p class="story-next"><a href="${PATHS[lang].story3}">${t("sb3_next")}</a></p>
 ` : ""}      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
-    </article>
-`;
+    </article>`;
+  const main = storyLayout(lang, "story2", ctx, article);
   return htmlDoc({
     lang, ctx, switchTo: Object.fromEntries(only.map((l) => [l, PATHS[l].story2])), // only the languages that have Chapter 2: no chip for the others
     headArgs: { path: PATHS[lang].story2, title: raw(lang, "sb2_page_title", ctx), description: raw(lang, "sb2_desc", ctx), alternates: alternatesFor("story2") },
@@ -439,15 +467,14 @@ ${PATHS[lang].story3 ? `      <p class="story-next"><a href="${PATHS[lang].story
 export function storyChapter3Page(lang, ctx) {
   const t = (k) => esc(raw(lang, k, ctx));
   const only = langsWith("story3");
-  const main = `
-    <article class="section prose story">
+  const article = `    <article class="section prose story">
       <h1>${t("sb3_title")}</h1>
       <p class="story-scene"><em>${t("sb3_sub")}</em></p>
-${voiceBlocks(STRINGS[lang].sb3_blocks)}
+${storyAiNote(lang)}${voiceBlocks(STRINGS[lang].sb3_blocks)}
       <p class="story-next"><a href="${PATHS[lang].story2}">${t("sb3_back")}</a></p>
       <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
-    </article>
-`;
+    </article>`;
+  const main = storyLayout(lang, "story3", ctx, article);
   return htmlDoc({
     lang, ctx, switchTo: Object.fromEntries(only.map((l) => [l, PATHS[l].story3])), // only the languages that have Chapter 3: no chip for the others
     headArgs: { path: PATHS[lang].story3, title: raw(lang, "sb3_page_title", ctx), description: raw(lang, "sb3_desc", ctx), alternates: alternatesFor("story3") },
@@ -459,14 +486,13 @@ export function storyPage(lang, ctx) {
   const t = (k) => esc(raw(lang, k, ctx));
   const blocks = voiceBlocks(STRINGS[lang].sb_blocks);
   const next = PATHS[lang].story2 ? `      <p class="story-next"><a href="${PATHS[lang].story2}">${t("sb2_next")}</a></p>\n` : "";
-  const main = `
-    <article class="section prose story">
+  const article = `    <article class="section prose story">
       <h1>${t("sb_title")}</h1>
       <p class="story-scene"><em>${t("sb_scene")}</em></p>
-${blocks}
+${storyAiNote(lang)}${blocks}
 ${next}      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
-    </article>
-`;
+    </article>`;
+  const main = storyLayout(lang, "story", ctx, article);
   return htmlDoc({
     lang, ctx, switchTo: Object.fromEntries(LANGS.map((l) => [l, PATHS[l].story])),
     headArgs: { path: PATHS[lang].story, title: raw(lang, "sb_page_title", ctx), description: raw(lang, "sb_desc", ctx), alternates: alternatesFor("story") },

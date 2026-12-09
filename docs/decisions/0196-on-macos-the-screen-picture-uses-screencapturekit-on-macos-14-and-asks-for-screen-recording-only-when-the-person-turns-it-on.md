@@ -10,7 +10,7 @@ The screen picture (ADR-0045, under the sensory contract of ADR-0031) is a small
 ## Decision
 1. **The picture is built on macOS**, behind the same Settings switch, **off by default**, as on Windows. Nothing of the screen is read while the switch is off.
 2. **The permission is asked only when the person turns the switch on**: Peak first says in its own words what the picture is (a small grey copy around the cat, kept in memory, never saved or sent, no text read), then the system's request appears. **If the permission is refused or later withdrawn, the switch turns itself off** and says why; it is never asked for at start-up or again on its own.
-3. **The copy is taken with ScreenCaptureKit's single-picture call (`SCScreenshotManager`), on macOS 14 or newer only.** Streakboom's own windows are left out by the content filter of the call itself (the counterpart of `WDA_EXCLUDEFROMCAPTURE`). **On macOS 13 there is no picture**: the switch is not offered there, and Peak uses the map of windows alone. ADR-0193's floor (macOS 13) is unchanged for the rest of the program.
+3. **The copy is taken with ScreenCaptureKit's single-picture call (`SCScreenshotManager`), on macOS 14 or newer only.** Streakboom's own windows are left out by the content filter of the call itself (the counterpart of `WDA_EXCLUDEFROMCAPTURE`). **On macOS 13 there is no picture**: the switch is not offered there, and Peak uses the map of windows alone. ADR-0197's floor (macOS 13) is unchanged for the rest of the program.
 4. The picture keeps the Windows contract: grey, small (`gw` by `gh`), in memory, the same callers in `picture.rs`; no title, no program name, no text recognition.
 
 ## Alternatives considered

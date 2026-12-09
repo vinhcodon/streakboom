@@ -38,10 +38,10 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 |---|---|---|---|
 | Builds and opens, transparent window, Peak drawn as on Windows | yes; a release binary builds and runs (no `.app`) | Same | M0, M-1 |
 | The key in the system store | the Keychain | Same (a throwaway value; a real key not tried) | M-1 |
-| Menu bar item (the tray) | a left or right click opens the menu; Show / Hide is a menu item | Different (ADR-0193 point 4) | M-2 |
-| Dock icon and application menu | none (a menu bar companion) | Different (ADR-0193 point 5) | M-3 |
+| Menu bar item (the tray) | a left or right click opens the menu; Show / Hide is a menu item | Different (ADR-0197 point 4) | M-2 |
+| Dock icon and application menu | none (a menu bar companion) | Different (ADR-0197 point 5) | M-3 |
 | Spaces | Peak and the bubble on every Space | Same in spirit (Windows has one desktop per monitor) | M-3 |
-| Full-screen programs | Peak is absent in a full-screen Space; on Windows it stays still and quiet over it | Different (ADR-0193 point 5) | M-3 |
+| Full-screen programs | Peak is absent in a full-screen Space; on Windows it stays still and quiet over it | Different (ADR-0197 point 5) | M-3 |
 | Clicks through the clear part, the keyboard kept by other programs, the drag inside the work area, the bubble, Settings | as on Windows | Same | M-3 |
 | Idle time, the primary button | hardware state, no permission | Same | M2 |
 | The map of windows (ground, ledges, walls, covered) | window shapes and layers, never titles or names; system veils left out | Same (drop on an edge and the climb seen) | M-4 |
@@ -60,7 +60,7 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 ## What the session found (append here, dated)
 
 ### 2026-12-07: M0 reached (session `Streakboom · macOS (C8)`, branch `macos-spike`)
-**The machine:** macOS 27.2.1 on Apple Silicon (arm64), a 14-inch Retina screen of 1470 points with a notch, Node 24.14.1, Rust 1.100.1 installed with rustup. The choices of ADR-0193: Apple Silicon only, macOS 13 or newer, `objc2` for the senses.
+**The machine:** macOS 27.2.1 on Apple Silicon (arm64), a 14-inch Retina screen of 1470 points with a notch, Node 24.14.1, Rust 1.100.1 installed with rustup. The choices of ADR-0197: Apple Silicon only, macOS 13 or newer, `objc2` for the senses.
 
 **What did not build, and the fix:**
 1. `tauri-build` stopped: *"the tauri dependency features on the Cargo.toml file does not match the allowlist"*. It reads only the main `tauri` entry, not the `cfg(target_os = "macos")` table. This is V-178 seen from the other side: `macos-private-api` is now on the main `tauri` dependency and `macOSPrivateApi: true` in `tauri.conf.json` (both do nothing on Windows); `tauri.macos.conf.json` keeps the same flag, harmless, and is where the macOS bundle settings will go.
@@ -68,10 +68,10 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 
 **What runs:** `cargo check --all-targets` (6 warnings: Windows helpers unused on the Mac), `cargo test` 118 passed, 8 ignored; `npm test` 422 passed; `svelte-check` 0 errors; `npm run tauri dev` opens Peak, the author: "peak có hiện ra giống trong windows". Peak's window is 140 by 140 points at window level 5, bottom right. The data folder is `~/Library/Application Support/com.streakboom.app/` (created by this first run; there was none to back up). The Keychain is the store (`cargo test keystore -- --ignored`: a throwaway value set through one entry is read through a new one; the `keyring` mock would fail that).
 
-**The menu bar item:** it exists (the app reported its place, right of the notch), and a left click showed and hid Peak as on Windows, but a right click did nothing, so Settings could not be reached; "Hide Streakboom" and "Quit Streakboom" were macOS's own application menu. ADR-0193: on macOS a click opens the menu (`show_menu_on_left_click(cfg!(target_os = "macos"))`, the left-click show and hide only off macOS). Seen by the author: the left and the right click open the menu, Settings opens, Show / Hide works.
+**The menu bar item:** it exists (the app reported its place, right of the notch), and a left click showed and hid Peak as on Windows, but a right click did nothing, so Settings could not be reached; "Hide Streakboom" and "Quit Streakboom" were macOS's own application menu. ADR-0197: on macOS a click opens the menu (`show_menu_on_left_click(cfg!(target_os = "macos"))`, the left-click show and hide only off macOS). Seen by the author: the left and the right click open the menu, Settings opens, Show / Hide works.
 
 ### 2026-12-07: M1 reached (the same session)
-**Changed:** `ActivationPolicy::Accessory` on macOS (no Dock icon, no application menu); `visibleOnAllWorkspaces` on the main window (`tauri.conf.json`) and on the bubble (`create_bubble`), both nothing on Windows; no `fullScreenAuxiliary`, so Peak stays out of full-screen Spaces (ADR-0193 point 5). Nothing else needed changing: the click-through (the hit-test thread's `set_ignore_cursor_events`), the drag clamped to the work area and the bubble placement are Tauri's own calls and behave on the Mac.
+**Changed:** `ActivationPolicy::Accessory` on macOS (no Dock icon, no application menu); `visibleOnAllWorkspaces` on the main window (`tauri.conf.json`) and on the bubble (`create_bubble`), both nothing on Windows; no `fullScreenAuxiliary`, so Peak stays out of full-screen Spaces (ADR-0197 point 5). Nothing else needed changing: the click-through (the hit-test thread's `set_ignore_cursor_events`), the drag clamped to the work area and the bubble placement are Tauri's own calls and behave on the Mac.
 
 **Seen by the author (dev build), all eight:** no Dock icon; Peak on every Space; absent in a full-screen Space and back after it; a click on the clear part of Peak's window goes through; typing in another program keeps the keyboard while Peak is around; the drag stops under the menu bar and above the Dock; the chat bubble opens beside Peak and takes typing; Settings opens in front and takes typing.
 

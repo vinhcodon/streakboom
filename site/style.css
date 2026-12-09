@@ -339,6 +339,8 @@ html[data-want="en"] a.lang[hreflang="en"], html[data-want="vi"] a.lang[hreflang
 .story-scene { color: var(--muted); margin: 0 0 1.4em; }
 .story .voice-name { margin: 1.6em 0 .4em; font-size: .95rem; font-weight: 700; letter-spacing: .02em; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .story .voice-name img { flex: none; object-fit: contain; }
+.story .vl { display: block; position: relative; padding-left: 30px; }
+.story .voice-paws { position: absolute; left: 0; top: .12em; border-radius: 50%; }
 .story .voice-peak { background: var(--bg-alt); border-left: 3px solid var(--gold); border-radius: 0 12px 12px 0; padding: 4px 16px 10px; margin: 1.2em 0; }
 .story .voice-peak .voice-name { margin-top: .8em; }
 .story blockquote { margin: 1em 0; padding: 2px 0 2px 14px; border-left: 2px solid var(--line); }
@@ -353,3 +355,25 @@ html[data-want="en"] a.lang[hreflang="en"], html[data-want="vi"] a.lang[hreflang
 /* The second chapter of the story: a short note under the subtitle, and the link between the chapters */
 .story .story-note { color: var(--muted); font-size: .9rem; margin: 0 0 1.2em; padding-left: 12px; border-left: 3px solid var(--gold); }
 .story .story-next { margin: 1.6em 0 .8em; font-weight: 600; }
+/* the chapter list (ADR-0193): folded above the article on a narrow screen, a column that stays in view on a wide one; the width is in em, so zoom folds it */
+.chapters ol { margin: 0; padding-left: 1.4em; }
+.chapters a { display: block; padding: 4px 0 4px 8px; border-left: 3px solid transparent; }
+.chapters a[aria-current="page"] { font-weight: 700; border-left-color: var(--link); color: var(--ink); text-decoration: none; }
+.chapters-narrow { margin-top: 16px; }
+.chapters-narrow summary { min-height: 44px; }
+.chapters-narrow ol { margin-bottom: 8px; }
+.chapters-narrow a { min-height: 44px; padding-top: 10px; padding-bottom: 10px; }
+.chapters-narrow + .story { padding-top: 24px; }
+.chapters-wide { display: none; }
+@media (min-width: 64em) {
+  .story-layout { display: grid; grid-template-columns: minmax(0, 760px) minmax(12em, 1fr); column-gap: 40px; }
+  .chapters-narrow { display: none; }
+  .chapters-narrow + .story { padding-top: 56px; }
+  .chapters-wide { display: block; position: sticky; top: 16px; align-self: start; margin-top: 68px; padding-left: 12px; border-left: 1px solid var(--line); font-size: .9rem; }
+  .chapters-label { margin: 0 0 8px; padding-left: 11px; font-weight: 700; color: var(--muted); }
+  /* quiet beside the story: no numbers, no underline until it is pointed at or focused, the other chapters muted */
+  .chapters-wide ol { list-style: none; padding-left: 0; }
+  .chapters-wide a { color: var(--muted); text-decoration: none; }
+  .chapters-wide a:hover, .chapters-wide a:focus-visible { color: var(--ink); text-decoration: underline; }
+  .chapters-wide a[aria-current="page"] { color: var(--ink); }
+}
