@@ -12,7 +12,7 @@
   import { onMount, tick } from "svelte";
   import { brainChanged, fromSettings, type ProviderId, type SettingsSnapshot } from "$lib/bus";
   import type { Settings } from "$lib/state";
-  import { UI, type ErrKind } from "$lib/ui";
+  import { UI, forSystem, onMac, type ErrKind } from "$lib/ui";
 
   let snap = $state<SettingsSnapshot | null>(null);
   // Which brain the Brain page is showing (the one in use at first; the others can be set up too).
@@ -263,7 +263,7 @@
 
   // The screen picture's permission (ADR-0196): Windows needs none ("yes"); on a Mac it is asked only when the person turns the switch on,
   // and the switch turns itself off when the permission is missing ("no", "asked"); macOS 13 has no picture ("old": the switch is hidden).
-  const isMac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
+  const isMac = onMac();
   let pictureAccess = $state("yes"); // what the notes show
   let accessRead = $state(""); // read without asking when Settings opens; the settings arrive later, hence the effect
   $effect(() => {
@@ -506,7 +506,7 @@
       </div>
       <label class="chk">
         <input type="checkbox" checked={autostart} onchange={(e) => setAutostart(e.currentTarget.checked)} />
-        {ui.autostart}
+        {forSystem(ui.autostart, isMac)}
       </label>
       <p class="muted">{ui.autostartNote}</p>
       <div class="row">
@@ -712,7 +712,7 @@
       {#if pictureAccess !== "old"}
         <label class="chk"><input type="checkbox" checked={s?.screenPicture ?? false} onchange={(e) => void setPicture(e.currentTarget)} /> {ui.screenPictureLabel}</label>
         <!-- the note names the system that is asked for the picture -->
-        <p class="muted">{isMac ? ui.screenPictureNote.replaceAll("Windows", "macOS") : ui.screenPictureNote}</p>
+        <p class="muted">{forSystem(ui.screenPictureNote, isMac)}</p>
         {#if isMac}<p class="muted">{ui.screenPictureMacNote}</p>{/if}
         {#if pictureAccess === "asked"}<p class="muted">{ui.screenPictureMacAsked}</p>{:else if pictureAccess === "no"}<p class="muted">{ui.screenPictureMacNo}</p>{/if}
       {/if}

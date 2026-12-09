@@ -1,7 +1,7 @@
 // Run with: node --test src/lib/ui.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
-import { UI } from "./ui.ts";
+import { UI, forSystem } from "./ui.ts";
 import { LANGS } from "./lines.ts";
 
 const flat = (o: unknown, prefix = ""): Record<string, string> => {
@@ -60,5 +60,16 @@ test("the tray menu has its own words in every language, none left in English (A
   for (const key of ["trayShow", "traySettings", "trayQuiet", "trayQuit"] as const) {
     for (const lang of ["vi", "ja"] as const) assert.notEqual(UI[lang][key], UI.en[key], `${lang}.${key} is still English`);
     assert.ok(UI.en[key].length > 0);
+  }
+});
+
+test("on a Mac the texts that name the system name macOS, in every language", () => {
+  for (const lang of LANGS) {
+    const u = UI[lang];
+    for (const t of [u.autostart, u.startupYes, u.screenPictureNote]) {
+      assert.ok(t.includes("Windows"), `${lang}: the Windows text names Windows: ${t}`);
+      assert.ok(!forSystem(t, true).includes("Windows") && forSystem(t, true).includes("macOS"), `${lang}: ${t}`);
+      assert.equal(forSystem(t, false), t);
+    }
   }
 });

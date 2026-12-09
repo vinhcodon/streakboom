@@ -64,12 +64,36 @@ pub fn precise_sleep(ms: u64) {
     std::thread::sleep(std::time::Duration::from_millis(ms));
 }
 
+/// macOS: where the pointer is, in physical px of the global space (the location of an empty event, `CGEventCreate` + `CGEventGetLocation`,
+/// in points, times the scale). One position, nothing else; no permission.
 pub fn pointer_pos() -> Option<(i32, i32)> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_core_graphics::CGEvent;
+        let e = CGEvent::new(None)?;
+        let p = CGEvent::location(Some(&e));
+        let s = cg::scale();
+        return Some(((p.x * s).round() as i32, (p.y * s).round() as i32));
+    }
+    #[allow(unreachable_code)]
     None
 }
 
-pub fn window_rect_of(_hwnd: isize) -> Option<(i32, i32, i32, i32)> {
-    None
+/// macOS: the rectangle (left, top, right, bottom, physical px) of one of the program's own windows, by its window number (`own_handle`),
+/// from the list of windows on screen (kept for a moment, so it may lag a moving window by up to 120 ms); `None` when it is not on screen.
+pub fn window_rect_of(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    #[cfg(target_os = "macos")]
+    {
+        let (wins, s) = cg::windows();
+        let w = wins.iter().find(|w| w.own && w.id == hwnd as u64)?;
+        let px = |v: f64| (v * s).round() as i32;
+        return Some((px(w.x), px(w.y), px(w.x + w.w), px(w.y + w.h)));
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = hwnd;
+        None
+    }
 }
 
 /// macOS: the window number the window server gives one of the program's own windows (`-[NSWindow windowNumber]`), the id that the
@@ -622,6 +646,17 @@ mod tests {
             }
         }
         eprintln!("MAP {{\"x\":{x},\"y\":{y},\"w\":{w},\"h\":{h},\"cols\":{cols},\"rows\":{rows},\"cells\":[{}],\"ids\":[{}]}}", cells.join(","), ids.join(","));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mac_reads_the_pointer_inside_the_screens() {
+        let (x, y) = super::pointer_pos().expect("the pointer");
+        let (_, _, w, h) = super::cg::screen();
+        let s = super::cg::scale();
+        // a second monitor may lie left of or above the main one, so only a loose bound: within ten main displays
+        assert!((x as f64).abs() < w * s * 10.0 && (y as f64).abs() < h * s * 10.0, "({x}, {y})");
+        assert_eq!(super::window_rect_of(-1), None, "no window of ours has that number");
     }
 
     #[cfg(target_os = "macos")]

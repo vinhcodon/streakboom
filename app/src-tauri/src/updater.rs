@@ -141,7 +141,8 @@ fn preview_endpoints(over: Option<&str>) -> Vec<Url> {
 /// True when updates are configured.
 #[tauri::command]
 pub fn update_enabled() -> bool {
-    !stable_endpoints(override_list().as_deref()).is_empty()
+    // the macOS spike has no release to update to (docs/platform/macos.md: no auto-update before the first distribution)
+    !cfg!(target_os = "macos") && !stable_endpoints(override_list().as_deref()).is_empty()
 }
 
 /// One manifest, asked once (with one more round after a short pause if every address failed). The updater offers a release
@@ -236,6 +237,9 @@ fn rate_limit_now() -> Option<RateLimit> {
 /// that one list is asked and whatever it offers is taken (a test aid).
 #[tauri::command]
 pub async fn update_check(app: AppHandle, pending: State<'_, PendingUpdate>, scope: Option<String>) -> Result<Option<UpdateInfo>, String> {
+    if cfg!(target_os = "macos") {
+        return Ok(None); // no macOS release yet (the spike)
+    }
     let scope = scope_of(scope.as_deref());
     let own = channel_of(env!("CARGO_PKG_VERSION"));
     let found = match override_list() {
@@ -334,7 +338,7 @@ mod tests {
     fn updates_are_off_until_an_address_is_configured() {
         // (the test harness does not set STREAKBOOM_UPDATE_URL)
         if std::env::var("STREAKBOOM_UPDATE_URL").is_err() {
-            assert_eq!(UPDATE_URL.is_empty(), !update_enabled());
+            assert_eq!(UPDATE_URL.is_empty() || cfg!(target_os = "macos"), !update_enabled());
         }
     }
 

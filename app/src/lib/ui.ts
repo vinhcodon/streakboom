@@ -207,6 +207,17 @@ export interface UiStrings {
   err: Record<ErrKind, string>;
 }
 
+/** A text that names the system ("start with Windows", "asks Windows for a picture") as the Mac reads it: the word is the same in the
+ *  three languages, so it is swapped, not translated again (the macOS spike, docs/platform/macos.md). */
+export function forSystem(text: string, mac: boolean): string {
+  return mac ? text.replaceAll("Windows", "macOS") : text;
+}
+
+/** The page runs on a Mac (the webview's user agent says so). */
+export function onMac(): boolean {
+  return typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
+}
+
 export const UI: Record<Lang, UiStrings> = {
   en: {
     settings: "Settings",

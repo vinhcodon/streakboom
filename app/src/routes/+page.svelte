@@ -108,7 +108,7 @@
     type Settings,
   } from "$lib/state";
   import type { FunnelEvent } from "$lib/telemetry";
-  import { UI, type ErrKind } from "$lib/ui";
+  import { UI, forSystem, onMac, type ErrKind } from "$lib/ui";
   import { LEAVE_MIN_ROOM_PX, LEAVE_PX, NEAR_PX, SLEEP_CROWD_MS, decideFocus, initialFocus, wakesToMakeWay, type FocusOut } from "$lib/focus";
   import { glideOut, rampIn, takeSteps } from "$lib/gait";
   import { CLIMB_PX_PER_S, HOP_MAX_PX, WALK_TO_WALL_PX_PER_S, chainAt, planCrawl, planFall, planHop, splitHop, totalMs, type Flight } from "$lib/hop";
@@ -3253,7 +3253,7 @@
     if (panel === "dailyconsent") {
       return { kind: "consent", text: ui.dailyConsentText, note: ui.consentNote, yes: ui.consentYes, no: ui.consentNo };
     }
-    if (panel === "choice") return { kind: "choice", id: "startup", text: ui.startupAsk, yes: ui.startupYes, later: ui.startupLater };
+    if (panel === "choice") return { kind: "choice", id: "startup", text: ui.startupAsk, yes: forSystem(ui.startupYes, onMac()), later: ui.startupLater };
     if (panel === "ask") return { kind: "ask", text: ui.askText, yes: ui.askYes, later: ui.askLater };
     if (panel === "update") {
       return { kind: "update", text: ui.updateText.replace("{v}", updateVersion), yes: ui.updateYes, later: ui.updateLater };

@@ -14,7 +14,7 @@ Everything the program asks of the system goes through `app/src-tauri/src/platfo
 | M0 | Compiles and opens | `cargo check` and `npm run tauri dev` work on the Mac; the Peak window is transparent and visible; the key store is the Keychain (not the mock) |
 | M1 | The window behaves | always on top, clicks pass through the transparent part, no Dock icon (a menu bar item), shown on every Space and over full-screen apps, drag and the chat and settings windows work |
 | M2 | The senses (one at a time) | idle time and the primary button; the list of windows for the ground; busy (full-screen, presenting); the picture of the screen (**the Screen Recording permission**; the Settings switch stays off by default; needs its own ADR and text) |
-| M3 | The comparison | a table of what behaves the same, differently or not yet |
+| M3 | The comparison | a table of what behaves the same, differently or not yet (**written on 2026-12-10**, the section below) |
 
 ## What is known to differ, and what to try (all to verify on the Mac)
 | Contract function | Windows today | macOS idea (to verify) |
@@ -30,6 +30,32 @@ Everything the program asks of the system goes through `app/src-tauri/src/platfo
 | `set_capture_exclusion` | `SetWindowDisplayAffinity(0x11)` | `NSWindow.sharingType = .none` |
 | key store | Credential Manager (`keyring`, `windows-native`) | Keychain (`keyring`, `apple-native`, set in `Cargo.toml`) |
 | transparent window | works | needs `macOSPrivateApi` (set in `tauri.macos.conf.json`, with the `macos-private-api` feature of `tauri`) |
+
+## M3: the comparison (2026-12-10)
+What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on the author's Mac (macOS 27.2.1, Apple Silicon, one 1470 by 956 pt display with a notch). **Same** means the same behaviour was seen on the Mac; **Different** is a difference on purpose (with its ADR); **Not yet** is missing on the Mac; **Not verified** was built but nobody saw it. Each open item is an M-row of `docs/plans/verification-debt.md`.
+
+| Area | Mac | Status | Where |
+|---|---|---|---|
+| Builds and opens, transparent window, Peak drawn as on Windows | yes; a release binary builds and runs (no `.app`) | Same | M0, M-1 |
+| The key in the system store | the Keychain | Same (a throwaway value; a real key not tried) | M-1 |
+| Menu bar item (the tray) | a left or right click opens the menu; Show / Hide is a menu item | Different (ADR-0193 point 4) | M-2 |
+| Dock icon and application menu | none (a menu bar companion) | Different (ADR-0193 point 5) | M-3 |
+| Spaces | Peak and the bubble on every Space | Same in spirit (Windows has one desktop per monitor) | M-3 |
+| Full-screen programs | Peak is absent in a full-screen Space; on Windows it stays still and quiet over it | Different (ADR-0193 point 5) | M-3 |
+| Clicks through the clear part, the keyboard kept by other programs, the drag inside the work area, the bubble, Settings | as on Windows | Same | M-3 |
+| Idle time, the primary button | hardware state, no permission | Same | M2 |
+| The map of windows (ground, ledges, walls, covered) | window shapes and layers, never titles or names; system veils left out | Same (drop on an edge and the climb seen) | M-4 |
+| Busy (locked, full screen, presenting) | the session's lock state and a program filling the display; no reading of Do Not Disturb or Focus | Same for the lock; full screen **Not verified** | M-5 |
+| The screen picture | ScreenCaptureKit, macOS 14 or newer, Screen Recording asked by the switch only; none on macOS 13 | Different on 13 (ADR-0196); the request **Not verified** | M-6 |
+| Texts that name the system (start with the computer, the picture's note) | name macOS | Same in meaning | M-7 |
+| Start at login (autostart) | Tauri's LaunchAgent on macOS | **Not verified** (it would point at the dev binary) | M-7 |
+| Updates | off: there is no macOS release to update to | Not yet (out of the spike's scope) | |
+| The fine pointer near Peak (a flick on Peak, test builds only) | the pointer from an empty event, Peak's rectangle from the window list (it may lag 120 ms) | **Not verified** | M-7 |
+| Raise Peak over a window that covers it (`raise_own`) | nothing (ordering a window belongs to the main thread) | Not yet | M-7 |
+| Show without taking the focus (`show_without_activating`) | a plain show; the accessory app does not take the focus in the trials so far | Not verified as a separate case | M-3 |
+| A 1 ms system timer (`timer_period`) | not needed on macOS | Different (nothing to do) | |
+| Signing, notarisation, a `dmg`, the website download, CI | none | Not yet (outside the spike) | |
+| macOS 13 and 14, Intel, a second monitor | not tried | Not verified | M-1, M-3 |
 
 ## What the session found (append here, dated)
 
