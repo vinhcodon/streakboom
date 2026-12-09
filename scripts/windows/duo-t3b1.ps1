@@ -77,6 +77,29 @@ public static class T3 {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
     public static string ClassOf(IntPtr h) { var s = new StringBuilder(128); GetClassNameW(h, s, 128); return s.ToString(); }
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
+    [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int cbSize, flags; public IntPtr active, focus, capture, menu, move, caret; public RECT rc; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO i);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    /// the foreground thread's active, focus and capture windows (a window can be active while GetForegroundWindow answers nothing)
+    public static string GuiInfo() {
+        var i = new GUITHREADINFO(); i.cbSize = Marshal.SizeOf(i);
+        if (!GetGUIThreadInfo(0, ref i)) return "GetGUIThreadInfo failed";
+        Func<IntPtr, string> d = h => h == IntPtr.Zero ? "none" : ((long)h + " (pid " + PidOf(h) + ", " + ClassOf(h) + ")");
+        return "active " + d(i.active) + "; focus " + d(i.focus) + "; capture " + d(i.capture);
+    }
+    /// the top-level windows of process pid: handle, shown or not, minimised or not, class, own title, size
+    public static string WindowsOf(uint pid) {
+        var o = new StringBuilder();
+        EnumWindows((h, l) => {
+            if (PidOf(h) != pid) return true;
+            var t = new StringBuilder(128); GetWindowTextW(h, t, 128); RECT r; GetWindowRect(h, out r);
+            o.Append("[" + (long)h + (IsWindowVisible(h) ? " shown" : " hidden") + (IsIconic(h) ? " minimised" : "") + " " + ClassOf(h) + " '" + t + "' " + (r.r - r.l) + "x" + (r.b - r.t) + "] ");
+            return true;
+        }, IntPtr.Zero);
+        return o.ToString();
+    }
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
@@ -145,11 +168,20 @@ function FrontDesc {
   $p = [T3]::PidOf($f); $n = try { (Get-Process -Id $p -ErrorAction Stop).ProcessName } catch { "?" }
   "hwnd {0}, pid {1} ({2}), class {3}, {4}" -f [int64]$f, $p, $n, [T3]::ClassOf($f), $(if ($p -eq $script:progPid) { "the program's" } elseif ($script:standinProc -and $f -eq $script:standinH) { "the stand-in" } else { "not ours" })
 }
+# The evidence of a window-in-front VOID: what the foreground thread reports three times, and every window of the program, and a copy of the program's own log
+# (the runner restores the data folder after the run, so the log would be lost). Names, classes, sizes and the program's own window labels only.
+function FrontEvidence([string]$what) {
+  for ($i = 0; $i -lt 3; $i++) { Note "INFO" ("evidence ({0}): in front: {1}; thread: {2}" -f $what, (FrontDesc), $(if ($Dry) { "dry" } else { [T3]::GuiInfo() })); Start-Sleep -Milliseconds 300 }
+  if (-not $Dry) { Note "INFO" ("evidence ({0}): the program's windows: {1}" -f $what, [T3]::WindowsOf($script:progPid)) }
+  Note "INFO" ("evidence ({0}): the program is {1}" -f $what, $(if ($script:proc.HasExited) { "no longer running" } else { "running" }))
+  SaveProgramLog
+}
+function SaveProgramLog { try { Copy-Item (Join-Path $Data "duo-log.txt") (Join-Path $Out "program-log.txt") -Force -ErrorAction Stop } catch { } }
 # ---------------------------------------------------------------- keys: only after reading the window in front
 function DryKey([string]$k) { [System.IO.File]::WriteAllText((Join-Path $Data "dry-key.txt"), $k, [System.Text.Encoding]::ASCII); $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path (Join-Path $Data "dry-key.txt")) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 } }
 function KeysTo([IntPtr]$allowed, [string]$what, [string]$dry, [uint16[]]$vks) {
   if ((Front) -ne $allowed -and -not (FrontIsOurs)) { $end = (Get-Date).AddMilliseconds(1500); while ((Get-Date) -lt $end -and (Front) -ne $allowed -and -not (FrontIsOurs)) { Start-Sleep -Milliseconds 50 } } # a focus change in progress settles; a stray window does not
-  if ((Front) -ne $allowed) { if (FrontIsOurs) { return $false }; VoidErr ("before '$what' the window in front is neither the test's nor the program's: no key sent. In front: " + (FrontDesc)) }
+  if ((Front) -ne $allowed) { if (FrontIsOurs) { return $false }; FrontEvidence $what; VoidErr ("before '$what' the window in front is neither the test's nor the program's: no key sent. In front: " + (FrontDesc)) }
   if ($Dry) { DryKey $dry } else { [void][T3]::Chord($vks) }
   Note "INFO" "keys: $what"; return $true
 }
@@ -159,7 +191,7 @@ function TypeInto([IntPtr]$h, [string]$text, [int]$trig = -1, [Action]$trigger =
   $post = $null
   if ($Dry) { $vp = (EditOf $h).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); $post = [Action[char]] { param($c) $vp.SetValue($vp.Current.Value + [string]$c) } }
   $stop = ""; $sent = [T3]::Type($text, $KeyMs, $frontFn, $h, $trig, $trigger, $post, [ref]$stop)
-  if ($stop -eq "front" -and -not (FrontIsOurs)) { VoidErr ("typing stopped: the window in front is neither the test's nor the program's. In front: " + (FrontDesc)) }
+  if ($stop -eq "front" -and -not (FrontIsOurs)) { FrontEvidence "typing"; VoidErr ("typing stopped: the window in front is neither the test's nor the program's. In front: " + (FrontDesc)) }
   [pscustomobject]@{ sent = $sent; stop = $stop }
 }
 
@@ -471,6 +503,7 @@ try {
   $code = 2
   if ($m -like "VOID: *") { Note "VOID" $m.Substring(6) } else { Note "VOID" ("script error: " + $m) }
 } finally {
+  SaveProgramLog # before the program is stopped and the runner restores the data folder
   if ($script:proc) { Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue }
   if ($script:standinProc) { Stop-Process -Id $script:standinProc.Id -Force -ErrorAction SilentlyContinue }
   Remove-Item Env:STREAKBOOM_DUO, Env:STREAKBOOM_DUO_FAKE, Env:STREAKBOOM_PAWS_CHAT -ErrorAction SilentlyContinue
