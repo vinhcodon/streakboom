@@ -26,3 +26,6 @@ Vinh made a Vietnamese comic of story Chapters 1 to 3: for each chapter a cover 
 - **Privacy contract and charter:** the pictures are static files; no script, no tracking, no new sense. The comic makes no health claim and shows no character that needs the person; Voice checked the wording against the charter gates (their list is the open list in V-243).
 - **Cost:** about 4.3 MB of pictures; the cover loads first and the rest lazily. Smaller versions for phones are a later step.
 - **Open:** V-242 (not seen on a real phone or in the dark theme) and V-243 (the picture text is not read by a native reader; Voice's 14 fixes are not yet applied to the pictures).
+
+## Update, 2026-12-10: Chapter 1 is renamed
+Vinh decided in the website session's chat ("Đổi tên chương 1 thành Tôi là Peak"), after Voice (C4) recommended it so that the comic cover and the web agree, that Chapter 1 is titled **Tôi là Peak** (English "I'm Peak", Japanese わたしはPeak) on its text page, in the chapter list, in the links from Chapter 2 and on its comic page. "The story behind Peak" ("Câu chuyện đằng sau Peak", Peak誕生の物語) stays as the name of the series: it is still the page title, the description, the share title and the subtitle of Chapters 2 and 3. The text of the chapter is unchanged.

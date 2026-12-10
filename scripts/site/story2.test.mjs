@@ -49,10 +49,10 @@ test("it says it is a story and not a feature, and Peak the only desktop charact
 test("the links: Chapter 1 ends with the link to Chapter 2 in English, Vietnamese and Japanese, and Chapter 2 links back", () => {
   assert.match(page(b, "/story/").html, /<p class="story-next"><a href="\/story\/chapter-2\/">Chapter 2: Paws drops by<\/a><\/p>/);
   assert.match(page(b, "/vi/story/").html, /<p class="story-next"><a href="\/vi\/story\/chapter-2\/">Chương 2: Paws ghé chơi<\/a><\/p>/);
-  assert.match(page(b, "/story/chapter-2/").html, /<p class="story-next"><a href="\/story\/">Chapter 1: The story behind Peak<\/a><\/p>/);
-  assert.match(page(b, "/vi/story/chapter-2/").html, /<p class="story-next"><a href="\/vi\/story\/">Chương 1: Câu chuyện đằng sau Peak<\/a><\/p>/);
+  assert.match(page(b, "/story/chapter-2/").html, /<p class="story-next"><a href="\/story\/">Chapter 1: I'm Peak<\/a><\/p>/);
+  assert.match(page(b, "/vi/story/chapter-2/").html, /<p class="story-next"><a href="\/vi\/story\/">Chương 1: Tôi là Peak<\/a><\/p>/);
   assert.match(page(b, "/ja/story/").html, /<p class="story-next"><a href="\/ja\/story\/chapter-2\/">第2章：Pawsが遊びに来た<\/a><\/p>/);
-  assert.match(page(b, "/ja/story/chapter-2/").html, /<p class="story-next"><a href="\/ja\/story\/">第1章：Peak誕生の物語<\/a><\/p>/);
+  assert.match(page(b, "/ja/story/chapter-2/").html, /<p class="story-next"><a href="\/ja\/story\/">第1章：わたしはPeak<\/a><\/p>/);
   // the words of Chapter 1 are not touched: the five voices and the blockquote stay
   for (const path of ["/story/", "/vi/story/", "/ja/story/"]) assert.equal((page(b, path).html.match(/<section class="voice /g) || []).length, 5, path);
 });
