@@ -6,6 +6,7 @@ import { AUTHOR, ORIGIN, RELEASES_URL, REPO_URL, fmtDate } from "./facts.mjs";
 import { FEATURE_IDS } from "../../site/strings.mjs";
 import { PATHS, PROMISES, alternatesFor, esc, faqPairs, fill } from "./pages.mjs";
 import { stickerUrl } from "./stickers.mjs";
+import { COMIC, COMIC_KIND, comicImage } from "../../site/comic.mjs";
 import { LANGS } from "../../site/strings.mjs";
 
 /** Every indexable page: path, and the languages it exists in (for hreflang). */
@@ -19,6 +20,11 @@ export function pageList(ctx = null) {
     ...LANGS.map((l) => ({ path: PATHS[l].story, alternates: alternatesFor("story") })),
     ...["en", "vi", "ja"].map((l) => ({ path: PATHS[l].story2, alternates: alternatesFor("story2") })),
     ...["en", "vi", "ja"].map((l) => ({ path: PATHS[l].story3, alternates: alternatesFor("story3") })),
+    // the comic of each chapter (Vietnamese so far): its pictures are listed in the sitemap too
+    ...Object.keys(COMIC).flatMap((l) => ["story", "story2", "story3"].map((kind) => {
+      const ch = COMIC[l].chapters[kind];
+      return { path: PATHS[l][COMIC_KIND[kind]], alternates: alternatesFor(COMIC_KIND[kind]), images: [ch.cover, ...ch.pages].map((p) => ORIGIN + comicImage(l, p.file)) };
+    })),
     { path: PATHS.changelog, alternates: [] },
   ];
 }
@@ -93,6 +99,7 @@ ${FACTS}
 - [The story behind Peak](${ORIGIN}/story/): why Peak exists, told by its author Vinh Codon and by Peak (also /vi/story/ and /ja/story/)
 - [Paws drops by](${ORIGIN}/story/chapter-2/): chapter 2 of the story, a scene about an experiment with Paws, Peak's dog; a story, not a feature of the app (also /vi/story/chapter-2/ and /ja/story/chapter-2/)
 - [Peak, scoot over](${ORIGIN}/story/chapter-3/): chapter 3 of the story, a small window, a name field and a cat in the way (also /vi/story/chapter-3/ and /ja/story/chapter-3/)
+- Comic versions of the three chapters, drawn by AI to the author's words (Vietnamese so far): [chapter 1](${ORIGIN}/vi/story/comic/), [chapter 2](${ORIGIN}/vi/story/chapter-2/comic/), [chapter 3](${ORIGIN}/vi/story/chapter-3/comic/); the text chapters are the full equivalent
 - [Changelog](${ORIGIN}/changelog/): release notes of every version
 - [Changelog feed (Atom)](${ORIGIN}${PATHS.feed}): the same notes as a feed, newest first
 
