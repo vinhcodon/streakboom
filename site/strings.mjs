@@ -173,7 +173,7 @@ export const STRINGS = {
     sb2_page_title: "Paws drops by: chapter 2 of the story behind Peak",
     sb2_desc: "Chapter 2 of the story behind Peak: a scene in which Paws, Peak's dog, drops by the chat. A story from an experiment, not a feature of the app.",
     sb2_next: "Chapter 2: Paws drops by",
-    sb2_back: "Chapter 1: The story behind Peak",
+    sb2_back: "Chapter 1: I'm Peak",
     sb2_blocks: [
       {
         "who": "Vinh Codon",
@@ -262,7 +262,7 @@ export const STRINGS = {
       }
     ],
     sb_chapters: "Chapters",
-    sb_title: "The story behind Peak",
+    sb_title: "I'm Peak",
     sb_scene: "2:14 a.m. The screen is still on.",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
     sb_blocks: [
@@ -523,7 +523,7 @@ export const STRINGS = {
     sb2_page_title: "Paws ghé chơi: chương 2 của câu chuyện đằng sau Peak",
     sb2_desc: "Chương 2 của câu chuyện đằng sau Peak: cảnh Paws, chú chó của Peak, ghé vào cuộc trò chuyện. Chuyện từ một thử nghiệm, không phải tính năng của ứng dụng.",
     sb2_next: "Chương 2: Paws ghé chơi",
-    sb2_back: "Chương 1: Câu chuyện đằng sau Peak",
+    sb2_back: "Chương 1: Tôi là Peak",
     sb2_blocks: [
       {
         "who": "Vinh Codon",
@@ -612,7 +612,7 @@ export const STRINGS = {
       }
     ],
     sb_chapters: "Các chương",
-    sb_title: "Câu chuyện đằng sau Peak",
+    sb_title: "Tôi là Peak",
     sb_scene: "02:14. Màn hình vẫn sáng.",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
     sb_blocks: [
@@ -895,7 +895,7 @@ export const STRINGS = {
     sb2_page_title: "Pawsが遊びに来た：Peak誕生の物語 第2章",
     sb2_desc: "Peak誕生の物語 第2章。Peakの犬Pawsがチャットに遊びに来る一場面。実験から生まれた物語で、アプリの機能ではありません。",
     sb2_next: "第2章：Pawsが遊びに来た",
-    sb2_back: "第1章：Peak誕生の物語",
+    sb2_back: "第1章：わたしはPeak",
     sb2_blocks: [
       {
         "who": "Vinh Codon",
@@ -984,7 +984,7 @@ export const STRINGS = {
       }
     ],
     sb_chapters: "章一覧",
-    sb_title: "Peak誕生の物語",
+    sb_title: "わたしはPeak",
     sb_scene: "午前2時14分。画面はまだついている。",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
     sb_blocks: [

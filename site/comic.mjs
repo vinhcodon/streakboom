@@ -19,9 +19,9 @@ export const COMIC = {
     chapters: {
       story: {
         n: 1,
-        title: "Truyện tranh: Câu chuyện đằng sau Peak",
+        title: "Truyện tranh: Tôi là Peak",
         desc: "Chương 1 của câu chuyện đằng sau Peak, bản truyện tranh: Vinh Codon lúc 02:14 sáng, một chỗ trống vừa một con mèo, và Peak. Có bản chữ đầy đủ.",
-        cover: { file: "ch1-cover.webp", alt: "Bìa Streakboom Comics, chương 1: Câu chuyện đằng sau Peak. Vinh gõ máy tính lúc đêm khuya; trên màn hình, Peak, chú mèo vàng, ngồi trên mép một cửa sổ nhỏ." },
+        cover: { file: "ch1-cover.webp", alt: "Bìa Streakboom Comics, chương 1: Tôi là Peak. Vinh gõ máy tính lúc đêm khuya; trên màn hình, Peak, chú mèo vàng, ngồi trên mép một cửa sổ nhỏ." },
         pages: [
           { file: "ch1-p1.webp", h: 1805, alt: "Trang 1: lúc 02:14 sáng Vinh làm việc trước máy tính; khi đứng dậy lấy nước, anh thấy một chỗ trống nhỏ trên bàn, vừa cỡ một con mèo. Chữ đầy đủ ở bản Đọc chữ." },
           { file: "ch1-p2.webp", h: 1792, alt: "Trang 2: Peak ngồi trong màn hình, kể rằng chủ của mình thức khuya và mình bận ngồi; khi Vinh đứng dậy lấy nước, hai bên liếc nhau và không ai nói gì. Chữ đầy đủ ở bản Đọc chữ." },
