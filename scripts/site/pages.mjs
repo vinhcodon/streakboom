@@ -462,7 +462,7 @@ export function comicPage(lang, kind, ctx) {
   const links = [];
   if (at > 0) links.push(`      <p class="story-next"><a href="${PATHS[lang][COMIC_KIND[order[at - 1]]]}">${t(backLabel[kind])}</a></p>`);
   if (at < order.length - 1) links.push(`      <p class="story-next"><a href="${PATHS[lang][COMIC_KIND[order[at + 1]]]}">${t(nextLabel[order[at + 1]])}</a></p>`);
-  const article = `    <article class="section prose story comic">
+  const article = `    <article class="section prose story comic" data-reader="${esc(JSON.stringify(c.ui.reader))}">
       <h1>${t(title)}</h1>
 ${storyModeNav(lang, kind, "comic")}      <p class="story-scene"><em>${esc(c.ui.sub.replace("{n}", ch.n))}</em></p>
 ${kind === "story2" ? `      <p class="story-note">${t("sb2_note")}</p>\n` : ""}      <p class="note comic-credit">${esc(c.ui.credit)}</p>
@@ -476,7 +476,7 @@ ${links.join("\n")}
   return htmlDoc({
     lang, ctx, switchTo: Object.fromEntries(only.map((l) => [l, PATHS[l][COMIC_KIND[kind]]])),
     headArgs: { path: PATHS[lang][COMIC_KIND[kind]], title: ch.title, description: ch.desc, alternates: alternatesFor(COMIC_KIND[kind]) },
-    main: storyLayout(lang, kind, ctx, article, "comic"), script: false, suggestOnly: only,
+    main: storyLayout(lang, kind, ctx, article, "comic"), script: "/comic-reader.js", suggestOnly: only,
   });
 }
 

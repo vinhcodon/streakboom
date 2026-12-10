@@ -748,6 +748,15 @@ export function check({ ctx, pages, files, out }) {
     if ((kind === "story2") !== comic.html.includes('class="story-note"')) bad(`${comic.path}: the note that Chapter 2 is a story and not a feature must be on its comic, and only there`);
   }
 
+  // The comic reader script (ADR-0198, update): the comic pages load it and no other page does; it stores nothing, keeps no cookie and makes no request
+  {
+    const js = existsSync(join(out, "comic-reader.js")) ? readFileSync(join(out, "comic-reader.js"), "utf8") : "";
+    if (!js) bad("comic-reader.js was not built");
+    for (const word of ["localStorage", "sessionStorage", "cookie", "indexedDB", "fetch(", "XMLHttpRequest", "sendBeacon"]) if (js.includes(word)) bad(`comic-reader.js mentions ${word}: the reader keeps and sends nothing`);
+    const comicPaths = new Set(LANGS.flatMap((l) => ["story", "story2", "story3"].map((k) => PATHS[l][COMIC_KIND[k]]).filter(Boolean)));
+    for (const p of pages) if (p.html.includes("/comic-reader.js") !== comicPaths.has(p.path)) bad(`${p.path}: the comic reader script must be on the comic pages and only there`);
+  }
+
   // 9. the files exist and are not empty
   for (const f of ["sitemap.xml", "robots.txt", "llms.txt", "llms-full.txt"]) if (!files[f] || files[f].length < 50) bad(`${f} is missing or empty`);
   if (!existsSync(join(out, "404.html"))) bad("404.html is missing");

@@ -63,7 +63,7 @@ test("honest and safe: every comic page says the pictures are AI-made; Chapter 2
   for (const kind of KINDS) {
     const h = page(b, PATHS.vi[COMIC_KIND[kind]]).html, art = text(h.match(/<article[\s\S]*?<\/article>/)[0]);
     assert.match(art, /do AI vẽ, theo ý tưởng và lời của Vinh Codon/);
-    assert.match(art, /Chạm vào trang để phóng to/);
+    assert.match(art, /Chạm vào trang để đọc toàn màn hình, lướt trái hoặc phải để lật trang/);
     assert.doesNotMatch(art, /sắp ra mắt|sẽ có|coming soon|tải về|download|chữa lành|healing|therapy/i);
     assert.equal(h.includes('class="story-note"'), kind === "story2");
   }
@@ -93,4 +93,21 @@ test("the build refuses: no switch, a missing picture, a picture without alt, no
   assert.throws(change(PATHS.vi.comic, "ch1-p2.webp", "ch1-zz.webp"), /is not a file of the site/);
   assert.throws(change(PATHS.vi.comic2, 'alt="Trang 1', 'alt=""'), /picture without an alt/);
   assert.throws(change(PATHS.vi.comic3, "do AI vẽ", "do ai vẽ"), /does not say the pictures are AI-made/);
+});
+
+test("the reader: the comic pages carry its words and load its script, the text pages do not; the pictures stay plain links without it; the script keeps and sends nothing", () => {
+  for (const kind of KINDS) {
+    const h = page(b, PATHS.vi[COMIC_KIND[kind]]).html;
+    const words = JSON.parse(h.match(/<article[^>]*data-reader="([^"]*)"/)[1].replaceAll("&quot;", '"'));
+    assert.deepEqual(Object.keys(words), ["label", "close", "prev", "next", "cover", "page"]);
+    assert.ok(words.page.includes("{n}") && words.page.includes("{total}"));
+    assert.match(h, /<script type="module" src="\/comic-reader\.js\?v=[0-9a-f]+"><\/script>/);
+    assert.equal([...h.matchAll(/<figure class="comic-page"><a href="\/assets\/comic\/vi\/[^"]+\.webp"/g)].length, 1 + COMIC.vi.chapters[kind].pages.length, "each picture is still a link to the full file");
+    assert.ok(!page(b, PATHS.vi[kind]).html.includes("comic-reader"), "the text chapter does not load it");
+  }
+  const js = readFileSync(join(b.out, "comic-reader.js"), "utf8");
+  for (const w of ["localStorage", "sessionStorage", "cookie", "fetch(", "XMLHttpRequest", "sendBeacon"]) assert.ok(!js.includes(w), w);
+  assert.match(js, /showModal\(\)/); assert.match(js, /ArrowLeft/); assert.match(js, /pointerup/);
+  const css = readFileSync(join(b.out, "style.css"), "utf8");
+  for (const rule of css.split("\n").filter((r) => /\.comic-reader/.test(r))) assert.doesNotMatch(rule, /transition|animation/, rule);
 });
