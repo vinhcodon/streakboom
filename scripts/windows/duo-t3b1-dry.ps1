@@ -30,13 +30,13 @@ Case "noshow" 1 @("FAIL\s+second: Peak is shown") @("-IdleFile", $idle, "-Fault"
 Case "stealfront" 1 @("FAIL\s+passive: the stand-in keeps the keyboard") @("-IdleFile", $idle, "-Fault", "stealfront", "-Cases", "passive")
 Case "reopenbox" 1 @("FAIL\s+ending: the box is (hidden and does not come back|still hidden)") @("-IdleFile", $idle, "-Fault", "reopenbox", "-Cases", "ending")
 Case "nodestroy" 1 @("FAIL\s+recreate: the bubble window is gone") @("-IdleFile", $idle, "-Fault", "nodestroy", "-Cases", "dblclick,recreate")
-Case "strayfront" 2 @("VOID\s+typing stopped: the window in front is neither") @("-IdleFile", $idle, "-Fault", "strayfront", "-Cases", "typing", "-Trials", "2")
+Case "strayfront" 2 @("VOID\s+typing stopped: the window in front is neither", "evidence \(typing\): in front: .*; thread: active ", "evidence \(typing\): the program's windows: .*\[\d+ shown ", "evidence \(typing\): the program is running") @("-IdleFile", $idle, "-Fault", "strayfront", "-Cases", "typing", "-Trials", "2")
 Case "idle-notmet" 2 @("VOID\s+the person was not idle long enough") @("-IdleFile", $never, "-IdleCapSec", "3", "-Cases", "dblclick")
 # R2: real text loss fails (before: exit 0)
 Case "dropletter" 1 @("FAIL\s+typing trial \d+ \(line\): the text was not whole", "typing: with a reply arriving 0 whole, 3 broken;") @("-IdleFile", $idle, "-Fault", "dropletter", "-Cases", "typing", "-Trials", "3")
 # R2: no stimulus, a stimulus after the typing: inconclusive, never a pass (before: exit 0)
 Case "noline" 2 @("VOID\s+typing: inconclusive: 0 valid trials with a reply") @("-IdleFile", $idle, "-Fault", "noline", "-Cases", "typing", "-Trials", "3")
-Case "lateline" 2 @("VOID\s+typing: inconclusive", "3 trials with no line") @("-IdleFile", $idle, "-Fault", "lateline", "-Cases", "typing", "-Trials", "3")
+Case "lateline" 2 @("VOID\s+typing: inconclusive", "0 whole, 0 broken", "(\d+) trials with no line, (\d+) lines outside the typing window") @("-IdleFile", $idle, "-Fault", "lateline", "-Cases", "typing", "-Trials", "3")
 Case "nopresent" 2 @("VOID\s+typing: inconclusive", "3 not presented in time") @("-IdleFile", $idle, "-Fault", "nopresent", "-Cases", "typing", "-Trials", "3")
 Case "latepresent" 2 @("VOID\s+typing: inconclusive", "3 not presented in time") @("-IdleFile", $idle, "-Fault", "latepresent", "-Cases", "typing", "-Trials", "3")
 # R2: row 28b: a press outside the box's hide-out did not test it; the ending needs an open visit (before: a pass)
@@ -82,6 +82,23 @@ exit 0
     $ok = ($code -ne 0) -and $bakThere -and $tamper -and (-not $petBack) -and $lockThere -and ($note -match "program stopped: False; not restored: the program is still running, the data folder was not touched") -and $running
     $script:results += $(if ($ok) { "PASS runner-$name (a program still running: the data folder untouched, the backup and the lock kept, nonzero exit)" } else { "FAIL runner-$name (exit $code; backup $bakThere tamper $tamper pet $petBack lock $lockThere running $running; $note)" })
   }
+}
+# No function parameter or local assignment may carry the name of a script parameter (PowerShell names are case-insensitive: 2026-12-10 KeysTo's own `$dry`
+# shadowed the -Dry switch, so in a live run the Esc step read the dry-run front window, found none, and the run stopped with a VOID about a window that was fine).
+if (-not $Only -or $Only -eq "shadow") {
+  $bad = @()
+  foreach ($f in @($Harness, $Runner)) {
+    $tokens = $null; $errs = $null; $ast = [System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$tokens, [ref]$errs)
+    $top = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath.ToLower() })
+    foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+      $own = @(); if ($fn.Parameters) { $own += $fn.Parameters } ; if ($fn.Body.ParamBlock) { $own += $fn.Body.ParamBlock.Parameters }
+      foreach ($as in $fn.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) {
+        $n = $as.Left.VariablePath.UserPath.ToLower(); if ($top -contains $n -and $as.Left.VariablePath.UserPath -notmatch "^script:") { $bad += "$(Split-Path $f -Leaf): function $($fn.Name) assigns `$$n, the name of a script parameter (use `$script: or another name)" }
+      }
+      foreach ($pa in $own) { $n = $pa.Name.VariablePath.UserPath.ToLower(); if ($top -contains $n) { $bad += "$(Split-Path $f -Leaf): function $($fn.Name) has a parameter named like the script parameter `$$n" } }
+    }
+  }
+  $script:results += $(if ($bad.Count -eq 0) { "PASS shadow (no function parameter shares a script parameter's name)" } else { "FAIL shadow: " + ($bad -join "; ") })
 }
 # the build must carry the identifier of the data folder (2026-12-10: a build made without the duospike config ran on the installed Peak's real data)
 if (-not $Only -or $Only -eq "identity") {
