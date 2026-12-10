@@ -355,6 +355,22 @@ html[data-want="en"] a.lang[hreflang="en"], html[data-want="vi"] a.lang[hreflang
 /* The second chapter of the story: a short note under the subtitle, and the link between the chapters */
 .story .story-note { color: var(--muted); font-size: .9rem; margin: 0 0 1.2em; padding-left: 12px; border-left: 3px solid var(--gold); }
 .story .story-next { margin: 1.6em 0 .8em; font-weight: 600; }
+/* the text / comic switch of a chapter: a pair of links; the current one is bold and bordered, not only coloured */
+.story-mode { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 1.2em; }
+.story-mode a { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 16px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; }
+.story-mode a:hover { background: var(--bg-alt); }
+.story-mode a[aria-current="page"] { font-weight: 700; background: var(--bg-alt); border-color: var(--link); }
+/* the comic pages: the pictures keep their paper margin, a thin border and rounded corners; on a phone they run edge to edge (the words are drawn into them) */
+.comic-credit, .comic-hint { margin: 0 0 1em; }
+.comic-hint { text-align: center; }
+.comic-page { margin: 0 0 20px; }
+.comic-page a { display: block; line-height: 0; }
+.comic-page img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-alt); }
+@media (max-width: 760px) {
+  .story-mode a { min-height: 44px; }
+  .comic-page { margin-left: -16px; margin-right: -16px; }
+  .comic-page img { border-radius: 0; border-left: 0; border-right: 0; }
+}
 /* the chapter list (ADR-0193): folded above the article on a narrow screen, a column that stays in view on a wide one; the width is in em, so zoom folds it */
 .chapters ol { margin: 0; padding-left: 1.4em; }
 .chapters a { display: block; padding: 4px 0 4px 8px; border-left: 3px solid transparent; }

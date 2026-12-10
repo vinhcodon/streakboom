@@ -17,6 +17,7 @@ import { pageList } from "./files.mjs";
 import { CHARTER_URL, CODE_SIGNING_URL, RESEARCH_URL, HOME_FAQ, HOW_FAQ, PROMISES, PATHS, CHAPTERS, esc } from "./pages.mjs";
 import { STORY_AI_NOTE, STRINGS, EN_ONLY, FEATURE_IDS, HTML_KEYS, LANGS, UI_KEYS } from "../../site/strings.mjs";
 import { SCENES } from "../../site/scenes.js";
+import { COMIC, COMIC_KIND, hasComic } from "../../site/comic.mjs";
 
 /** The size budget (ADR-0040 N5): what the browser must download to show a page stays small. Limits are in bytes. */
 export const BUDGET = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024 };
@@ -720,6 +721,31 @@ export function check({ ctx, pages, files, out }) {
     if (!page) continue;
     const has = page.html.includes('class="note story-ai-note"');
     if (STORY_AI_NOTE[l] ? !(has && page.html.includes(esc(STORY_AI_NOTE[l]))) : has) bad(`${page.path}: the AI-translation note is ${has ? "wrong here" : "missing"}`);
+  }
+
+  // The comic of the story: where a language has one, the text chapter and the comic page have the switch between them (the current one marked), every picture
+  // is a file of the site with an alt, the page says the pictures are AI-made and Chapter 2's comic keeps the note that it is a story; where a language has none,
+  // there is no address and no switch
+  for (const l of LANGS) for (const kind of ["story", "story2", "story3"]) {
+    const textPage = byPath.get(PATHS[l][kind]), comicPath = PATHS[l][COMIC_KIND[kind]];
+    if (!textPage) continue;
+    if (!hasComic(l, kind)) {
+      if (comicPath) bad(`PATHS: ${l} has a comic address for ${kind} but no pictures`);
+      if (textPage.html.includes("story-mode")) bad(`${textPage.path}: a switch to a comic that does not exist`);
+      continue;
+    }
+    const comic = byPath.get(comicPath);
+    if (!comic) { bad(`${comicPath}: the comic page is missing`); continue; }
+    const ui = COMIC[l].ui;
+    for (const [page, current] of [[textPage, "text"], [comic, "comic"]]) {
+      const nav = page.html.match(/<nav class="story-mode" aria-label="[^"]*">([\s\S]*?)<\/nav>/);
+      const links = nav ? [...nav[1].matchAll(/<a href="([^"]+)"( aria-current="page")?>/g)].map((m) => [m[1], Boolean(m[2])]) : [];
+      if (JSON.stringify(links) !== JSON.stringify([[PATHS[l][kind], current === "text"], [comicPath, current === "comic"]])) bad(`${page.path}: the switch between the text and the comic is missing or wrong`);
+    }
+    for (const m of comic.html.matchAll(/(?:href|src)="(\/assets\/comic\/[^"]+)"/g)) if (!existsSync(join(out, m[1]))) bad(`${comic.path}: ${m[1]} is not a file of the site`);
+    for (const m of comic.html.matchAll(/<img src="\/assets\/comic[^>]*>/g)) if (!/ alt="[^"]{20,}"/.test(m[0])) bad(`${comic.path}: a picture without an alt that says what happens`);
+    if (!comic.html.includes(esc(ui.credit))) bad(`${comic.path}: the page does not say the pictures are AI-made`);
+    if ((kind === "story2") !== comic.html.includes('class="story-note"')) bad(`${comic.path}: the note that Chapter 2 is a story and not a feature must be on its comic, and only there`);
   }
 
   // 9. the files exist and are not empty

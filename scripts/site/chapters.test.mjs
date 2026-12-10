@@ -35,7 +35,7 @@ test("nine chapter pages, each with the list folded before the article and as a 
 });
 
 test("only the story pages have the list, and the story-next links are still there", () => {
-  const story = new Set(all.map((x) => x.path));
+  const story = new Set([...all.map((x) => x.path), ...Object.values(PATHS.vi).filter((p) => typeof p === "string" && p.includes("comic"))]);
   for (const p of b.pages) if (!story.has(p.path)) assert.ok(!p.html.includes('class="chapters '), p.path);
   for (const { path } of all) assert.match(page(b, path).html, /<p class="story-next"><a href=/, path);
 });
