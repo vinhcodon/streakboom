@@ -12,9 +12,10 @@ export const COMIC = {
       text: "Đọc chữ",
       comic: "Xem truyện tranh",
       sub: "Truyện tranh, tập {n}",
-      hint: "Chạm vào trang để phóng to.",
+      hint: "Chạm vào trang để đọc toàn màn hình, lướt trái hoặc phải để lật trang.",
       credit: "Truyện tranh này do AI vẽ, theo ý tưởng và lời của Vinh Codon. Bản chữ của chương là bản đầy đủ.",
-      open: "Mở trang lớn",
+      open: "Đọc toàn màn hình",
+      reader: { label: "Đọc truyện tranh", close: "Đóng", prev: "Trang trước", next: "Trang sau", cover: "Bìa", page: "Trang {n} / {total}" },
     },
     chapters: {
       story: {
