@@ -778,7 +778,7 @@ fn open_settings_window(app: &AppHandle, section: Option<&str>) {
         return;
     }
     *app.state::<AppState>().settings_section.lock().unwrap() = section.map(str::to_string);
-    let _ = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings".into()))
+    let built = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings".into()))
         .title("Streakboom")
         .inner_size(680.0, 600.0)
         .min_inner_size(580.0, 420.0)
@@ -786,6 +786,15 @@ fn open_settings_window(app: &AppHandle, section: Option<&str>) {
         .resizable(true)
         .additional_browser_args(BROWSER_ARGS)
         .build();
+    // macOS: Streakboom is an accessory app (no Dock icon), so a new window is not brought to the front by itself and opened
+    // behind the program in use every other time (seen 2026-12-12 in the window list: created, not frontmost); asking for the
+    // focus activates the app, as the branch above does for a window that already exists.
+    #[cfg(target_os = "macos")]
+    if let Ok(w) = built {
+        let _ = w.set_focus();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = built;
 }
 
 /// The settings page asks once on load which section it was opened for.
