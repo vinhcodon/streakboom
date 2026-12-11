@@ -642,3 +642,15 @@ test("the page uses the helpers: the solo bubble takes no queue and no log, and 
   assert.ok(src.includes("void refreshPawsOut().then(() => { if (soloAsStable()) return sendChatNow(text); sendViaQueue(text, mid, at); });"), "read again, then solo or the queue");
   assert.ok(src.includes("soloIsStable({ panel, pawsOut: pawsOutNow, entryBusy: entries.busy(), queued: sendQueue.waiting().length, dispatching: sendQueue.active() })"));
 });
+
+// ADR-0164 point 6: an invitation by @mention closes Peak's chat panel in the bubble, as the typed call does, so the bubble stays quiet while the box shows the talk
+test("the page closes Peak's chat panel when an invitation (typed call or @mention) brings Paws in", () => {
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const typed = src.indexOf('lt("command_duo target=paws act=out ok=true (entry committed)");');
+  assert.ok(typed > 0 && src.slice(typed, typed + 120).includes("closePanel()"), "the typed call closes the panel once committed");
+  const mention = src.indexOf('if (called.includes("paws") && pawsMode === "chat") closePanel();');
+  assert.ok(mention > 0, "the mention path closes the panel when Paws was called in");
+  const before = src.slice(Math.max(0, mention - 400), mention);
+  assert.ok(before.includes("const present = "), "after the calls are made and before any line is said or any model call");
+  assert.ok(src.indexOf("if (!brain) {", mention) > mention, "and before the no-brain and the model branches");
+});

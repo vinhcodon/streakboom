@@ -2789,6 +2789,9 @@
     }
     const out = outNow();
     const present = (["peak", "paws"] as PetId[]).filter((p) => out[p]);
+    // ADR-0164 point 6: while a visit is open Peak's bubble stays quiet and the talk is the box's. An invitation by @mention (the typed call closes it above) left Peak's
+    // chat panel open in the bubble, which then drew the talk log beside the box.
+    if (called.includes("paws") && pawsMode === "chat") closePanel();
     if (callFailed && present.length > 0) {
       // the call changed nothing (busy): a pet that is out says so, in one line, instead of nothing (ADR-0158)
       const line = ui.callBusy[Math.floor(Math.random() * ui.callBusy.length)];
