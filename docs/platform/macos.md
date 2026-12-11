@@ -41,7 +41,7 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 | Menu bar item (the tray) | a left or right click opens the menu; Show / Hide is a menu item | Different (ADR-0197 point 4) | M-2 |
 | Dock icon and application menu | none (a menu bar companion) | Different (ADR-0197 point 5) | M-3 |
 | Spaces | Peak and the bubble on every Space | Same in spirit (Windows has one desktop per monitor) | M-3 |
-| Full-screen programs | Peak is absent in a full-screen Space; on Windows it stays still and quiet over it | Different (ADR-0197 point 5) | M-3 |
+| Full-screen programs | Peak shows in a full-screen Space, still and quiet, and steps out of sight while a full-screen program keeps the display awake (a film, a presentation); on Windows it always stays, still and quiet | Different over films and presentations (ADR-0200) | M-8 |
 | Clicks through the clear part, the keyboard kept by other programs, the drag inside the work area, the bubble, Settings | as on Windows | Same | M-3 |
 | Idle time, the primary button | hardware state, no permission | Same | M2 |
 | The map of windows (ground, ledges, walls, covered) | window shapes and layers, never titles or names; system veils left out | Same (drop on an edge and the climb seen) | M-4 |
@@ -110,3 +110,10 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 **Settings from the menu bar:** the author saw it open only every other time in the `.app` bundle. The window list showed the new window created behind the program in use (an accessory app is not brought to the front); the window now asks for the focus as soon as it is built (macOS only), and the author then saw it open six times out of six.
 
 **Not verified (M-2, M-5):** a real program in full screen (Safari, a video, a Keynote presentation); the Dock's clear window with the Dock set to hide (the rule assumes it stays; if not, a zoomed window reaching the bottom would read as busy); a display without a notch; a second monitor; Peak keeping quiet in the app while busy.
+
+### 2026-12-12: Peak over full-screen programs (the same session, ADR-0200)
+**Changed:** the main window and the bubble also join full-screen Spaces (`NSWindowCollectionBehaviorFullScreenAuxiliary`, `join_full_screen`). Once a second, with the busy reading, `stand_aside` is yes when the busy rule sees full screen **and** the system-wide count of `PreventUserIdleDisplaySleep` assertions is above 0 (`IOPMCopyAssertionsStatus`, one number, no program named); then both windows go to opacity 0 (`set_seen`) and the hit-test keeps Peak click-through, and they come back when it ends.
+
+**Seen by the agent:** the watch (`cargo test watch_busy -- --ignored --nocapture`, which now prints `awake` and `aside`) with `caffeinate -d -t 40` and the full-screen test program: in full screen while the display was held awake `aside=true`; in full screen after `caffeinate` ended `busy=true aside=false`; on an ordinary Space `aside=false` whether or not the display was held awake.
+
+**Not verified (M-8):** Peak really showing in a full-screen Space and really going out of sight (needs the author's eyes), a real film, a Keynote presentation, a call, a game.

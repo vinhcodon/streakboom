@@ -14,6 +14,8 @@
 //! - `own_handle(window) -> Option<isize>`: the system handle of one of the program's own windows, as the number `cover_at`, `raise_own`,
 //!   `window_rect_of` and `set_capture_exclusion` take; None where there is none (the stubs).
 //! - `show_without_activating(window)`: show a window without taking the keyboard focus.
+//! - `join_full_screen(window)`, `stand_aside() -> bool`, `set_seen(window, seen)`: the Mac shows Peak in a full-screen program's Space,
+//!   and hides it by its opacity while a full-screen program keeps the display awake (a film, a presentation; ADR-0200); nothing on Windows.
 //! - `ground_of_point(x, y) -> Ground`: the **kind** of thing at a physical point (the desktop, the taskbar, a window, the window in front, Peak itself), never what it is.
 //! - `window_id_at(x, y) -> u64`, `window_holds(id, x, y) -> bool`: an opaque number for the ordinary window at a point, and whether it is still there.
 //! - `cover_at(own, x, y) -> bool`, `raise_own(own)`: a window that sits over Peak and cannot be raised over, and raising Peak to the top of its layer.

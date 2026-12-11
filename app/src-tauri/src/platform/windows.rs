@@ -130,6 +130,17 @@ pub fn show_without_activating(win: &WebviewWindow) {
     let _ = win.show();
 }
 
+/// Nothing on Windows: an always-on-top window already shows over full-screen programs (ADR-0200 is the Mac's).
+pub fn join_full_screen(_win: &WebviewWindow) {}
+
+/// Never on Windows: over a full-screen program Peak stays, still and quiet (busy); the Mac's rule is ADR-0200.
+pub fn stand_aside() -> bool {
+    false
+}
+
+/// Nothing on Windows (see `stand_aside`).
+pub fn set_seen(_win: &WebviewWindow, _seen: bool) {}
+
 // ---------------------------------------------------------------- what is under and over the cat (moved from ground.rs)
 
 /// The topmost visible, enabled, non-click-through window at a physical point, as the system's handle (0: the desktop

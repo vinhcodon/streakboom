@@ -10,7 +10,7 @@ mod updater;
 
 use brain::{AiError, Kind, Turn};
 use layout::Area;
-use platform::{busy_now, last_input_idle_ms, own_handle, pointer_pos, primary_button_raw, precise_sleep, show_without_activating, timer_period, window_rect_of};
+use platform::{busy_now, join_full_screen, last_input_idle_ms, own_handle, pointer_pos, primary_button_raw, precise_sleep, set_seen, show_without_activating, stand_aside, timer_period, window_rect_of};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -122,6 +122,8 @@ struct AppState {
     picture_refused: AtomicU32,
     /** When (ms since the epoch) the next try may be made after a refusal. */
     picture_retry_at: AtomicU64,
+    /// macOS (ADR-0200): Peak has stepped out of sight (opacity 0) because a full-screen program keeps the display awake.
+    aside: AtomicBool,
     /// Latest focus-safety readings (spec/06 section 3.2, ADR-0029), written by the hit-test thread (which
     /// already wakes every 30 to 150 ms and already reads the pointer) and read by `focus_probe`.
     /// `u32::MAX` = the idle time is unknown; the offsets are `f64` bits.
@@ -656,7 +658,7 @@ fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
     if app.get_webview_window("bubble").is_some() {
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, "bubble", WebviewUrl::App("bubble".into()))
+    let bubble = WebviewWindowBuilder::new(app, "bubble", WebviewUrl::App("bubble".into()))
         .title("Streakboom bubble")
         .inner_size(240.0, 80.0)
         .decorations(false)
@@ -670,6 +672,10 @@ fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
         .visible_on_all_workspaces(true) // macOS: the bubble follows Peak to every Space (nothing on Windows)
         .additional_browser_args(BROWSER_ARGS)
         .build()?;
+    join_full_screen(&bubble);
+    if app.state::<AppState>().aside.load(Ordering::Relaxed) {
+        set_seen(&bubble, false);
+    }
     Ok(())
 }
 
@@ -1276,6 +1282,14 @@ fn spawn_hit_test(app: AppHandle, win: WebviewWindow) {
             if busy_checked.elapsed() >= BUSY_READ_EVERY {
                 state.focus_busy.store(busy_now(), Ordering::Relaxed);
                 busy_checked = Instant::now();
+                // macOS (ADR-0200): out of sight over a film or a presentation in full screen, back after it
+                let aside = stand_aside();
+                if state.aside.swap(aside, Ordering::Relaxed) != aside {
+                    for w in ["main", "bubble"].iter().filter_map(|l| app.get_webview_window(l)) {
+                        set_seen(&w, !aside);
+                    }
+                    ignoring = None;
+                }
             }
             let mut delay = 150;
             let mut ptr_ok = false;
@@ -1319,7 +1333,7 @@ fn spawn_hit_test(app: AppHandle, win: WebviewWindow) {
                     ptr_ok = true;
                     offset = Some((dx, dy));
                     // While dragging the window follows the cursor and must keep receiving events.
-                    let want_ignore = !inside && !state.dragging.load(Ordering::Relaxed);
+                    let want_ignore = (!inside && !state.dragging.load(Ordering::Relaxed)) || state.aside.load(Ordering::Relaxed);
                     if ignoring != Some(want_ignore) {
                         let _ = win.set_ignore_cursor_events(want_ignore);
                         ignoring = Some(want_ignore);
@@ -1913,6 +1927,7 @@ pub fn run() {
                 picture_user: AtomicBool::new(false),
                 picture_refused: AtomicU32::new(0),
                 picture_retry_at: AtomicU64::new(0),
+                aside: AtomicBool::new(false),
             });
 
             // macOS (M1 of docs/platform/macos.md): a companion in the menu bar, not an application in the Dock; Peak and its bubble are on
@@ -1921,6 +1936,7 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let win = app.get_webview_window("main").expect("main window");
+            join_full_screen(&win);
             let _ = win.set_size(LogicalSize::new(WIN_W, WIN_H));
             place_window(&win, &prefs);
             build_tray(app.handle(), prefs.quiet)?;

@@ -131,6 +131,92 @@ pub fn show_without_activating(win: &WebviewWindow) {
     let _ = win.show();
 }
 
+/// macOS (ADR-0200): the window also shows in the Space of a full-screen program (`NSWindowCollectionBehaviorFullScreenAuxiliary`, beside
+/// the "every Space" that `visible_on_all_workspaces` sets), as Peak stays over full-screen programs on Windows.
+pub fn join_full_screen(win: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let w = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            use objc2::{msg_send, runtime::AnyObject};
+            const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+            let Ok(ns) = w.ns_window() else { return };
+            // SAFETY: on the main thread, `ns` is the NSWindow of a live Tauri window; both messages are NSWindow's own.
+            unsafe {
+                let obj = &*(ns as *mut AnyObject);
+                let b: usize = msg_send![obj, collectionBehavior];
+                let _: () = msg_send![obj, setCollectionBehavior: b | FULL_SCREEN_AUXILIARY];
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = win;
+}
+
+/// macOS (ADR-0200): Peak steps out of sight: a full-screen program or a presentation covers the main display (`full_screen`) **and**
+/// some program keeps the display awake (a film, a presentation, a call, a game: the system-wide count of
+/// `PreventUserIdleDisplaySleep` assertions, `IOPMCopyAssertionsStatus`, one number with no program named). Over an ordinary full-screen
+/// program Peak stays, still and quiet (busy).
+pub fn stand_aside() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        if !display_kept_awake() {
+            return false;
+        }
+        let (wins, _) = cg::windows();
+        return full_screen(&wins, cg::screen(), cg::dock_veil_shown());
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+/// macOS: some program holds the display awake (the count of `PreventUserIdleDisplaySleep` in `IOPMCopyAssertionsStatus`, above 0). Only
+/// that count is read: not which program, not why.
+#[cfg(target_os = "macos")]
+fn display_kept_awake() -> bool {
+    use objc2_core_foundation::{CFDictionary, CFNumber, CFNumberType, CFRetained, CFString};
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOPMCopyAssertionsStatus(status: *mut *const CFDictionary) -> i32;
+    }
+    let mut raw: *const CFDictionary = std::ptr::null();
+    // SAFETY: the call fills `raw` with a dictionary we own (a Copy function) or leaves it null on failure.
+    if unsafe { IOPMCopyAssertionsStatus(&mut raw) } != 0 {
+        return false;
+    }
+    let Some(ptr) = std::ptr::NonNull::new(raw as *mut CFDictionary) else { return false };
+    // SAFETY: we own the dictionary (+1) and hand that reference to `CFRetained`, which releases it.
+    let d = unsafe { CFRetained::from_raw(ptr) };
+    let key = CFString::from_static_str("PreventUserIdleDisplaySleep");
+    // SAFETY: the key is a CFString; the value of an assertion type in this dictionary is a CFNumber of the count; a missing key gives null.
+    let v = unsafe { d.value(&*key as *const CFString as *const _) } as *const CFNumber;
+    let Some(n) = (unsafe { v.as_ref() }) else { return false };
+    let mut count: i64 = 0;
+    // SAFETY: `count` is a valid i64 for the 64-bit integer type asked for.
+    let ok = unsafe { n.value(CFNumberType::SInt64Type, &mut count as *mut i64 as *mut _) };
+    ok && count > 0
+}
+
+/// macOS (ADR-0200): show or hide the window by its opacity only, so that nothing else about it changes (its place, whether it is
+/// "visible" for the rest of the program, the Show / Hide of the menu); while hidden the hit-test keeps it click-through.
+pub fn set_seen(win: &WebviewWindow, seen: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let w = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            use objc2::{msg_send, runtime::AnyObject};
+            let Ok(ns) = w.ns_window() else { return };
+            // SAFETY: on the main thread, `ns` is the NSWindow of a live Tauri window; `setAlphaValue:` is NSWindow's own.
+            unsafe {
+                let obj = &*(ns as *mut AnyObject);
+                let _: () = msg_send![obj, setAlphaValue: if seen { 1.0f64 } else { 0.0f64 }];
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (win, seen);
+}
+
 // ---------------------------------------------------------------- the ground: the windows of the screen (M2, ADR-0197)
 //
 // macOS has no "window at a point": the window server gives a list of the windows on screen, front to back
@@ -635,7 +721,7 @@ mod tests {
             let fs = full_screen(&wins, super::cg::screen(), super::cg::dock_veil_shown());
             let big = wins.iter().filter(|w| !w.own && w.layer == 0).max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)));
             let big = big.map(|w| format!("{},{} {}x{}", w.x, w.y, w.w, w.h)).unwrap_or_else(|| "none".into());
-            println!("t={:>2}s busy={} away={} full_screen={} screen={:?} biggest={}", start.elapsed().as_secs(), super::busy_now(), super::cg::away(), fs, super::cg::screen(), big);
+            println!("t={:>2}s busy={} away={} full_screen={} awake={} aside={} biggest={}", start.elapsed().as_secs(), super::busy_now(), super::cg::away(), fs, super::display_kept_awake(), super::stand_aside(), big);
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
     }
