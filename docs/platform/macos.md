@@ -45,7 +45,7 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 | Clicks through the clear part, the keyboard kept by other programs, the drag inside the work area, the bubble, Settings | as on Windows | Same | M-3 |
 | Idle time, the primary button | hardware state, no permission | Same | M2 |
 | The map of windows (ground, ledges, walls, covered) | window shapes and layers, never titles or names; system veils left out | Same (drop on an edge and the climb seen) | M-4 |
-| Busy (locked, full screen, presenting) | the session's lock state and a program filling the display; no reading of Do Not Disturb or Focus | Same for the lock; full screen **Not verified** | M-5 |
+| Busy (locked, full screen, presenting) | the session's lock state and a program filling the display; no reading of Do Not Disturb or Focus | Same for the lock; full screen seen on 2026-12-12 with a test program (under the notch too); a real program or a presentation **Not verified** | M-5 |
 | The screen picture | ScreenCaptureKit, macOS 14 or newer, Screen Recording asked by the switch only; none on macOS 13 | Different on 13 (ADR-0196); the request **Not verified** | M-6 |
 | Texts that name the system (start with the computer, the picture's note) | name macOS | Same in meaning | M-7 |
 | Start at login (autostart) | Tauri's LaunchAgent on macOS | **Not verified** (it would point at the dev binary) | M-7 |
@@ -101,3 +101,12 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 **Seen by the agent:** `cargo test take_a_picture -- --ignored --nocapture` gives one 192 by 108 picture (20736 cells; only the size and the mean brightness were printed). The process that ran it already held the Screen Recording permission (`access=yes` without asking), so **the system request was not seen**. **Seen by the author on 2026-12-10 (dev build, the switch turned on): "chạy tốt".**
 
 **Not verified (M-6):** the system request and the "asked" and "no" notes (they need a program without the permission, such as a `.app` bundle); that Peak and its bubble are really absent from the picture; Peak moving to a clear place with the picture on the Mac; a second monitor; macOS 14 itself.
+
+### 2026-12-12: busy in full screen under the notch, and Settings from the menu bar (the same session)
+**Seen by the agent:** a small test program (a plain window put into macOS full screen with `toggleFullScreen`, then a borderless window over the whole display) run beside `cargo test watch_busy -- --ignored --nocapture`. On this 1470 by 956 display with a notch a full-screen window is **1470 by 923 at y 33** (it begins under the notch), so the first rule (a window exactly the size of the display) said not busy for the whole full-screen time. The window list differs in a full-screen Space: the Dock's clear window over the whole display (layer 20) is absent there, and the other programs' windows are on their own Space.
+
+**Changed:** `full_screen` also counts a window of another program in layer 0 that runs across the whole width from under the top (less than 60 points) to the bottom, **only while the Dock's clear window is absent** (`cg::dock_veil_shown`), so a zoomed window with the Dock hidden on an ordinary Space is not taken for full screen. After the change the same run gave busy for the whole full-screen time, not busy after leaving it, busy under the borderless cover. Unit test: `full_screen_under_a_notch_counts_only_in_a_full_screen_space`.
+
+**Settings from the menu bar:** the author saw it open only every other time in the `.app` bundle. The window list showed the new window created behind the program in use (an accessory app is not brought to the front); the window now asks for the focus as soon as it is built (macOS only), and the author then saw it open six times out of six.
+
+**Not verified (M-2, M-5):** a real program in full screen (Safari, a video, a Keynote presentation); the Dock's clear window with the Dock set to hide (the rule assumes it stays; if not, a zoomed window reaching the bottom would read as busy); a display without a notch; a second monitor; Peak keeping quiet in the app while busy.

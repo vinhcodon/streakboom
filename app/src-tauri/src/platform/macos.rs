@@ -7,7 +7,7 @@ use crate::ground::Ground;
 use tauri::WebviewWindow;
 
 /// macOS: the person is away (the session is locked or not on the console: `CGSessionCopyCurrentDictionary`) or a program fills the
-/// whole main display (a full-screen window or a presentation: a window of the ordinary layer exactly the size of the display, read from
+/// main display (a full-screen window or a presentation: see `full_screen`, read from
 /// the same list of window shapes as the ground). No permission, no title, no program name. Do Not Disturb and Focus have no public
 /// reading and are not seen.
 pub fn busy_now() -> bool {
@@ -17,16 +17,26 @@ pub fn busy_now() -> bool {
             return true;
         }
         let (wins, _) = cg::windows();
-        return full_screen(&wins, cg::screen());
+        return full_screen(&wins, cg::screen(), cg::dock_veil_shown());
     }
     #[allow(unreachable_code)]
     false
 }
 
-/// A window of another program in the ordinary layer that covers the whole main display: a full-screen program or a presentation. A
-/// zoomed window stops under the menu bar and is not one.
-pub(crate) fn full_screen(wins: &[Win], screen: (f64, f64, f64, f64)) -> bool {
-    wins.iter().any(|w| !w.own && w.layer == 0 && fills(w, screen))
+/// How far below the top of the display a full-screen window may begin: on a display with a notch it begins under the menu bar's
+/// strip (33 points on a 14-inch MacBook Pro, seen on 2026-12-12).
+const NOTCH_MAX: f64 = 60.0;
+
+/// A window of another program in the ordinary layer that covers the main display: a full-screen program or a presentation. Either it
+/// covers the whole display (a presentation, or full screen on a display without a notch), or it is in a full-screen Space (`dock_shown`
+/// false: the Dock's clear window is absent there) and runs from just under the top, under the notch, to the bottom across the whole
+/// width (seen on 2026-12-12: 1470 by 923 at y 33 on a 1470 by 956 display). A zoomed window on an ordinary Space is not one, even when
+/// the Dock is hidden and it reaches the bottom.
+pub(crate) fn full_screen(wins: &[Win], screen: (f64, f64, f64, f64), dock_shown: bool) -> bool {
+    let (sx, sy, sw, sh) = screen;
+    let near = |a: f64, b: f64| (a - b).abs() < 1.0;
+    let under_notch = |w: &Win| sw > 0.0 && near(w.x, sx) && near(w.w, sw) && w.y >= sy && w.y - sy < NOTCH_MAX && near(w.y + w.h, sy + sh);
+    wins.iter().any(|w| !w.own && w.layer == 0 && (fills(w, screen) || (!dock_shown && under_notch(w))))
 }
 
 /// macOS: whether the left button is down now (`CGEventSourceButtonState` of the hardware state), in the form of `GetAsyncKeyState`
@@ -284,6 +294,28 @@ mod cg {
             }
         }
         out
+    }
+
+    /// The Dock's clear window over the whole main display (layer 20) is on screen. Seen on 2026-12-12 (macOS 27.2.1): it is there on
+    /// an ordinary Space and absent in a full-screen Space, where the Dock does not show. Only the layer and the rectangle are read.
+    pub fn dock_veil_shown() -> bool {
+        let opts = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+        let Some(list) = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) else { return true };
+        let screen = screen();
+        (0..list.count()).any(|i| {
+            // SAFETY: as in `read`.
+            let Some(d) = (unsafe { (list.value_at_index(i) as *const CFDictionary).as_ref() }) else { return false };
+            // SAFETY: reading the system's constant key string.
+            if unsafe { number(d, kCGWindowLayer) } != Some(20) {
+                return false;
+            }
+            let mut r = CGRect::default();
+            // SAFETY: as in `read`.
+            let b = unsafe { (d.value(kCGWindowBounds as *const CFString as *const _) as *const CFDictionary).as_ref() };
+            b.is_some()
+                && unsafe { CGRectMakeWithDictionaryRepresentation(b, &mut r) }
+                && super::fills(&Win { id: 0, own: false, layer: 20, x: r.origin.x, y: r.origin.y, w: r.size.width, h: r.size.height }, screen)
+        })
     }
 
     /// The windows on screen, front to back, and the scale; read again after `KEEP`.
@@ -545,11 +577,23 @@ mod tests {
     fn a_program_filling_the_whole_display_is_full_screen_and_a_zoomed_window_is_not() {
         let screen = (0.0, 0.0, 1470.0, 956.0);
         let bar = w(1, false, 24, 0.0, 0.0, 1470.0, 33.0);
-        assert!(full_screen(&[w(3, false, 0, 0.0, 0.0, 1470.0, 956.0)], screen), "a full-screen program or a presentation");
-        assert!(!full_screen(&[bar, w(3, false, 0, 0.0, 33.0, 1470.0, 847.0)], screen), "a zoomed window under the menu bar");
-        assert!(!full_screen(&[w(4, false, 23, 0.0, 0.0, 1470.0, 956.0)], screen), "a system veil is not a program");
-        assert!(!full_screen(&[w(9, true, 0, 0.0, 0.0, 1470.0, 956.0)], screen), "Peak's own window");
-        assert!(!full_screen(&[], screen));
+        assert!(full_screen(&[w(3, false, 0, 0.0, 0.0, 1470.0, 956.0)], screen, true), "a presentation over the whole display");
+        assert!(!full_screen(&[bar, w(3, false, 0, 0.0, 33.0, 1470.0, 847.0)], screen, true), "a zoomed window under the menu bar");
+        assert!(!full_screen(&[w(4, false, 23, 0.0, 0.0, 1470.0, 956.0)], screen, true), "a system veil is not a program");
+        assert!(!full_screen(&[w(9, true, 0, 0.0, 0.0, 1470.0, 956.0)], screen, true), "Peak's own window");
+        assert!(!full_screen(&[], screen, false));
+    }
+
+    #[test]
+    fn full_screen_under_a_notch_counts_only_in_a_full_screen_space() {
+        let screen = (0.0, 0.0, 1470.0, 956.0);
+        let fs = w(3, false, 0, 0.0, 33.0, 1470.0, 923.0); // seen on 2026-12-12
+        assert!(full_screen(&[fs], screen, false), "a full-screen Space: the Dock's clear window is absent");
+        assert!(!full_screen(&[fs], screen, true), "the same shape on an ordinary Space: a zoomed window with the Dock hidden");
+        assert!(!full_screen(&[w(3, false, 0, 0.0, 33.0, 1470.0, 847.0)], screen, false), "it must reach the bottom");
+        assert!(!full_screen(&[w(3, false, 0, 0.0, 33.0, 1200.0, 923.0)], screen, false), "and the whole width");
+        assert!(!full_screen(&[w(3, false, 0, 0.0, 120.0, 1470.0, 836.0)], screen, false), "and begin just under the top");
+        assert!(!full_screen(&[w(9, true, 0, 0.0, 33.0, 1470.0, 923.0)], screen, false), "Peak's own window");
     }
 
     #[test]
@@ -588,7 +632,7 @@ mod tests {
         let start = std::time::Instant::now();
         while start.elapsed().as_secs() < 90 {
             let (wins, _) = super::cg::windows();
-            let fs = full_screen(&wins, super::cg::screen());
+            let fs = full_screen(&wins, super::cg::screen(), super::cg::dock_veil_shown());
             let big = wins.iter().filter(|w| !w.own && w.layer == 0).max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)));
             let big = big.map(|w| format!("{},{} {}x{}", w.x, w.y, w.w, w.h)).unwrap_or_else(|| "none".into());
             println!("t={:>2}s busy={} away={} full_screen={} screen={:?} biggest={}", start.elapsed().as_secs(), super::busy_now(), super::cg::away(), fs, super::cg::screen(), big);
