@@ -78,6 +78,17 @@ export function speakerTag(pet: string, pawsInRoom: boolean): "peak" | "paws" | 
   return pet === "peak" && pawsInRoom ? "peak" : null;
 }
 
+/** Whether a message from the person is handled as in the regular version (ADR-0199): Peak alone in its bubble (the chat panel), Paws not in the room, no
+ *  entry in progress and nothing waiting or being dispatched: no queue, one question and one answer. Anything else takes the send queue. */
+export function soloIsStable(s: { panel: string | null; pawsOut: boolean; entryBusy: boolean; queued: number; dispatching: boolean }): boolean {
+  return s.panel === "chat" && !s.pawsOut && !s.entryBusy && s.queued === 0 && !s.dispatching;
+}
+
+/** The talk log the bubble shows: only while Paws is in the room; Peak alone shows its one question and answer, as the regular version. */
+export function bubbleLog<T>(pawsOut: boolean, log: T[]): T[] | undefined {
+  return pawsOut && log.length > 0 ? log : undefined;
+}
+
 /** What showing a line needs from the program (the page passes its native calls and its state). */
 export interface Placement {
   /** The chat box is showing (the line is then its row, not a bubble). */

@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { HOLD_ACTS_ON_FADE, HoldReporter, answerFadeDone, held, type Pending } from "./fade.ts";
 import { SendQueue } from "./send-queue.ts";
+import { soloIsStable } from "./delivery.ts";
 
 const PAGE = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 function slice(from: string, to: string): string {
@@ -136,7 +137,7 @@ function pageDispatch() {
   const log: string[] = [];
   const reports: [boolean, number][] = [];
   // sendChatNow as written, up to the end of its canned-reply branch (with the experiment's fake mode the dispatch ends there, after the gate and the charge)
-  const nowSrc = slice("  async function sendChatNow(raw: string) {", '      soloSay(line);\n      return;\n    }') + "\n  }";
+  const nowSrc = slice("  async function sendChatNow(raw: string) {", '      else soloSay(line);\n      return;\n    }') + "\n  }";
   const queueSrc = slice("  const sendQueue = new SendQueue(", "\n  );");
   const pendingSrc = slice("  function fadePending(): FadePending {", "\n  }");
   const chatSrc = slice("  function sendChat(raw: string, mid?: string, at?: number) {", "\n    });\n  }");
@@ -151,6 +152,7 @@ function pageDispatch() {
     return { sendChat, sendQueue, fadePending, fadeDone };`;
   const stubs: Record<string, unknown> = {
     SendQueue,
+    panel: "none", pawsOutNow: false, soloIsStable, // the box's own sends (not the bubble's chat): the queue, as these tests exercise
     duoOn: true, duoFake: true, pawsMode: "chat", canChat: true, noBrain: false, quiet: false, away: false, ui: {}, duoQuota: {},
     invoke: (cmd: string, args: { line?: string; round?: number; held?: boolean }) => {
       if (cmd === "duo_log") log.push(String(args.line)); else log.push(`${cmd} ${args.round ?? ""}`.trim());

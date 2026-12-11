@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Deliveries, placeLine, readBeat, sayAlone, soloLineText, speakerTag, type Placement, type SoloStage } from "./delivery.ts";
+import { Deliveries, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, type Placement, type SoloStage } from "./delivery.ts";
 import { stripTypeScriptTypes } from "node:module";
 import { presentAfterPlacing } from "./conversation.ts";
 import { SendQueue } from "./send-queue.ts";
@@ -616,4 +616,29 @@ test("the page places a line with speakerTag and the Paws-out state, and no othe
   const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
   assert.ok(src.includes("bubbleWho = speakerTag(pet, pawsOutNow);"), "the placement's show callback uses the helper");
   assert.ok(!src.includes("bubbleWho = pet"), "the pet is never copied into the tag directly");
+});
+
+// ADR-0199 (amended): Peak alone in its bubble is the regular version: no talk log, no name tags, no queue
+test("soloIsStable: only the bubble, Paws not in the room, nothing in progress or waiting", () => {
+  const base = { panel: "chat", pawsOut: false, entryBusy: false, queued: 0, dispatching: false };
+  assert.equal(soloIsStable(base), true);
+  assert.equal(soloIsStable({ ...base, pawsOut: true }), false, "Paws in the room: the queue and the log");
+  assert.equal(soloIsStable({ ...base, panel: "none" }), false, "not the bubble's chat");
+  assert.equal(soloIsStable({ ...base, entryBusy: true }), false, "an entry in progress");
+  assert.equal(soloIsStable({ ...base, queued: 1 }), false, "something waits: order is kept");
+  assert.equal(soloIsStable({ ...base, dispatching: true }), false, "a dispatch is running");
+});
+
+test("bubbleLog: the talk log only while Paws is in the room", () => {
+  const log = [{ who: "person", text: "hi" }, { who: "peak", text: "hello" }];
+  assert.equal(bubbleLog(false, log), undefined, "alone: the bubble's own question and answer");
+  assert.equal(bubbleLog(true, log), log);
+  assert.equal(bubbleLog(true, []), undefined, "an empty log is none");
+});
+
+test("the page uses the helpers: the solo bubble takes no queue and no log, and Paws is read again before the decision", () => {
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
+  assert.ok(src.includes("log: bubbleLog(pawsOutNow, talkLog),"), "the bubble's log goes through bubbleLog");
+  assert.ok(src.includes("void refreshPawsOut().then(() => { if (soloAsStable()) return sendChatNow(text); sendViaQueue(text, mid, at); });"), "read again, then solo or the queue");
+  assert.ok(src.includes("soloIsStable({ panel, pawsOut: pawsOutNow, entryBusy: entries.busy(), queued: sendQueue.waiting().length, dispatching: sendQueue.active() })"));
 });
