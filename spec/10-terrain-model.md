@@ -40,7 +40,7 @@ The ground map (a coarse grid) gives what is needed if each cell carries **which
 5. **Privacy (ADR-0031, ADR-0043):** the map and the region numbers live in memory only, are taken only when about to move, are never written or sent, and carry no title, process or app name. S6 stores only positions the user chose by dragging.
 
 ## 6. How it is built
-- Rust `ground_map` returns, per cell, the kind **and the region number** (a number from `window_id_at`; 0 for the desktop, the taskbar, Peak's own window).
+- Rust `ground_map` returns, per cell, the kind **and the region number** (a number from `window_id_at`; 0 for the desktop and the taskbar; Peak's own windows are looked through, ADR-0199).
 - A pure `terrain.ts` turns a map into **surfaces** (ledge, wall, step) with their extent, the region on each side and a stability counter across probes; a **surface graph** says which surface can be reached from which (hop up, hop down, walk along) and at what cost (the cost field of spec/07).
 - `perch.ts` becomes one consumer: it asks the terrain for the nearest reachable surface with headroom instead of reading cells.
 - The frame and the taskbar (S1, S2) come from the monitor geometry; the places (S6) and props (S7) are separate small modules that add surfaces to the same graph.
