@@ -130,36 +130,67 @@ pub fn show_without_activating(win: &WebviewWindow) {
 /// The topmost visible, enabled, non-click-through window at a physical point, as the system's handle (0: the desktop
 /// window itself or none). Windows the system hides ("cloaked", as a suspended Store app) are skipped.
 fn hit_window(x: i32, y: i32) -> isize {
-    use windows_sys::Win32::Foundation::{HWND, POINT};
+    hit_window_past(x, y, false)
+}
+
+/// The same, and with `past_own` Peak's own windows are looked through too (ADR-0199): the ground is what lies under Peak, as
+/// on the Mac, where the list of windows leaves ours out. Without it a ground map taken while Peak covered a window's top edge
+/// put that edge a cell too low (the coordinator's run on Windows, 2026-12-10: `edge at 417` for a top at 375). A skipped
+/// window is followed by the next window down the stacking order that holds the point (shown, enabled, not click-through,
+/// its rectangle around the point), not merely the next window.
+fn hit_window_past(x: i32, y: i32, past_own: bool) -> isize {
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx, GW_HWNDNEXT, GetDesktopWindow, GetWindow};
-    // SAFETY: plain queries with handles the system gave us.
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx, GW_HWNDNEXT, GWL_EXSTYLE, GetDesktopWindow, GetWindow, GetWindowLongW,
+        GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, WS_EX_TRANSPARENT,
+    };
+    // SAFETY: plain queries with handles the system gave us; the out-parameters are valid locals of the sizes passed.
     unsafe {
+        let me = GetCurrentProcessId();
+        let skip = |h: HWND| {
+            let mut cloaked: u32 = 0;
+            let hr = DwmGetWindowAttribute(h, DWMWA_CLOAKED as u32, &mut cloaked as *mut u32 as *mut core::ffi::c_void, 4);
+            if hr == 0 && cloaked != 0 {
+                return true;
+            }
+            let mut pid: u32 = 0;
+            past_own && GetWindowThreadProcessId(h, &mut pid) != 0 && pid == me
+        };
+        let holds = |h: HWND| {
+            if IsWindowVisible(h) == 0 || IsWindowEnabled(h) == 0 || (GetWindowLongW(h, GWL_EXSTYLE) as u32) & WS_EX_TRANSPARENT != 0 {
+                return false;
+            }
+            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            GetWindowRect(h, &mut r) != 0 && x >= r.left && x < r.right && y >= r.top && y < r.bottom
+        };
         let desktop = GetDesktopWindow();
         let mut hwnd: HWND = ChildWindowFromPointEx(desktop, POINT { x, y }, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT);
         let mut guard = 0;
-        while !hwnd.is_null() && hwnd != desktop {
-            let mut cloaked: u32 = 0;
-            let hr = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, &mut cloaked as *mut u32 as *mut core::ffi::c_void, 4);
-            if hr != 0 || cloaked == 0 {
-                break;
-            }
-            guard += 1;
-            hwnd = GetWindow(hwnd, GW_HWNDNEXT);
-            if guard > 32 || hwnd.is_null() {
-                return 0;
+        while !hwnd.is_null() && hwnd != desktop && skip(hwnd) {
+            loop {
+                guard += 1;
+                hwnd = GetWindow(hwnd, GW_HWNDNEXT);
+                if guard > 512 || hwnd.is_null() {
+                    return 0;
+                }
+                if holds(hwnd) {
+                    break;
+                }
             }
         }
-        if hwnd == desktop { 0 } else { hwnd as isize }
+        if hwnd.is_null() || hwnd == desktop { 0 } else { hwnd as isize }
     }
 }
 
-/// The kind of thing at a physical point of the screen.
+/// The kind of thing at a physical point of the screen; Peak's own windows are looked through (ADR-0199).
 pub fn ground_of_point(x: i32, y: i32) -> Ground {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId};
-    let h = hit_window(x, y);
+    let h = hit_window_past(x, y, true);
     if h == 0 {
         return Ground::Desktop; // the desktop window itself: nothing in front of the wallpaper
     }
@@ -182,8 +213,8 @@ pub fn ground_of_point(x: i32, y: i32) -> Ground {
     }
 }
 
-/// An opaque number for the ordinary window at a point (0 when it is the desktop, the taskbar, Peak's own window or
-/// nothing). It says only "the same window as before?"; nothing about the window is read, and the page keeps it just to
+/// An opaque number for the ordinary window at a point (0 when it is the desktop, the taskbar or nothing; Peak's own window is
+/// looked through). It says only "the same window as before?"; nothing about the window is read, and the page keeps it just to
 /// compare it with the next one.
 pub fn window_id_at(x: i32, y: i32) -> u64 {
     match ground_of_point(x, y) {
@@ -191,7 +222,7 @@ pub fn window_id_at(x: i32, y: i32) -> u64 {
             use windows_sys::Win32::Foundation::HWND;
             use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor};
             // SAFETY: a plain query with a handle the system gave us.
-            unsafe { GetAncestor(hit_window(x, y) as HWND, GA_ROOT) as usize as u64 }
+            unsafe { GetAncestor(hit_window_past(x, y, true) as HWND, GA_ROOT) as usize as u64 }
         }
         _ => 0,
     }
