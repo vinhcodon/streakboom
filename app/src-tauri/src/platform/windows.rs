@@ -113,6 +113,11 @@ pub fn precise_sleep(ms: u64) {
     });
 }
 
+/// The system handle (the HWND) of one of the program's own windows, as the number the functions below take; None if Tauri cannot give it.
+pub fn own_handle(win: &WebviewWindow) -> Option<isize> {
+    win.hwnd().ok().map(|h| h.0 as isize)
+}
+
 /// Show a window without making it the active one (`SW_SHOWNOACTIVATE`), so that Peak reappearing by itself never takes
 /// the keyboard focus. If the call fails, it is an ordinary `show`.
 pub fn show_without_activating(win: &WebviewWindow) {
@@ -124,6 +129,17 @@ pub fn show_without_activating(win: &WebviewWindow) {
     }
     let _ = win.show();
 }
+
+/// Nothing on Windows: an always-on-top window already shows over full-screen programs (ADR-0200 is the Mac's).
+pub fn join_full_screen(_win: &WebviewWindow) {}
+
+/// Never on Windows: over a full-screen program Peak stays, still and quiet (busy); the Mac's rule is ADR-0200.
+pub fn stand_aside() -> bool {
+    false
+}
+
+/// Nothing on Windows (see `stand_aside`).
+pub fn set_seen(_win: &WebviewWindow, _seen: bool) {}
 
 // ---------------------------------------------------------------- what is under and over the cat (moved from ground.rs)
 
@@ -346,4 +362,9 @@ pub fn set_capture_exclusion(hwnds: &[isize], exclude: bool) -> Option<u32> {
         }
     }
     first_error
+}
+
+/// The permission for the picture (ADR-0196): Windows asks for none, so always "yes".
+pub fn picture_access(_ask: bool) -> &'static str {
+    "yes"
 }

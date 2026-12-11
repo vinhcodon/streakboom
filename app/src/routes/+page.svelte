@@ -108,7 +108,7 @@
     type Settings,
   } from "$lib/state";
   import type { FunnelEvent } from "$lib/telemetry";
-  import { UI, type ErrKind } from "$lib/ui";
+  import { UI, forSystem, onMac, type ErrKind } from "$lib/ui";
   import { LEAVE_MIN_ROOM_PX, LEAVE_PX, NEAR_PX, SLEEP_CROWD_MS, decideFocus, initialFocus, wakesToMakeWay, type FocusOut } from "$lib/focus";
   import { glideOut, rampIn, takeSteps } from "$lib/gait";
   import { CLIMB_PX_PER_S, HOP_MAX_PX, WALK_TO_WALL_PX_PER_S, chainAt, planCrawl, planFall, planHop, splitHop, totalMs, type Flight } from "$lib/hop";
@@ -116,7 +116,7 @@
   import { NOTICE, wordsAtMs, type Beat } from "$lib/beats";
   import { chooseBeat, moodBeat } from "$lib/choose";
   import { endReaction, mayReact, newGate, startReaction } from "$lib/reactions";
-  import { desktopShare, ledges, summary, type GroundKind, type GroundMap } from "$lib/groundmap";
+  import { desktopShare, firstHit, idAtPoint, ledges, summary, type GroundKind, type GroundMap } from "$lib/groundmap";
   import { surfacesBelow, surfaces, wallFor, type Wall } from "$lib/terrain";
   import { clipReply, nfc } from "$lib/clip";
   import { analyse, edgeSpots, fuseSpots, hasRoom, reachability, standSpots, type StandSpot } from "$lib/picture";
@@ -889,7 +889,10 @@
       const pts: [number, number][] = [];
       for (let y = Math.round(top - cellH * 0.5); y <= Math.round(top + cellH * 0.5); y += 4) pts.push([colX, y]); // the real edge is between the centres of the two cells
       const kinds = await invoke<string[]>("ground_at", { points: pts });
-      const hit = kinds.findIndex((k) => k === "app" || k === "foreground");
+      // the window of the ledge: where it begins is the edge, even when another window (not the desktop) is above it
+      const target = map.ids?.[row * map.cols + col] ?? 0;
+      const ids = target ? await invoke<number[]>("ground_ids_at", { points: pts }).catch(() => null) : null;
+      const hit = firstHit(kinds, ids, target);
       note(`edge at ${pts[Math.max(0, hit)][1]} (the cell said ${Math.round(top)})`);
       return hit > 0 ? pts[hit][1] : Math.round(top);
     } catch {
@@ -1415,7 +1418,10 @@
       if (wall.dir === 1) for (let x = Math.round(wall.x - cellW * 0.5); x <= Math.round(wall.x + cellW * 0.75); x += 4) pts.push([x, y]);
       else for (let x = Math.round(wall.x + cellW * 0.5); x >= Math.round(wall.x - cellW * 0.75); x -= 4) pts.push([x, y]);
       const kinds = await invoke<string[]>("ground_at", { points: pts });
-      const hit = kinds.findIndex((k) => k === "app" || k === "foreground");
+      // the window climbed: just inside the wall, under its top edge (another window beside it is not the wall)
+      const target = idAtPoint(map, wall.x + wall.dir * cellW * 0.5, y);
+      const ids = target ? await invoke<number[]>("ground_ids_at", { points: pts }).catch(() => null) : null;
+      const hit = firstHit(kinds, ids, target);
       note(`wall at ${hit >= 0 ? pts[hit][0] : "?"} (the cell said ${wall.x})`);
       return hit >= 0 ? pts[hit][0] : wall.x;
     } catch {
@@ -3247,7 +3253,7 @@
     if (panel === "dailyconsent") {
       return { kind: "consent", text: ui.dailyConsentText, note: ui.consentNote, yes: ui.consentYes, no: ui.consentNo };
     }
-    if (panel === "choice") return { kind: "choice", id: "startup", text: ui.startupAsk, yes: ui.startupYes, later: ui.startupLater };
+    if (panel === "choice") return { kind: "choice", id: "startup", text: ui.startupAsk, yes: forSystem(ui.startupYes, onMac()), later: ui.startupLater };
     if (panel === "ask") return { kind: "ask", text: ui.askText, yes: ui.askYes, later: ui.askLater };
     if (panel === "update") {
       return { kind: "update", text: ui.updateText.replace("{v}", updateVersion), yes: ui.updateYes, later: ui.updateLater };

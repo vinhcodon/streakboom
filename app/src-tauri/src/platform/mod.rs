@@ -11,12 +11,18 @@
 //! - `timer_period(begin)`: ask for a finer system timer while a flight runs, and give it back.
 //! - `pointer_pos() -> Option<(i32, i32)>`, `window_rect_of(hwnd) -> Option<(i32, i32, i32, i32)>`: the pointer's position, and the rectangle of one of the program's own visible windows; read by the fine sampler near Peak (ADR-0135, a test build only for now).
 //! - `precise_sleep(ms)`: sleep with a timer of the calling thread that keeps a short period (8 ms) without a finer system timer for the whole program.
+//! - `own_handle(window) -> Option<isize>`: the system handle of one of the program's own windows, as the number `cover_at`, `raise_own`,
+//!   `window_rect_of` and `set_capture_exclusion` take; None where there is none (the stubs).
 //! - `show_without_activating(window)`: show a window without taking the keyboard focus.
+//! - `join_full_screen(window)`, `stand_aside() -> bool`, `set_seen(window, seen)`: the Mac shows Peak in a full-screen program's Space,
+//!   and hides it by its opacity while a full-screen program keeps the display awake (a film, a presentation; ADR-0200); nothing on Windows.
 //! - `ground_of_point(x, y) -> Ground`: the **kind** of thing at a physical point (the desktop, the taskbar, a window, the window in front, Peak itself), never what it is.
 //! - `window_id_at(x, y) -> u64`, `window_holds(id, x, y) -> bool`: an opaque number for the ordinary window at a point, and whether it is still there.
 //! - `cover_at(own, x, y) -> bool`, `raise_own(own)`: a window that sits over Peak and cannot be raised over, and raising Peak to the top of its layer.
 //! - `capture_gray_with(x, y, w, h, gw, gh, include_layered) -> Option<Vec<u8>>`: a grey picture of a rectangle of the screen reduced to `gw` by `gh`; None on any failure.
 //! - `set_capture_exclusion(windows, exclude) -> Option<u32>`: leave Peak's own windows out of a capture, for the instant of it; `Some(error)` when the platform refuses.
+//! - `picture_access(ask) -> "yes" | "no" | "asked" | "old"`: the permission for the picture, asked only when `ask` (the person turned the
+//!   Settings switch on, ADR-0196); Windows needs none ("yes"), macOS 13 has no picture ("old").
 //!
 //! A change here that touches what the program reads from the system is a decision (the privacy contract, ADR-0031); the privacy tests read
 //! these files as well as `picture.rs`.
@@ -56,6 +62,16 @@ mod tests {
         let other = pub_fns(include_str!("macos.rs"));
         assert!(win.len() >= 15, "the contract has at least fifteen functions: {win:?}");
         assert_eq!(win, other, "windows.rs and macos.rs must have the same pub fn names");
+    }
+
+    /// The Mac answers the two senses of activity (M2): an idle time, and a button reading that is either up or down.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mac_reads_the_idle_time_and_the_button() {
+        let idle = super::last_input_idle_ms();
+        assert!(idle.is_some(), "the idle time of the hardware state is always readable on macOS");
+        let b = super::primary_button_raw();
+        assert!(b == 0 || b == i16::MIN, "the button is up (0) or down (negative): {b}");
     }
 
     #[cfg(windows)]

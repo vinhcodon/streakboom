@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { desktopShare, kindAt, ledges, summary, type GroundKind, type GroundMap } from "./groundmap.ts";
+import { desktopShare, firstHit, idAtPoint, kindAt, ledges, summary, type GroundKind, type GroundMap } from "./groundmap.ts";
 
 const D: GroundKind = "desktop";
 const A: GroundKind = "app";
@@ -34,4 +34,21 @@ test("cells outside the map are unknown and the summary holds only counts", () =
   assert.equal(kindAt(m, 4, 0), null);
   assert.equal(kindAt(m, 2, 0), F);
   assert.equal(summary(m), "4x3: desktop 8, taskbar 1, window 1, in front 1, other 1");
+});
+
+test("the real edge of a window is where that window begins, even under another window (the Mac, M2)", () => {
+  // probe points from above the edge down: a window behind (7), then the ledge's own window (3)
+  const kinds = ["app", "app", "foreground", "foreground"];
+  assert.equal(firstHit(kinds, [7, 7, 3, 3], 3), 2, "by the window's number");
+  assert.equal(firstHit(kinds, null, 3), 0, "without numbers: the first window, as before");
+  assert.equal(firstHit(["desktop", "app"], [0, 3], 0), 1, "no known window: the first window");
+  assert.equal(firstHit(kinds, [7, 7, 7, 7], 3), 0, "the window is not on the line: the first window");
+});
+
+test("the window number of the cell under a point", () => {
+  const m: GroundMap = { x: 0, y: 100, w: 400, h: 300, cols: 4, rows: 3, cells: Array(12).fill("app"), ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] };
+  assert.equal(idAtPoint(m, 150, 150), 2);
+  assert.equal(idAtPoint(m, 399, 399), 12);
+  assert.equal(idAtPoint(m, 50, 50), 0, "outside the map");
+  assert.equal(idAtPoint({ ...m, ids: undefined }, 150, 150), 0);
 });
