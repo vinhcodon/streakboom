@@ -36,7 +36,12 @@ pub(crate) fn full_screen(wins: &[Win], screen: (f64, f64, f64, f64), dock_shown
     let (sx, sy, sw, sh) = screen;
     let near = |a: f64, b: f64| (a - b).abs() < 1.0;
     let under_notch = |w: &Win| sw > 0.0 && near(w.x, sx) && near(w.w, sw) && w.y >= sy && w.y - sy < NOTCH_MAX && near(w.y + w.h, sy + sh);
-    wins.iter().any(|w| !w.own && w.layer == 0 && (fills(w, screen) || (!dock_shown && under_notch(w))))
+    // a presentation in a window of its own above the ordinary layer (Keynote's slideshow, seen on 2026-12-12: layer 9, 1468 by 922
+    // under the notch of a 1470 by 956 display): nearly the whole display, below the system bars' layers
+    let presenting = |w: &Win| {
+        sw > 0.0 && (1..=19).contains(&w.layer) && w.x - sx <= 4.0 && w.w >= sw - 4.0 && w.y >= sy && w.y - sy < NOTCH_MAX && w.y + w.h >= sy + sh - 4.0
+    };
+    wins.iter().any(|w| !w.own && ((w.layer == 0 && (fills(w, screen) || (!dock_shown && under_notch(w)))) || presenting(w)))
 }
 
 /// macOS: whether the left button is down now (`CGEventSourceButtonState` of the hardware state), in the form of `GetAsyncKeyState`
@@ -680,6 +685,15 @@ mod tests {
         assert!(!full_screen(&[w(3, false, 0, 0.0, 33.0, 1200.0, 923.0)], screen, false), "and the whole width");
         assert!(!full_screen(&[w(3, false, 0, 0.0, 120.0, 1470.0, 836.0)], screen, false), "and begin just under the top");
         assert!(!full_screen(&[w(9, true, 0, 0.0, 33.0, 1470.0, 923.0)], screen, false), "Peak's own window");
+    }
+
+    #[test]
+    fn a_slideshow_window_above_the_ordinary_layer_is_a_presentation() {
+        let screen = (0.0, 0.0, 1470.0, 956.0);
+        assert!(full_screen(&[w(3, false, 9, 1.0, 33.0, 1468.0, 922.0)], screen, true), "Keynote's slideshow, seen on 2026-12-12");
+        assert!(!full_screen(&[w(3, false, 9, 200.0, 200.0, 600.0, 400.0)], screen, true), "a small floating window");
+        assert!(!full_screen(&[w(3, false, 20, 0.0, 0.0, 1470.0, 956.0)], screen, true), "the Dock's layer");
+        assert!(!full_screen(&[w(3, true, 9, 1.0, 33.0, 1468.0, 922.0)], screen, true), "Peak's own window");
     }
 
     #[test]

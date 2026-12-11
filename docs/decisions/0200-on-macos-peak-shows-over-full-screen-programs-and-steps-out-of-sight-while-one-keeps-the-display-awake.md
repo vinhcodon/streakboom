@@ -9,7 +9,7 @@ Since ADR-0197 point 5 Peak was absent from the Space of a full-screen program o
 
 ## Decision
 1. **Peak and its bubble show in a full-screen program's Space** (`NSWindowCollectionBehaviorFullScreenAuxiliary`, added to the main window and to the bubble). There Peak is busy (the macOS busy rule, which since 2026-12-12 also sees full screen under a notch), so it stays still and quiet as on Windows.
-2. **Peak steps out of sight while a full-screen program keeps the display awake.** "Keeps the display awake" is the system-wide count of `PreventUserIdleDisplaySleep` power assertions (`IOPMCopyAssertionsStatus`) above zero: films, presentations, calls and games usually hold one. **One number is read; no program is named.** "Full screen" is the busy rule's (`full_screen`).
+2. **Peak steps out of sight while a full-screen program keeps the display awake.** "Keeps the display awake" is the system-wide count of `PreventUserIdleDisplaySleep` power assertions (`IOPMCopyAssertionsStatus`) above zero: films, presentations, calls and games usually hold one. **One number is read; no program is named.** "Full screen" is the busy rule's (`full_screen`), which since the same day also counts a presentation in a window of its own above the ordinary layer (Keynote's slideshow: layer 9, nearly the whole display under the notch).
 3. **Out of sight is an opacity of 0** on the main window and the bubble, and the hit-test keeps Peak click-through meanwhile. Nothing else changes (its place, its state, the menu's Show / Hide). It comes back when either condition ends; the check runs with the busy reading, once a second.
 4. **Windows is unchanged:** the three new platform functions do nothing there.
 
