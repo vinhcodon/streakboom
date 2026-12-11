@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0200](0200-inviting-paws-without-at-paws-and-the-box-stays-after-paws-leaves.md) | Paws is invited without `@paws` (a tray item, a typed phrase, one intro line, one path); the box stays after Paws leaves until the person closes it, and the 20 s fade stops once a visit has started; amends ADR-0164 points 3 to 6 and 9, ADR-0165, ADR-0167 | accepted as the direction, nothing built | 2026-12-12 |
 | [0199](0199-the-speaker-name-tag-shows-only-while-paws-is-in-the-room.md) | Peak alone is the regular version: the name tag, the talk log and the send queue only while Paws is in the room | accepted for the duo experiment (amended 2026-12-12) | 2026-12-12 |
 | [0167](0167-returned-text-over-the-limit-closing-while-composing-a-repeated-invitation-and-the-shortcut-with-peak-hidden.md) | Returned text over the limit stays whole in the draft; closing while composing ends the visit and hides after; a repeated bare invitation is an ordinary message; the shortcut shows a hidden Peak (not built; amends 0166; the contract and the task split T0a to T6 approved) |
 | [0166](0166-a-visits-context-quiet-activity-composition-failed-entry-and-outside-events-and-the-corrected-history-rule.md) | In a group visit: same-turn hearing as in #18, unsent text back to the draft under Quiet or a failed entry, activity reverses only an automatic fade, no change of surface while composing, outside events (not built; amends 0165) |
