@@ -71,6 +71,13 @@ export class Deliveries {
 // ---------------------------------------------------------------- the page's presentation of a line, and Peak's solo lines (T2b, Codex's return R1)
 
 
+/** The name tag over a bubble (ADR-0199): only while Paws is in the room, so that two speakers can be told apart; Peak alone has none, as in the regular
+ *  version. Paws' own line always keeps its tag. */
+export function speakerTag(pet: string, pawsInRoom: boolean): "peak" | "paws" | null {
+  if (pet === "paws") return "paws";
+  return pet === "peak" && pawsInRoom ? "peak" : null;
+}
+
 /** What showing a line needs from the program (the page passes its native calls and its state). */
 export interface Placement {
   /** The chat box is showing (the line is then its row, not a bubble). */

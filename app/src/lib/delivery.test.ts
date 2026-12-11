@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Deliveries, placeLine, readBeat, sayAlone, soloLineText, type Placement, type SoloStage } from "./delivery.ts";
+import { Deliveries, placeLine, readBeat, sayAlone, soloLineText, speakerTag, type Placement, type SoloStage } from "./delivery.ts";
 import { stripTypeScriptTypes } from "node:module";
 import { presentAfterPlacing } from "./conversation.ts";
 import { SendQueue } from "./send-queue.ts";
@@ -601,4 +601,19 @@ test("R1 on the page's own code: soloSay, sayAs and cancelTalk as written in +pa
     if (how === "control") assert.ok(events.includes("SHOW old A"), `the control shows (${events.join(" | ")})`);
     else assert.ok(!events.includes("SHOW old A"), `${how}: never shown (${events.join(" | ")})`);
   }
+});
+
+// ADR-0199: the speaker's name tag shows only while Paws is in the room
+test("speakerTag: Peak alone has no tag, Peak with Paws in the room has one, Paws' own line keeps it", () => {
+  assert.equal(speakerTag("peak", false), null, "solo: no tag, as in the regular version");
+  assert.equal(speakerTag("peak", true), "peak", "a line while Paws is present");
+  assert.equal(speakerTag("paws", true), "paws");
+  assert.equal(speakerTag("paws", false), "paws", "Paws' line keeps its tag whatever the presence read says");
+  assert.equal(speakerTag("someone", true), null, "an unknown pet gets none");
+});
+
+test("the page places a line with speakerTag and the Paws-out state, and no other path sets the tag", () => {
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
+  assert.ok(src.includes("bubbleWho = speakerTag(pet, pawsOutNow);"), "the placement's show callback uses the helper");
+  assert.ok(!src.includes("bubbleWho = pet"), "the pet is never copied into the tag directly");
 });

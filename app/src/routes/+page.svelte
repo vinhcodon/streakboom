@@ -18,7 +18,7 @@
   import { parseCallMe } from "$lib/callme";
   import { Presenter } from "$lib/presentation";
   import { SendQueue } from "$lib/send-queue";
-  import { Deliveries, placeLine, readBeat, sayAlone, soloLineText, type Placement, type SoloStage } from "$lib/delivery";
+  import { Deliveries, placeLine, readBeat, sayAlone, soloLineText, speakerTag, type Placement, type SoloStage } from "$lib/delivery";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
   import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
@@ -2696,7 +2696,7 @@
     bubbleTo: (pet, ms) => invoke<boolean>("duo_bubble_to", { pet, ms }),
     quiet: () => quiet,
     away: () => away,
-    show: (pet, text) => { showBubble(text); bubbleWho = pet as PetId; },
+    show: (pet, text) => { showBubble(text); bubbleWho = speakerTag(pet, pawsOutNow); }, // ADR-0199: no tag for Peak alone
     log: (line) => void invoke("duo_log", { line }).catch(() => {}),
   };
   function enqueueLine(l: Line) {
