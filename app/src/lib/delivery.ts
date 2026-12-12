@@ -184,3 +184,19 @@ export function restoreDraft(draft: string, given: string): string {
   const d = draft.trim();
   return d ? given + " " + d : given;
 }
+
+/** Several refused messages given back at once: in the order they were sent, in front of anything typed since. */
+export function restoreDrafts(draft: string, given: string[]): string {
+  return given.concat(draft.trim() ? [draft.trim()] : []).join(" ");
+}
+
+/** What the bubble does with a view's give-back list: every item not yet applied, once, in order, after the texts already given back and in front of whatever
+ *  was typed since. Applying a superseded snapshot, or the same one twice, changes nothing more. `given` is the text given back so far (empty at first).
+ *  Returns null when there is nothing new. */
+export function applyGiveBack(last: number, draft: string, given: string, items: { n: number; text: string }[] | undefined): { last: number; draft: string; given: string } | null {
+  const fresh = (items ?? []).filter((x) => x.n > last).sort((a, b) => a.n - b.n);
+  if (fresh.length === 0) return null;
+  const rest = given && draft.startsWith(given) ? draft.slice(given.length).trim() : draft.trim();
+  const nextGiven = [given.trim(), ...fresh.map((x) => x.text)].filter(Boolean).join(" ");
+  return { last: fresh[fresh.length - 1].n, given: nextGiven, draft: rest ? nextGiven + " " + rest : nextGiven };
+}

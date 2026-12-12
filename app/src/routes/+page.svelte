@@ -3294,7 +3294,7 @@
     if (soloGate.isHeld()) {
       // one at a time: the first send is not yet settled (its presence read or its turn); the bubble does not take a second message while Peak thinks (ADR-0199)
       void invoke("duo_log", { line: "solo: a second message while the first is being handled is not taken" }).catch(() => {});
-      soloGiveBack = { text, n: ++soloGiveBackN }; // the bubble cleared its draft at the send: the text goes back into it
+      soloGiveBack = [...(soloGiveBack ?? []), { n: ++soloGiveBackN, text }]; // the bubble cleared its draft at each send: every refused text goes back into it, none replaces another
       return;
     }
     if (soloAsStable() && soloGate.reserve()) {
@@ -3319,7 +3319,7 @@
     sendViaQueue(text, mid, at);
   }
   const soloGate = new SoloGate();
-  let soloGiveBack = $state<{ text: string; n: number } | undefined>(undefined);
+  let soloGiveBack = $state<{ n: number; text: string }[] | undefined>(undefined);
   let soloGiveBackN = 0;
   function sendViaQueue(text: string, mid?: string, at?: number) {
     // one send, one dispatch (row 13): a repeat of a sent mid is dropped, also after its visit ended; a send made before the end is given back, not sent (R1)

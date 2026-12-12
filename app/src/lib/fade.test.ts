@@ -240,7 +240,18 @@ test("Codex re-review of #28 point 1: after an existing reply the reservation sh
   pg.sendChat("first");
   assert.equal(pg.phase(), "thinking", "from the reply phase too: the busy view is set before the presence read returns");
   pg.sendChat("second draft"); // a submit emitted before the busy view reached the bubble
-  assert.deepEqual(pg.giveBack(), { text: "second draft", n: 1 }, "the refused text is handed back to the bubble");
+  assert.deepEqual(pg.giveBack(), [{ n: 1, text: "second draft" }], "the refused text is handed back to the bubble");
   pg.g.presence.open(); await flush(); pg.g.command.open(false); await flush(); pg.g.charge.open(true); await flush();
   assert.deepEqual(pg.log.filter((l: string) => l.startsWith("note: ")), ["note: first"], "only the first was handled");
+});
+
+test("Codex fix3 on #28, the page: two submits refused before the busy view arrives are both kept in the give-back list, in order", async () => {
+  const pg = pageDispatch("chat", "reply");
+  pg.sendChat("first");
+  pg.sendChat("second"); pg.sendChat("third"); // held presence read: both reach the page before the bubble applies the busy view
+  assert.deepEqual(pg.giveBack(), [{ n: 1, text: "second" }, { n: 2, text: "third" }], "no refused text replaces another");
+  pg.g.presence.open(); await flush(); pg.g.command.open(false); await flush(); pg.g.charge.open(true); await flush();
+  assert.deepEqual(pg.log.filter((l: string) => l.startsWith("note: ")), ["note: first"], "the one-send gate still holds");
+  pg.sendChat("fourth"); // a new accepted send clears the list (no stale draft later)
+  assert.equal(pg.giveBack(), undefined, "cleared when the next send is accepted");
 });

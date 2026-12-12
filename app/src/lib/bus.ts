@@ -23,7 +23,7 @@ export type BubbleView =
       thinking: string; // text shown next to the dots
       slow: string; // extra hint when the answer takes long ("" = none)
       log?: { who: "person" | "peak" | "paws"; text: string }[]; // the talk so far, a name for each speaker (duo prototype, ADR-0141)
-      giveBack?: { text: string; n: number }; // a message the page refused (a second one sent before the busy view arrived): put back in the draft once per n
+      giveBack?: { n: number; text: string }[]; // the messages the page refused (more than one can be sent before the busy view arrives), all of them, numbered in order: the bubble puts back each n once, so a superseded view cannot drop one
       duo?: boolean; // the experiment is on: Enter confirms a word being composed before it sends (row 32, ADR-0175); absent with it off
     }
   | { kind: "ask"; text: string; yes: string; later: string }

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Deliveries, SoloGate, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, viewIsCurrent, restoreDraft, type Placement, type SoloStage } from "./delivery.ts";
+import { Deliveries, SoloGate, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, viewIsCurrent, restoreDraft, applyGiveBack, type Placement, type SoloStage } from "./delivery.ts";
 import { stripTypeScriptTypes } from "node:module";
 import { presentAfterPlacing } from "./conversation.ts";
 import { SendQueue } from "./send-queue.ts";
@@ -712,5 +712,19 @@ test("a refused message's text returns to the bubble's draft, in front of what w
   assert.equal(restoreDraft("  ", "second"), "second");
   assert.equal(restoreDraft("and more", "second"), "second and more");
   const bub = readFileSync(new URL("../routes/bubble/+page.svelte", import.meta.url), "utf8");
-  assert.ok(bub.includes("restoreDraft(draft, g.text)") && bub.includes("g.n !== lastGiveBack"), "the bubble applies a give-back once per n");
+  assert.ok(bub.includes("applyGiveBack(lastGiveBack, draft, givenBack, g)"), "the bubble applies the give-back list through the tested helper");
+});
+
+test("Codex fix3 on #28: two refused texts are both given back, once, in order, even when a view is superseded or applied twice", () => {
+  const v1 = [{ n: 1, text: "second" }];
+  const v2 = [{ n: 1, text: "second" }, { n: 2, text: "third" }];
+  // only the latest view reaches the bubble (the sender drops the superseded one)
+  assert.deepEqual(applyGiveBack(0, "", "", v2), { last: 2, given: "second third", draft: "second third" });
+  // both views reach it, in order: no duplicate, same order
+  const a = applyGiveBack(0, "", "", v1)!; const b = applyGiveBack(a.last, a.draft, a.given, v2)!;
+  assert.equal(b.draft, "second third");
+  assert.equal(applyGiveBack(2, "second third", "second third", v2), null, "the same view again changes nothing");
+  assert.equal(applyGiveBack(0, "typed", "", v2)!.draft, "second third typed", "in front of what was typed since");
+  const c = applyGiveBack(a.last, a.draft + " typed", a.given, v2)!; assert.equal(c.draft, "second third typed", "typed between the two applications stays after the given-back texts");
+  assert.equal(applyGiveBack(0, "x", "", undefined), null);
 });
