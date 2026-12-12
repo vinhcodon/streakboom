@@ -1927,13 +1927,16 @@
   }
 
   // ---------------------------------------------------------------- panels
+  function trace(l: string) { if (duoOn) void invoke("duo_log", { line: "TRACE " + l }).catch(() => {}); } // TEMPORARY (T3b1 trace)
   function openPanel(p: Exclude<Panel, null>) {
+    trace(`openPanel ${p} away=${away} was=${panel}`);
     if (away) return;
     if (pose === "walk") stopWalking();
     panel = p;
     resetMenuTimer();
   }
   function closePanel() {
+    trace(`closePanel was=${panel} from=${(new Error().stack ?? "").split("\n").slice(2, 4).map((x) => x.trim().slice(-70)).join(" <- ")}`);
     if (panel === "chat" && duoOn) void invoke("duo_bubble_to", { pet: "peak", ms: 0 }).catch(() => {}); // the bubble goes back to Peak
     panel = null;
     clearTimeout(menuTimer);
@@ -2399,11 +2402,13 @@
       await refreshPawsOut();
       if (!pawsOutNow) {
         // T2a: "call Paws" is an invitation too (ADR-0165 point 5): it enters through the entry
+        trace("typed call: entering");
         const entry = await enterChatVisit(text);
         await refreshPawsOut();
+        trace(`typed call: outcome=${entry.outcome} g=${entry.g} panel=${panel} pawsOut=${pawsOutNow}`);
         // failed, closed or committed in Quiet: entryTurn has done all of it; and a clear, a close or the end of the visit during these awaits ends the
         // committed visit before its words are sent (R3): nothing is requested
-        if (entry.outcome !== "committed" || !entries.takeHeld(entry.g)) return true; // the held words go once, and not after Quiet came meanwhile
+        if (entry.outcome !== "committed" || !entries.takeHeld(entry.g)) { trace("typed call: returns before closePanel"); return true; } // the held words go once, and not after Quiet came meanwhile
         lt("command_duo target=paws act=out ok=true (entry committed)");
         closePanel(); enter("nod");
         return true;
@@ -2693,7 +2698,7 @@
   }
   const placement: Placement = {
     boxShowing: () => invoke<boolean>("chatbox_showing"),
-    bubbleTo: (pet, ms) => invoke<boolean>("duo_bubble_to", { pet, ms }),
+    bubbleTo: (pet, ms) => { trace(`placement.bubbleTo ${pet} panel=${panel}`); return invoke<boolean>("duo_bubble_to", { pet, ms }); },
     quiet: () => quiet,
     away: () => away,
     show: (pet, text) => { showBubble(text); bubbleWho = speakerTag(pet, pawsOutNow); }, // ADR-0199: no tag for Peak alone
@@ -2770,11 +2775,13 @@
     for (const p of summons(text, outNow())) {
       if (p === "paws" && pawsMode === "chat") {
         // T2a: the invitation enters through the entry; nothing is requested before it commits (note 1), and a refused entry is terminal
+        trace("mention: entering");
         const entry = await enterChatVisit(text);
         await refreshPawsOut();
+        trace(`mention: outcome=${entry.outcome} g=${entry.g} panel=${panel} pawsOut=${pawsOutNow}`);
         // failed, closed or committed in Quiet: entryTurn has done all of it; and a clear, a close or the end of the visit during these awaits ends the
         // committed visit before its words are sent (R3): nothing is requested
-        if (entry.outcome !== "committed" || !entries.takeHeld(entry.g)) return true; // the held words go once, and not after Quiet came meanwhile
+        if (entry.outcome !== "committed" || !entries.takeHeld(entry.g)) { trace("mention: returns before closePanel"); return true; } // the held words go once, and not after Quiet came meanwhile
         lt("command_duo target=paws act=out ok=true from=mention (entry committed)");
         called.push(p);
         continue;
@@ -2791,6 +2798,7 @@
     const present = (["peak", "paws"] as PetId[]).filter((p) => out[p]);
     // ADR-0164 point 6: while a visit is open Peak's bubble stays quiet and the talk is the box's. An invitation by @mention (the typed call closes it above) left Peak's
     // chat panel open in the bubble, which then drew the talk log beside the box.
+    trace(`mention: after the calls called=${called.join(",")} pawsMode=${pawsMode} panel=${panel}`);
     if (called.includes("paws") && pawsMode === "chat") closePanel();
     if (callFailed && present.length > 0) {
       // the call changed nothing (busy): a pet that is out says so, in one line, instead of nothing (ADR-0158)
@@ -3287,6 +3295,7 @@
     const text = raw.trim();
     if (!text) return;
     if (!duoOn) { void sendChatNow(text); return; }
+    trace(`sendChat panel=${panel} pawsOut=${pawsOutNow} entryBusy=${entries.busy()} queued=${sendQueue.waiting().length} text=${text.slice(0, 12).replace(/[^@\p{L}\s]/gu, "?")}`);
     // ADR-0199: Peak alone in its bubble is as the regular version (one question, one answer; the bubble does not take a second message while Peak is
     // thinking): no queue. Paws's presence is read now, not trusted from earlier; if Paws turned out to be in the room, the message takes the queue as below.
     const soloAsStable = () => soloIsStable({ panel, pawsOut: pawsOutNow, entryBusy: entries.busy(), queued: sendQueue.waiting().length, dispatching: sendQueue.active() });
@@ -3859,6 +3868,7 @@
     if (bubbleOn) return { kind: "say", text: bubbleText, exclaim: bubbleExclaim, who: bubbleWho ?? undefined };
     return { kind: "none" };
   });
+  $effect(() => { trace(`view panel=${panel} kind=${view.kind} bubbleOn=${bubbleOn} quiet=${quiet} pawsOut=${pawsOutNow} talkLog=${talkLog.length} logShown=${view.kind === "chat" && view.log ? view.log.length : 0}`); }); // TEMPORARY (T3b1 trace)
   let lastSent = "";
   $effect(() => {
     const v = $state.snapshot(view) as BubbleView;
