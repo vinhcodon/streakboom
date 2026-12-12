@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Deliveries, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, type Placement, type SoloStage } from "./delivery.ts";
+import { Deliveries, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, viewIsCurrent, type Placement, type SoloStage } from "./delivery.ts";
 import { stripTypeScriptTypes } from "node:module";
 import { presentAfterPlacing } from "./conversation.ts";
 import { SendQueue } from "./send-queue.ts";
@@ -653,4 +653,20 @@ test("the page closes Peak's chat panel when an invitation (typed call or @menti
   const before = src.slice(Math.max(0, mention - 400), mention);
   assert.ok(before.includes("const present = "), "after the calls are made and before any line is said or any model call");
   assert.ok(src.indexOf("if (!brain) {", mention) > mention, "and before the no-brain and the model branches");
+});
+
+test("12-12: a chat view that waits for the bubble window is dropped when a newer view (a none, sent at once) has been decided", () => {
+  // the ordering rule: only the latest decided view may be delivered once its wait ends
+  assert.equal(viewIsCurrent('{"kind":"none"}', '{"kind":"chat"}'), false, "the none came later: the late chat is dropped");
+  assert.equal(viewIsCurrent('{"kind":"chat"}', '{"kind":"chat"}'), true, "still the latest: delivered");
+  // simulate: chat decided, none decided and sent at once, then the chat's wait ends
+  let latest = ""; const sent: string[] = [];
+  const decide = (v: string, waits: boolean) => { latest = v; if (!waits) sent.push(v); return () => { if (viewIsCurrent(latest, v)) sent.push(v); }; };
+  const lateChat = decide("chat", true);
+  decide("none", false);
+  lateChat();
+  assert.deepEqual(sent, ["none"], "the window ends on none");
+  // the page wires it
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
+  assert.ok(/bubble_ensure"\)\.finally\(\(\) => \{ if \(viewIsCurrent\(lastSent, s\)\) void toBubble\(v\); \}\)/.test(src), "the delayed send checks it is still the latest view");
 });

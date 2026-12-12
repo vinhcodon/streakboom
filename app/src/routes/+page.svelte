@@ -18,7 +18,7 @@
   import { parseCallMe } from "$lib/callme";
   import { Presenter } from "$lib/presentation";
   import { SendQueue } from "$lib/send-queue";
-  import { Deliveries, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, type Placement, type SoloStage } from "$lib/delivery";
+  import { Deliveries, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, viewIsCurrent, type Placement, type SoloStage } from "$lib/delivery";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
   import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
@@ -3868,7 +3868,8 @@
       if (v.kind === "none") void toBubble(v);
       // The bubble window is created on demand. If it is new, this first message is lost,
       // but it announces itself ("bubble-ready") and we re-send the view then.
-      else void invoke("bubble_ensure").finally(() => toBubble(v));
+      // a view that is no longer the latest by the time the window is ready is dropped: a newer one (a "none" goes at once) has been or will be sent
+      else void invoke("bubble_ensure").finally(() => { if (viewIsCurrent(lastSent, s)) void toBubble(v); });
     }
   });
   function resendView() {

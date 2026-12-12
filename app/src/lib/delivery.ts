@@ -152,3 +152,11 @@ export function sayAlone(d: Deliveries, s: SoloStage, line: string, user?: strin
   if (user !== undefined) s.mirror(user, line);
   return d.deliver(line, () => s.place(line, () => g === s.gen()), (ms) => s.sleep(ms)).then((r) => { s.log(`solo line ${r} (${line.length} chars)`); return r; });
 }
+
+/**
+ * A view reaches the bubble window only if it is still the latest one the page decided on. A "none" view is sent at once while any other waits for the
+ * window to exist (bubble_ensure); without this check a chat view emitted just before a "none" lands after it and the window ends on the stale chat (12-12).
+ */
+export function viewIsCurrent(latest: string, mine: string): boolean {
+  return latest === mine;
+}
