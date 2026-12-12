@@ -144,6 +144,14 @@ if (-not $Only -or $Only -eq "identity") {
   if (-not (Refuses "spike.exe" "$env:APPDATA\anything-else" "not an approved test identifier")) { $bad += "an arbitrary leaf was accepted" }
   if (-not (Refuses "spike.exe" "$env:APPDATA\com.streakboom.other" "not an approved test identifier")) { $bad += "an unknown streakboom identifier was accepted" }
   if (-not (Refuses "spike.exe" "C:\x\com.streakboom.duospike" "not directly under")) { $bad += "the test identifier outside %APPDATA% was accepted" }
+  # a junction named like the test folder (scratch only: a temp "APPDATA" with a junction inside it, never the real one)
+  $fakeRoot = Join-Path $dir "appdata"; $elsewhere = Join-Path $dir "elsewhere"; New-Item -ItemType Directory -Force $fakeRoot, $elsewhere | Out-Null
+  $jn = Join-Path $fakeRoot "com.streakboom.duospike"; if (Test-Path $jn) { (Get-Item $jn -Force).Delete() }
+  New-Item -ItemType Junction -Path $jn -Target $elsewhere | Out-Null
+  try { Assert-ExeIdentity (Join-Path $dir "spike.exe") $jn $fakeRoot; $bad += "a junction as the test data folder was accepted" } catch { if ($_.Exception.Message -notmatch "is a link") { $bad += "the junction was refused for another reason: $($_.Exception.Message)" } }
+  (Get-Item $jn -Force).Delete()
+  New-Item -ItemType Directory -Force $jn | Out-Null
+  try { Assert-ExeIdentity (Join-Path $dir "spike.exe") $jn $fakeRoot } catch { $bad += "a plain folder in the same temp root was refused: $($_.Exception.Message)" }
   # the runner calls it before the backup (and before any start); the harness calls it before the start
   $rn = Get-Content $Runner -Raw; $hn = Get-Content $Harness -Raw
   if ($rn.IndexOf("Assert-ExeIdentity") -lt 0 -or $rn.IndexOf("Assert-ExeIdentity") -gt $rn.IndexOf('Copy-Item $Data $bak')) { $bad += "the runner does not check the identity before the backup" }

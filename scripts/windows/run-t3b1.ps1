@@ -21,7 +21,7 @@ New-Item -ItemType Directory -Force $Root | Out-Null
 $bak = Join-Path $Root "backup"
 if (Test-Path $bak) { throw "a backup is already there ($bak): an earlier run was not restored; look before running again (the lock is kept)" }
 function Manifest([string]$dir) { @(Get-ChildItem $dir -Recurse -File | ForEach-Object { "{0} {1}" -f $_.FullName.Substring($dir.Length).TrimStart('\'), (Get-FileHash $_.FullName -Algorithm SHA256).Hash } | Sort-Object) }
-"runner: lease $Lease; build sha256 $(if ($Dry) { 'dry' } else { (Get-FileHash $Exe -Algorithm SHA256).Hash }); harness sha256 $((Get-FileHash $Harness -Algorithm SHA256).Hash)" | Set-Content (Join-Path $Root "runner.txt")
+"runner: lease $Lease; build sha256 $(if ($Dry) { 'dry' } else { (Get-FileHash $Exe -Algorithm SHA256).Hash }); data $Data (the approved test identifier, checked before backup and start); harness sha256 $((Get-FileHash $Harness -Algorithm SHA256).Hash)" | Set-Content (Join-Path $Root "runner.txt")
 $before = @(Manifest $Data)
 Copy-Item $Data $bak -Recurse
 if (-not (Test-Path $bak)) { New-Item -ItemType Directory -Force $bak | Out-Null }

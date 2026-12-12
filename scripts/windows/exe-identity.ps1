@@ -6,14 +6,19 @@
 #   - the exe must carry that identifier as text and must not carry com.streakboom.app.
 # It reads only the exe (never the data). The approved identifier binds the build to the one isolated test-data location.
 $script:TestIdentifiers = @("com.streakboom.duospike")
-function Assert-ExeIdentity([string]$Exe, [string]$Data) {
+function Assert-ExeIdentity([string]$Exe, [string]$Data, [string]$AppDataRoot = $env:APPDATA) { # $AppDataRoot is for the inert tests only
   $full = [System.IO.Path]::GetFullPath($Data).TrimEnd('\', '/')
   $id = Split-Path $full -Leaf
   if ($id -eq "com.streakboom.app") { throw "the data folder $Data is the installed Peak's real data: a live run never touches it. Refused, nothing was started" }
   if ($script:TestIdentifiers -notcontains $id) { throw "the data folder name '$id' is not an approved test identifier ($($script:TestIdentifiers -join ', ')): refused, nothing was started (scratch folders are for dry runs only)" }
   $parent = (Split-Path $full -Parent).TrimEnd('\', '/')
-  $appdata = [System.IO.Path]::GetFullPath($env:APPDATA).TrimEnd('\', '/')
+  $appdata = [System.IO.Path]::GetFullPath($AppDataRoot).TrimEnd('\', '/')
   if ($parent -ne $appdata) { throw "the data folder $Data is not directly under $appdata, where the test identifier's isolated data lives: refused, nothing was started" }
+  # the name alone does not bind the location: a junction or symlink named like the test folder would send the backup, the restore and the program elsewhere
+  if (Test-Path -LiteralPath $full) {
+    $item = Get-Item -LiteralPath $full -Force
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.LinkType) { throw "the data folder $Data is a link (junction or symlink) to another place: refused, nothing was started" }
+  }
   if (-not (Test-Path -LiteralPath $Exe)) { throw "no build at ${Exe}: refused" }
   $text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($Exe))
   if (-not $text.Contains($id)) { throw "the build $Exe does not carry the identifier $id of the data folder $Data (it was not built with the matching tauri config): refused, nothing was started" }
