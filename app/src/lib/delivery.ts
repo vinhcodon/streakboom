@@ -196,7 +196,9 @@ export function restoreDrafts(draft: string, given: string[]): string {
 export function applyGiveBack(last: number, draft: string, given: string, items: { n: number; text: string }[] | undefined): { last: number; draft: string; given: string } | null {
   const fresh = (items ?? []).filter((x) => x.n > last).sort((a, b) => a.n - b.n);
   if (fresh.length === 0) return null;
-  const rest = given && draft.startsWith(given) ? draft.slice(given.length).trim() : draft.trim();
-  const nextGiven = [given.trim(), ...fresh.map((x) => x.text)].filter(Boolean).join(" ");
+  // the earlier given-back text counts only while it is still the start of the draft: sent, edited or deleted text is gone and never comes back
+  const keep = given && draft.startsWith(given) ? given : "";
+  const rest = draft.slice(keep.length).trim();
+  const nextGiven = [keep.trim(), ...fresh.map((x) => x.text)].filter(Boolean).join(" ");
   return { last: fresh[fresh.length - 1].n, given: nextGiven, draft: rest ? nextGiven + " " + rest : nextGiven };
 }

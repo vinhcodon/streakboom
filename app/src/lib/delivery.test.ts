@@ -728,3 +728,23 @@ test("Codex fix3 on #28: two refused texts are both given back, once, in order, 
   const c = applyGiveBack(a.last, a.draft + " typed", a.given, v2)!; assert.equal(c.draft, "second third typed", "typed between the two applications stays after the given-back texts");
   assert.equal(applyGiveBack(0, "x", "", undefined), null);
 });
+
+test("Codex fix4 on #28: sent or deleted given-back text never comes back; only the latest refused text returns after a restore and a send", () => {
+  const items2 = [{ n: 1, text: "second" }, { n: 2, text: "third" }];
+  const first = applyGiveBack(0, "", "", items2)!;
+  assert.equal(first.draft, "second third");
+  // the restored text is sent: the bubble clears the draft and its given-back prefix; the page clears its list and a new refusal (n=3) arrives alone
+  const afterSend = applyGiveBack(first.last, "", "", [{ n: 3, text: "fourth" }])!;
+  assert.equal(afterSend.draft, "fourth", "only the latest refused text");
+  // even if the bubble had kept the prefix, a draft that no longer starts with it drops it (sent from elsewhere, edited, deleted)
+  const stale = applyGiveBack(first.last, "", first.given, [{ n: 3, text: "fourth" }])!;
+  assert.equal(stale.draft, "fourth", "a deleted or sent prefix is not resurrected");
+  const edited = applyGiveBack(first.last, "second thirdx", first.given, [{ n: 3, text: "fourth" }])!;
+  assert.equal(edited.draft, "second third fourth x", "kept while still the start of the draft");
+  const gone = applyGiveBack(first.last, "other", first.given, [{ n: 3, text: "fourth" }])!;
+  assert.equal(gone.draft, "fourth other", "the prefix is dropped when the draft no longer starts with it");
+  // the bubble clears its given-back state at its own send
+  const bub = readFileSync(new URL("../routes/bubble/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const sendFn = bub.slice(bub.indexOf("  function send() {"), bub.indexOf("  function submitInput"));
+  assert.ok(sendFn.includes('givenBack = ""'), "send() resets what was given back");
+});

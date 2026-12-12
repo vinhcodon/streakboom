@@ -114,6 +114,7 @@
     const text = draft.trim();
     if (!text || !chatReady) return;
     draft = "";
+    givenBack = ""; // what was given back has been sent: it belongs to no later batch
     reportTyping(); // the box is empty again: tell the pet window, and remember that we did
     void fromBubble({ type: "chat-send", text });
   }
