@@ -18,7 +18,7 @@
   import { parseCallMe } from "$lib/callme";
   import { Presenter } from "$lib/presentation";
   import { SendQueue } from "$lib/send-queue";
-  import { Deliveries, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, viewIsCurrent, type Placement, type SoloStage } from "$lib/delivery";
+  import { Deliveries, SoloGate, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, viewIsCurrent, type Placement, type SoloStage } from "$lib/delivery";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
   import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
@@ -3290,12 +3290,31 @@
     // ADR-0199: Peak alone in its bubble is as the regular version (one question, one answer; the bubble does not take a second message while Peak is
     // thinking): no queue. Paws's presence is read now, not trusted from earlier; if Paws turned out to be in the room, the message takes the queue as below.
     const soloAsStable = () => soloIsStable({ panel, pawsOut: pawsOutNow, entryBusy: entries.busy(), queued: sendQueue.waiting().length, dispatching: sendQueue.active() });
-    if (soloAsStable()) {
-      void refreshPawsOut().then(() => { if (soloAsStable()) return sendChatNow(text); sendViaQueue(text, mid, at); });
+    if (soloGate.isHeld()) {
+      // one at a time: the first send is not yet settled (its presence read or its turn); the bubble does not take a second message while Peak thinks (ADR-0199)
+      void invoke("duo_log", { line: "solo: a second message while the first is being handled is not taken" }).catch(() => {});
+      return;
+    }
+    if (soloAsStable() && soloGate.reserve()) {
+      // reserved before the first await, and shown as thinking at once, so a second submit can neither pass it nor be typed into the bubble
+      const marked = chatPhase === "compose";
+      if (marked) { chatUser = text; chatPhase = "thinking"; }
+      const settle = () => {
+        soloGate.release();
+        if (marked && chatPhase === "thinking" && !busy) chatPhase = "compose"; // an early return (a command, a day answer) leaves the bubble as it was
+      };
+      void refreshPawsOut()
+        .then(() => {
+          if (soloAsStable()) return sendChatNow(text);
+          if (marked && chatPhase === "thinking") chatPhase = "compose"; // Paws turned out to be in the room: the message takes the queue, in order
+          sendViaQueue(text, mid, at);
+        })
+        .finally(settle);
       return;
     }
     sendViaQueue(text, mid, at);
   }
+  const soloGate = new SoloGate();
   function sendViaQueue(text: string, mid?: string, at?: number) {
     // one send, one dispatch (row 13): a repeat of a sent mid is dropped, also after its visit ended; a send made before the end is given back, not sent (R1)
     routeBoxSend(sendGate, { text, mid, at }, {

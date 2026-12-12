@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Deliveries, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, viewIsCurrent, type Placement, type SoloStage } from "./delivery.ts";
+import { Deliveries, SoloGate, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, viewIsCurrent, type Placement, type SoloStage } from "./delivery.ts";
 import { stripTypeScriptTypes } from "node:module";
 import { presentAfterPlacing } from "./conversation.ts";
 import { SendQueue } from "./send-queue.ts";
@@ -639,7 +639,7 @@ test("bubbleLog: the talk log only while Paws is in the room", () => {
 test("the page uses the helpers: the solo bubble takes no queue and no log, and Paws is read again before the decision", () => {
   const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
   assert.ok(src.includes("log: bubbleLog(pawsOutNow, talkLog),"), "the bubble's log goes through bubbleLog");
-  assert.ok(src.includes("void refreshPawsOut().then(() => { if (soloAsStable()) return sendChatNow(text); sendViaQueue(text, mid, at); });"), "read again, then solo or the queue");
+  assert.ok(src.includes("void refreshPawsOut()") && src.includes("if (soloAsStable()) return sendChatNow(text);") && src.includes("sendViaQueue(text, mid, at);"), "read again, then solo or the queue");
   assert.ok(src.includes("soloIsStable({ panel, pawsOut: pawsOutNow, entryBusy: entries.busy(), queued: sendQueue.waiting().length, dispatching: sendQueue.active() })"));
 });
 
@@ -669,4 +669,40 @@ test("12-12: a chat view that waits for the bubble window is dropped when a newe
   // the page wires it
   const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
   assert.ok(/bubble_ensure"\)\.finally\(\(\) => \{ if \(viewIsCurrent\(lastSent, s\)\) void toBubble\(v\); \}\)/.test(src), "the delayed send checks it is still the latest view");
+});
+
+test("X1 #1: solo admission is reserved before the first await; a second submit while the first is unsettled is refused, never reordered", async () => {
+  // the page's flow with held presence reads (the reproduction: two submits, the second read resolving first)
+  const gate = new SoloGate();
+  const dispatched: string[] = [];
+  const reads: Array<() => void> = [];
+  const refresh = () => new Promise<void>((r) => reads.push(r));
+  const send = (text: string) => {
+    if (gate.isHeld()) return "refused";
+    if (gate.reserve()) { void refresh().then(() => { dispatched.push(text); }).finally(() => gate.release()); return "reserved"; }
+    return "queue";
+  };
+  assert.equal(send("first"), "reserved");
+  assert.equal(send("second"), "refused", "a second submit before the first read returns is not taken");
+  reads[1]?.(); // nothing for the second: there is no second read
+  assert.equal(reads.length, 1);
+  reads[0]();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(dispatched, ["first"], "only the first, and in order");
+  assert.equal(gate.isHeld(), false, "released once settled");
+  assert.equal(send("third"), "reserved", "the next message after the settle is taken");
+  // a handoff to the queue (Paws turned out to be in the room) releases the reservation after queuing the first, so nothing accepted is reordered
+  const g2 = new SoloGate(); assert.equal(g2.reserve(), true); assert.equal(g2.reserve(), false); g2.release(); assert.equal(g2.reserve(), true);
+});
+
+test("X1 #1: the page reserves before refreshPawsOut, shows thinking at once, refuses a second submit and releases when settled", () => {
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const i = src.indexOf("if (soloGate.isHeld()) {");
+  assert.ok(i > 0, "a held gate refuses a second message");
+  const j = src.indexOf("soloGate.reserve()", i);
+  const k = src.indexOf("void refreshPawsOut()", j);
+  assert.ok(j > i && k > j, "reserved before the presence read (the first await)");
+  assert.ok(src.slice(j, k).includes('chatPhase = "thinking"'), "the bubble shows thinking at once");
+  assert.ok(src.slice(k, k + 700).includes(".finally(settle)") && src.slice(j, k).includes("soloGate.release()"), "released when settled");
+  assert.ok(src.slice(k, k + 600).includes("sendViaQueue(text, mid, at)"), "a handoff to the queue stays in order");
 });

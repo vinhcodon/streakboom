@@ -160,3 +160,21 @@ export function sayAlone(d: Deliveries, s: SoloStage, line: string, user?: strin
 export function viewIsCurrent(latest: string, mine: string): boolean {
   return latest === mine;
 }
+
+/** Peak alone takes one message at a time, as the regular version (ADR-0199): the send is reserved synchronously, before the first await, so a second
+ *  submit made while the presence is being read or Peak thinks is refused (not reordered ahead of the first). Released when the first has settled or has
+ *  been handed to the queue. */
+export class SoloGate {
+  private held = false;
+  reserve(): boolean {
+    if (this.held) return false;
+    this.held = true;
+    return true;
+  }
+  release(): void {
+    this.held = false;
+  }
+  isHeld(): boolean {
+    return this.held;
+  }
+}

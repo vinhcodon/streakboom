@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { HOLD_ACTS_ON_FADE, HoldReporter, answerFadeDone, held, type Pending } from "./fade.ts";
 import { SendQueue } from "./send-queue.ts";
-import { soloIsStable } from "./delivery.ts";
+import { soloIsStable, SoloGate } from "./delivery.ts";
 
 const PAGE = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 function slice(from: string, to: string): string {
@@ -132,7 +132,7 @@ function gate<T = void>() { let open!: (v: T) => void; const p = new Promise<T>(
 
 /** The page's own sendChat, sendChatNow, send queue, fadePending and fade-done listener, run together with their calls stubbed: the duo with canned replies, so
  *  the dispatch goes through the presence query, the command readers (the entry is one of them), the gate and the charge, then says the canned line. */
-function pageDispatch() {
+function pageDispatch(soloPanel = "none") {
   const g = { presence: gate(), command: gate<boolean>(), charge: gate<boolean>() };
   const log: string[] = [];
   const reports: [boolean, number][] = [];
@@ -152,7 +152,7 @@ function pageDispatch() {
     return { sendChat, sendQueue, fadePending, fadeDone };`;
   const stubs: Record<string, unknown> = {
     SendQueue,
-    panel: "none", pawsOutNow: false, soloIsStable, // the box's own sends (not the bubble's chat): the queue, as these tests exercise
+    panel: soloPanel, pawsOutNow: false, soloIsStable, SoloGate, // the box's own sends (not the bubble's chat): the queue, as these tests exercise
     duoOn: true, duoFake: true, pawsMode: "chat", canChat: true, noBrain: false, quiet: false, away: false, ui: {}, duoQuota: {},
     invoke: (cmd: string, args: { line?: string; round?: number; held?: boolean }) => {
       if (cmd === "duo_log") log.push(String(args.line)); else log.push(`${cmd} ${args.round ?? ""}`.trim());
@@ -161,7 +161,7 @@ function pageDispatch() {
     refreshPawsOut: () => g.presence.p,
     outNow: () => ({ peak: true, paws: false }),
     isDuoCommand: () => false, parseCallMe: () => null, summons: () => [], parseRelay: () => null, addressees: () => ["peak"],
-    talk: { notePerson() {}, gestureFor() {} },
+    talk: { notePerson: (t: string) => { log.push(`note: ${t}`); }, gestureFor() {} },
     syncLog: () => {},
     tryDuoFromChat: () => g.command.p, tryTalkFromChat: async () => false, tryLeaveFromChat: async () => false, answerDay: () => false,
     aiGate: () => "ok", soloLineText: () => "", soloSay: () => {}, resetMenuTimer: () => {},
@@ -220,4 +220,17 @@ test("R2: with the experiment off the page does not use the queue: sendChat goes
   const chat = slice("  function sendChat(raw: string, mid?: string, at?: number) {", "\n    });\n  }");
   assert.ok(/if \(!duoOn\) \{ void sendChatNow\(text\); return; \}/.test(chat), "the old path, before any queue or report");
   assert.ok(chat.indexOf("holdReporter.report") > chat.indexOf("if (!duoOn)"), "the report is only on the experiment's path");
+});
+
+test("X1 #1 on the page's own sendChat: two submits from the solo bubble with the presence read held are handled one at a time, in order; a handoff to the queue keeps order", async () => {
+  const pg = pageDispatch("chat");
+  pg.sendChat("first");
+  pg.sendChat("second"); // while the presence read of the first is held
+  pg.g.presence.open(); await flush();
+  pg.g.command.open(false); await flush();
+  pg.g.charge.open(true); await flush();
+  const notes = pg.log.filter((l: string) => l.startsWith("note: "));
+  assert.deepEqual(notes, ["note: first"], "only the first was handled, the second was not taken (never ahead of the first)");
+  assert.ok(pg.log.some((l: string) => l.includes("second message while the first")), "the refusal is logged");
+  assert.equal(pg.sendQueue.waiting().length, 0, "and nothing is waiting in the queue");
 });
