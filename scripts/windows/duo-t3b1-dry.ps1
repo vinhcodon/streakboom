@@ -100,6 +100,30 @@ if (-not $Only -or $Only -eq "shadow") {
   }
   $script:results += $(if ($bad.Count -eq 0) { "PASS shadow (no function parameter shares a script parameter's name)" } else { "FAIL shadow: " + ($bad -join "; ") })
 }
+# KeysTo, inert (Codex review of #28, point 2): the function as written, with a fake foreground and a fake key sender; no real key can leave here
+if (-not $Only -or $Only -eq "keysto") {
+  $tokens = $null; $errs = $null; $ast = [System.Management.Automation.Language.Parser]::ParseFile($Harness, [ref]$tokens, [ref]$errs)
+  $src = ($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "KeysTo" }, $true) | Select-Object -First 1).Extent.Text
+  $bad = @()
+  $run = {
+    param([string]$text, [long]$frontH, [bool]$ours, [long]$allowedH)
+    $script:chords = 0; $script:dry = $false
+    $f = [scriptblock]::Create($text)
+    $r = & {
+      $Dry = $false; function Front { [IntPtr]$frontH }; function FrontIsOurs { $ours }; function FrontEvidence([string]$w) { }; function FrontDesc { "x" }; function Note($a, $b) { }; function VoidErr([string]$m) { throw "VOID: $m" }; function SendChord($v) { $script:chords++ }; function DryKey($k) { }
+      . $f; try { [pscustomobject]@{ ret = (KeysTo ([IntPtr]$allowedH) "t" "w" @(0x1B)); err = "" } } catch { [pscustomobject]@{ ret = $null; err = $_.Exception.Message } }
+    }
+    [pscustomobject]@{ ret = $r.ret; err = $r.err; chords = $script:chords }
+  }
+  $a = & $run $src 0 $false 0;      if ($a.chords -ne 0 -or $a.ret -ne $false) { $bad += "a zero target with a zero foreground sent $($a.chords) key(s), returned '$($a.ret)'" }
+  $a = & $run $src 55 $false 0;     if ($a.chords -ne 0) { $bad += "a zero target sent a key" }
+  $a = & $run $src 55 $false 77;    if ($a.chords -ne 0 -or $a.err -notmatch "^VOID") { $bad += "a foreign window in front: $($a.chords) key(s), '$($a.err)'" }
+  $a = & $run $src 77 $false 77;    if ($a.chords -ne 1 -or $a.ret -ne $true) { $bad += "the verified window in front did not send exactly one chord ($($a.chords))" }
+  $typing = (Get-Content $Harness -Raw)
+  if ($typing -match "\[T3\]::Chord\(@\(0x08\)\)") { $bad += "Backspace is sent raw, without the foreground check" }
+  if ($typing -notmatch 'KeysTo \$b "clear the field \(Backspace\)"') { $bad += "the typing loop does not send Backspace through KeysTo" }
+  $script:results += $(if ($bad.Count -eq 0) { "PASS keysto (zero target refused, foreign foreground VOID, verified foreground sends one chord, Backspace re-checked)" } else { "FAIL keysto: " + ($bad -join "; ") })
+}
 # the build must carry the identifier of the data folder (2026-12-10: a build made without the duospike config ran on the installed Peak's real data)
 if (-not $Only -or $Only -eq "identity") {
   . (Join-Path $here "exe-identity.ps1")
@@ -108,10 +132,24 @@ if (-not $Only -or $Only -eq "identity") {
   [System.IO.File]::WriteAllBytes((Join-Path $dir "spike.exe"), $enc.GetBytes("MZ junk com.streakboom.duospike junk"))
   [System.IO.File]::WriteAllBytes((Join-Path $dir "app.exe"), $enc.GetBytes("MZ junk com.streakboom.app junk"))
   [System.IO.File]::WriteAllBytes((Join-Path $dir "both.exe"), $enc.GetBytes("MZ com.streakboom.duospike com.streakboom.app"))
-  $spikeData = "C:\x\com.streakboom.duospike"; $realData = "C:\x\com.streakboom.app"
+  $spikeData = "$env:APPDATA\com.streakboom.duospike"; $realData = "$env:APPDATA\com.streakboom.app"
   function Refuses($exe, $data, $word) { try { Assert-ExeIdentity (Join-Path $dir $exe) $data; return $false } catch { return ($_.Exception.Message -match $word) } }
-  $ok = (-not (Refuses "spike.exe" $spikeData "x")) -and (Refuses "app.exe" $spikeData "does not carry the identifier com\.streakboom\.duospike") -and (Refuses "both.exe" $spikeData "real data") -and (Refuses "spike.exe" $realData "does not carry the identifier com\.streakboom\.app") -and (-not (Refuses "app.exe" $realData "x")) -and (-not (Refuses "app.exe" (Join-Path $dir "scratchdata") "x"))
-  $script:results += $(if ($ok) { "PASS identity (the exe must carry its data folder's identifier, and not the real one for another folder)" } else { "FAIL identity" })
+  $bad = @()
+  if (Refuses "spike.exe" $spikeData "x") { $bad += "the matching test build and test data were refused" }
+  if (-not (Refuses "app.exe" $spikeData "does not carry the identifier com\.streakboom\.duospike")) { $bad += "an app build for the test data was accepted" }
+  if (-not (Refuses "both.exe" $spikeData "real data")) { $bad += "a build carrying both identifiers was accepted" }
+  if (-not (Refuses "spike.exe" $realData "real data")) { $bad += "the real data folder was accepted (any exe)" }
+  if (-not (Refuses "app.exe" $realData "real data")) { $bad += "the real data folder with the app build was accepted" }
+  if (-not (Refuses "spike.exe" (Join-Path $dir "scratchdata") "not an approved test identifier")) { $bad += "a scratch folder was accepted in live mode" }
+  if (-not (Refuses "spike.exe" "$env:APPDATA\anything-else" "not an approved test identifier")) { $bad += "an arbitrary leaf was accepted" }
+  if (-not (Refuses "spike.exe" "$env:APPDATA\com.streakboom.other" "not an approved test identifier")) { $bad += "an unknown streakboom identifier was accepted" }
+  if (-not (Refuses "spike.exe" "C:\x\com.streakboom.duospike" "not directly under")) { $bad += "the test identifier outside %APPDATA% was accepted" }
+  # the runner calls it before the backup (and before any start); the harness calls it before the start
+  $rn = Get-Content $Runner -Raw; $hn = Get-Content $Harness -Raw
+  if ($rn.IndexOf("Assert-ExeIdentity") -lt 0 -or $rn.IndexOf("Assert-ExeIdentity") -gt $rn.IndexOf('Copy-Item $Data $bak')) { $bad += "the runner does not check the identity before the backup" }
+  if ($rn.IndexOf("Assert-ExeIdentity") -gt $rn.IndexOf('New-Item -ItemType Directory -Force $Data')) { $bad += "the runner creates the data folder before checking the identity" }
+  if ($hn -notmatch "Assert-ExeIdentity") { $bad += "the harness does not check the identity" }
+  $script:results += $(if ($bad.Count -eq 0) { "PASS identity (live mode is fail-closed: only the approved test identifier under %APPDATA%, the exe must carry it and not the real one; refused before backup and start)" } else { "FAIL identity: " + ($bad -join "; ") })
 }
 # -Cases as a list (the form that failed on 2026-12-10 with "Cannot convert value to type System.String")
 if (-not $Only -or $Only -eq "runner-caselist") {

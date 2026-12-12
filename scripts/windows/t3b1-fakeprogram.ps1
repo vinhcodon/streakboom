@@ -114,6 +114,7 @@ function HandleKey([string]$k) {
   $onBubble = $script:bubble -and $script:bubble.IsVisible -and $front -eq [string](Hwnd $script:bubble)
   if ($k -eq "esc" -and $onBubble) { BubbleHide }
   elseif ($k -eq "clear" -and $onBubble) { $script:bubbleField.Text = "" }
+  elseif ($k -eq "backspace") { } # the clear already emptied the field in the stand-in
   elseif ($k -eq "hotkey") { Press "shortcut" }
   elseif ($k -like "front:*") { SetFront ([long]$k.Substring(6)) }
 }

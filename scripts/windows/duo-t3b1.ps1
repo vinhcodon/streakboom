@@ -179,10 +179,12 @@ function FrontEvidence([string]$what) {
 function SaveProgramLog { try { Copy-Item (Join-Path $Data "duo-log.txt") (Join-Path $Out "program-log.txt") -Force -ErrorAction Stop } catch { } }
 # ---------------------------------------------------------------- keys: only after reading the window in front
 function DryKey([string]$k) { [System.IO.File]::WriteAllText((Join-Path $Data "dry-key.txt"), $k, [System.Text.Encoding]::ASCII); $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path (Join-Path $Data "dry-key.txt")) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 } }
+function SendChord([uint16[]]$vks) { [void][T3]::Chord($vks) } # the one place a real key leaves the harness (the inert tests replace it)
 function KeysTo([IntPtr]$allowed, [string]$what, [string]$dryWord, [uint16[]]$vks) { # (not named $dry: PowerShell names are case-insensitive and the parameter shadowed the -Dry switch in this function and in everything it calls: the 12-10 Esc step read the dry-run front window and sent no key)
+  if ($allowed -eq [IntPtr]::Zero) { Note "INFO" "keys: $what not sent (no target window)"; return $false } # a window that vanished is a target of zero: no key, never 'zero equals the zero foreground'
   if ((Front) -ne $allowed -and -not (FrontIsOurs)) { $end = (Get-Date).AddMilliseconds(1500); while ((Get-Date) -lt $end -and (Front) -ne $allowed -and -not (FrontIsOurs)) { Start-Sleep -Milliseconds 50 } } # a focus change in progress settles; a stray window does not
   if ((Front) -ne $allowed) { if (FrontIsOurs) { return $false }; FrontEvidence $what; VoidErr ("before '$what' the window in front is neither the test's nor the program's: no key sent. In front: " + (FrontDesc)) }
-  if ($Dry) { DryKey $dryWord } else { [void][T3]::Chord($vks) }
+  if ($Dry) { DryKey $dryWord } else { SendChord $vks }
   Note "INFO" "keys: $what"; return $true
 }
 function EditOf([IntPtr]$h) { $root = [System.Windows.Automation.AutomationElement]::FromHandle($h); $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))) }
@@ -464,7 +466,7 @@ try {
       $b = Win $BUBBLE
       if ($b -eq [IntPtr]::Zero) { VoidErr "typing trial ${n}: the bubble input is gone" }
       if (-not (KeysTo $b "clear the field (Ctrl+A, Backspace)" "clear" @(0x11, 0x41))) { VoidErr "typing trial ${n}: the bubble lost the keyboard" }
-      if (-not $Dry) { [void][T3]::Chord(@(0x08)) }
+      if (-not (KeysTo $b "clear the field (Backspace)" "backspace" @(0x08))) { VoidErr "typing trial ${n}: the bubble lost the keyboard before Backspace" } # the foreground is read again for this key too
       Start-Sleep -Milliseconds 400
       if ((FieldText $b) -ne "") { VoidErr "typing trial ${n}: the field could not be cleared" }
       $t0 = NowMs; $trig = -1; $act = $null
