@@ -14,7 +14,6 @@
   type Side = "above" | "below" | "left" | "right";
 
   let view = $state<BubbleView>({ kind: "none" });
-  $effect(() => { void invoke("duo_log", { line: `TRACE bubble window renders kind=${view.kind} log=${view.kind === "chat" && view.log ? view.log.length : 0} phase=${view.kind === "chat" ? view.phase : "-"}` }).catch(() => {}); }); // TEMPORARY (T3b1 trace)
   // the bubble only gets text, so the document language is read from it: kana only occur in Japanese, and the language
   // decides which font variants the web view picks for the kanji
   $effect(() => {
