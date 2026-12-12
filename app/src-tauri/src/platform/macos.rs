@@ -158,6 +158,35 @@ pub fn join_full_screen(win: &WebviewWindow) {
     let _ = win;
 }
 
+/// macOS (ADR-0200): a shown window that is not on the Space in view (a full-screen program's Space it did not join, seen on 2026-12-12
+/// on some starts although `join_full_screen` had run) is given the behaviour again and ordered in front of its layer without taking
+/// the focus (`orderFrontRegardless`). Called once a second; nothing happens when the window is hidden or already there.
+pub fn keep_on_space(win: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let w = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            use objc2::{msg_send, runtime::AnyObject, runtime::Bool};
+            const ALL_SPACES_AND_FULL_SCREEN: usize = (1 << 0) | (1 << 8);
+            let Ok(ns) = w.ns_window() else { return };
+            // SAFETY: on the main thread, `ns` is the NSWindow of a live Tauri window; all messages are NSWindow's own.
+            unsafe {
+                let obj = &*(ns as *mut AnyObject);
+                let visible: Bool = msg_send![obj, isVisible];
+                let here: Bool = msg_send![obj, isOnActiveSpace];
+                if !visible.as_bool() || here.as_bool() {
+                    return;
+                }
+                let b: usize = msg_send![obj, collectionBehavior];
+                let _: () = msg_send![obj, setCollectionBehavior: b | ALL_SPACES_AND_FULL_SCREEN];
+                let _: () = msg_send![obj, orderFrontRegardless];
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = win;
+}
+
 /// macOS (ADR-0200): Peak steps out of sight: a full-screen program or a presentation covers the main display (`full_screen`) **and**
 /// some program keeps the display awake (a film, a presentation, a call, a game: the system-wide count of
 /// `PreventUserIdleDisplaySleep` assertions, `IOPMCopyAssertionsStatus`, one number with no program named). Over an ordinary full-screen

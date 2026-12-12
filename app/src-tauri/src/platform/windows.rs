@@ -133,6 +133,9 @@ pub fn show_without_activating(win: &WebviewWindow) {
 /// Nothing on Windows: an always-on-top window already shows over full-screen programs (ADR-0200 is the Mac's).
 pub fn join_full_screen(_win: &WebviewWindow) {}
 
+/// Nothing on Windows: a window is not tied to a Space (ADR-0200 is the Mac's).
+pub fn keep_on_space(_win: &WebviewWindow) {}
+
 /// Never on Windows: over a full-screen program Peak stays, still and quiet (busy); the Mac's rule is ADR-0200.
 pub fn stand_aside() -> bool {
     false

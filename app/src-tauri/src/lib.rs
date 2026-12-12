@@ -10,7 +10,7 @@ mod updater;
 
 use brain::{AiError, Kind, Turn};
 use layout::Area;
-use platform::{busy_now, join_full_screen, last_input_idle_ms, own_handle, pointer_pos, primary_button_raw, precise_sleep, set_seen, show_without_activating, stand_aside, timer_period, window_rect_of};
+use platform::{busy_now, join_full_screen, keep_on_space, last_input_idle_ms, own_handle, pointer_pos, primary_button_raw, precise_sleep, set_seen, show_without_activating, stand_aside, timer_period, window_rect_of};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -1283,6 +1283,9 @@ fn spawn_hit_test(app: AppHandle, win: WebviewWindow) {
                 state.focus_busy.store(busy_now(), Ordering::Relaxed);
                 busy_checked = Instant::now();
                 // macOS (ADR-0200): out of sight over a film or a presentation in full screen, back after it
+                for w in ["main", "bubble"].iter().filter_map(|l| app.get_webview_window(l)) {
+                    keep_on_space(&w); // macOS: back on the Space in view if a full-screen Space left it out
+                }
                 let aside = stand_aside();
                 if state.aside.swap(aside, Ordering::Relaxed) != aside {
                     for w in ["main", "bubble"].iter().filter_map(|l| app.get_webview_window(l)) {
