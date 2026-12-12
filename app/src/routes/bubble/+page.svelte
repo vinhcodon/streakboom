@@ -4,6 +4,7 @@
   // and the Rust side places this window next to the pet ("bubble-place"). One bubble morphs
   // between plain speech, the ask/consent cards and the chat (compose -> thinking -> answer).
   import { invoke } from "@tauri-apps/api/core";
+  import { restoreDraft } from "$lib/delivery";
   import { emitTo } from "@tauri-apps/api/event";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount, tick } from "svelte";
@@ -98,6 +99,12 @@
       }
       if (focus) input?.focus();
     });
+  });
+
+  let lastGiveBack = 0;
+  $effect(() => {
+    const g = view.kind === "chat" ? view.giveBack : undefined;
+    if (g && g.n !== lastGiveBack) { lastGiveBack = g.n; draft = restoreDraft(draft, g.text); reportTyping(); }
   });
 
   function send() {

@@ -1934,6 +1934,7 @@
     resetMenuTimer();
   }
   function closePanel() {
+    soloGiveBack = undefined; // a stale give-back must not be put into a bubble opened later
     if (panel === "chat" && duoOn) void invoke("duo_bubble_to", { pet: "peak", ms: 0 }).catch(() => {}); // the bubble goes back to Peak
     panel = null;
     clearTimeout(menuTimer);
@@ -3293,20 +3294,23 @@
     if (soloGate.isHeld()) {
       // one at a time: the first send is not yet settled (its presence read or its turn); the bubble does not take a second message while Peak thinks (ADR-0199)
       void invoke("duo_log", { line: "solo: a second message while the first is being handled is not taken" }).catch(() => {});
+      soloGiveBack = { text, n: ++soloGiveBackN }; // the bubble cleared its draft at the send: the text goes back into it
       return;
     }
     if (soloAsStable() && soloGate.reserve()) {
+      soloGiveBack = undefined;
       // reserved before the first await, and shown as thinking at once, so a second submit can neither pass it nor be typed into the bubble
-      const marked = chatPhase === "compose";
-      if (marked) { chatUser = text; chatPhase = "thinking"; }
+      const marked = chatPhase === "compose" || chatPhase === "reply"; // also after an answer: the bubble takes no second message while Peak thinks
+      const before = { user: chatUser, reply: chatReply, phase: chatPhase };
+      if (marked) { chatUser = text; chatReply = ""; chatPhase = "thinking"; }
       const settle = () => {
         soloGate.release();
-        if (marked && chatPhase === "thinking" && !busy) chatPhase = "compose"; // an early return (a command, a day answer) leaves the bubble as it was
+        if (marked && chatPhase === "thinking" && !busy) { chatPhase = before.phase; chatUser = before.user; chatReply = before.reply; } // an early return (a command, a day answer) leaves the bubble as it was
       };
       void refreshPawsOut()
         .then(() => {
           if (soloAsStable()) return sendChatNow(text);
-          if (marked && chatPhase === "thinking") chatPhase = "compose"; // Paws turned out to be in the room: the message takes the queue, in order
+          if (marked && chatPhase === "thinking") { chatPhase = before.phase; chatUser = before.user; chatReply = before.reply; } // Paws turned out to be in the room: the message takes the queue, in order
           sendViaQueue(text, mid, at);
         })
         .finally(settle);
@@ -3315,6 +3319,8 @@
     sendViaQueue(text, mid, at);
   }
   const soloGate = new SoloGate();
+  let soloGiveBack = $state<{ text: string; n: number } | undefined>(undefined);
+  let soloGiveBackN = 0;
   function sendViaQueue(text: string, mid?: string, at?: number) {
     // one send, one dispatch (row 13): a repeat of a sent mid is dropped, also after its visit ended; a send made before the end is given back, not sent (R1)
     routeBoxSend(sendGate, { text, mid, at }, {
@@ -3837,6 +3843,7 @@
         reply: chatReply,
         thinking: ui.thinking,
         slow: chatSlow ? ui.slowChat : "",
+        ...(soloGiveBack ? { giveBack: soloGiveBack } : {}),
         log: bubbleLog(pawsOutNow, talkLog), // ADR-0199: the talk log (and its name tags) only while Paws is in the room; alone, the bubble is the regular one
         ...(duoOn ? { duo: true } : {}), // row 32 (T2b, ADR-0175): the bubble's Enter waits for a composed word, with the experiment only
       };

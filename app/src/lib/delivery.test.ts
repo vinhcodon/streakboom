@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Deliveries, SoloGate, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, viewIsCurrent, type Placement, type SoloStage } from "./delivery.ts";
+import { Deliveries, SoloGate, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, viewIsCurrent, restoreDraft, type Placement, type SoloStage } from "./delivery.ts";
 import { stripTypeScriptTypes } from "node:module";
 import { presentAfterPlacing } from "./conversation.ts";
 import { SendQueue } from "./send-queue.ts";
@@ -705,4 +705,12 @@ test("X1 #1: the page reserves before refreshPawsOut, shows thinking at once, re
   assert.ok(src.slice(j, k).includes('chatPhase = "thinking"'), "the bubble shows thinking at once");
   assert.ok(src.slice(k, k + 700).includes(".finally(settle)") && src.slice(j, k).includes("soloGate.release()"), "released when settled");
   assert.ok(src.slice(k, k + 600).includes("sendViaQueue(text, mid, at)"), "a handoff to the queue stays in order");
+});
+
+test("a refused message's text returns to the bubble's draft, in front of what was typed since", () => {
+  assert.equal(restoreDraft("", "second"), "second");
+  assert.equal(restoreDraft("  ", "second"), "second");
+  assert.equal(restoreDraft("and more", "second"), "second and more");
+  const bub = readFileSync(new URL("../routes/bubble/+page.svelte", import.meta.url), "utf8");
+  assert.ok(bub.includes("restoreDraft(draft, g.text)") && bub.includes("g.n !== lastGiveBack"), "the bubble applies a give-back once per n");
 });

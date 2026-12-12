@@ -178,3 +178,9 @@ export class SoloGate {
     return this.held;
   }
 }
+
+/** The draft after a refused message is given back: the text returns in front of anything typed since, and is never lost. */
+export function restoreDraft(draft: string, given: string): string {
+  const d = draft.trim();
+  return d ? given + " " + d : given;
+}

@@ -132,7 +132,7 @@ function gate<T = void>() { let open!: (v: T) => void; const p = new Promise<T>(
 
 /** The page's own sendChat, sendChatNow, send queue, fadePending and fade-done listener, run together with their calls stubbed: the duo with canned replies, so
  *  the dispatch goes through the presence query, the command readers (the entry is one of them), the gate and the charge, then says the canned line. */
-function pageDispatch(soloPanel = "none") {
+function pageDispatch(soloPanel = "none", startPhase = "compose") {
   const g = { presence: gate(), command: gate<boolean>(), charge: gate<boolean>() };
   const log: string[] = [];
   const reports: [boolean, number][] = [];
@@ -143,15 +143,15 @@ function pageDispatch(soloPanel = "none") {
   const chatSrc = slice("  function sendChat(raw: string, mid?: string, at?: number) {", "\n    });\n  }");
   const listener = slice('cleanups.push(await win.listen<number>("chatbox-fade-done", (e) => {', "\n      }));");
   const inner = listener.slice(listener.indexOf("(e) => {") + "(e) => {".length, listener.lastIndexOf("}));"));
-  const body = `let lineChain = Promise.resolve(); let busy = false; let chainSteps = 0; let chatPhase = "compose"; let chatUser = ""; let chatReply = ""; let data = { ai: { chat: 0 } };
+  const body = `let lineChain = Promise.resolve(); let busy = false; let chainSteps = 0; let chatPhase = ${JSON.stringify(startPhase)}; let chatUser = ""; let chatReply = ${JSON.stringify(startPhase === "reply" ? "an earlier answer" : "")}; let data = { ai: { chat: 0 } };
     ${stripTypeScriptTypes(nowSrc)}
     ${stripTypeScriptTypes(queueSrc)}
     ${stripTypeScriptTypes(pendingSrc)}
     ${stripTypeScriptTypes(chatSrc)}
     const fadeDone = (round) => { const e = { payload: round }; ${stripTypeScriptTypes(inner)} };
-    return { sendChat, sendQueue, fadePending, fadeDone };`;
+    return { sendChat, sendQueue, fadePending, fadeDone, phase: () => chatPhase, giveBack: () => soloGiveBack };`;
   const stubs: Record<string, unknown> = {
-    SendQueue,
+    SendQueue, $state: (v: unknown) => v,
     panel: soloPanel, pawsOutNow: false, soloIsStable, SoloGate, // the box's own sends (not the bubble's chat): the queue, as these tests exercise
     duoOn: true, duoFake: true, pawsMode: "chat", canChat: true, noBrain: false, quiet: false, away: false, ui: {}, duoQuota: {},
     invoke: (cmd: string, args: { line?: string; round?: number; held?: boolean }) => {
@@ -233,4 +233,14 @@ test("X1 #1 on the page's own sendChat: two submits from the solo bubble with th
   assert.deepEqual(notes, ["note: first"], "only the first was handled, the second was not taken (never ahead of the first)");
   assert.ok(pg.log.some((l: string) => l.includes("second message while the first")), "the refusal is logged");
   assert.equal(pg.sendQueue.waiting().length, 0, "and nothing is waiting in the queue");
+});
+
+test("Codex re-review of #28 point 1: after an existing reply the reservation shows thinking at once, and a refused second message is given back, never lost", async () => {
+  const pg = pageDispatch("chat", "reply");
+  pg.sendChat("first");
+  assert.equal(pg.phase(), "thinking", "from the reply phase too: the busy view is set before the presence read returns");
+  pg.sendChat("second draft"); // a submit emitted before the busy view reached the bubble
+  assert.deepEqual(pg.giveBack(), { text: "second draft", n: 1 }, "the refused text is handed back to the bubble");
+  pg.g.presence.open(); await flush(); pg.g.command.open(false); await flush(); pg.g.charge.open(true); await flush();
+  assert.deepEqual(pg.log.filter((l: string) => l.startsWith("note: ")), ["note: first"], "only the first was handled");
 });
