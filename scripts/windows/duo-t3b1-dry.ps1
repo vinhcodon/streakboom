@@ -24,7 +24,7 @@ function Case([string]$name, [int]$want, [string[]]$must, [string[]]$a) {
   $bad = @($must | Where-Object { $log -notmatch $_ })
   if ($code -eq $want -and $bad.Count -eq 0) { $script:results += "PASS $name (exit $code)" } else { $script:results += "FAIL $name (exit $code, wanted $want; missing: $($bad -join ' | '))" }
 }
-Case "clean" 0 @("done: 47 passed, 0 failed", "typing: with a reply arriving 2 whole, 0 broken; without 2 whole, 0 broken", "ending: the shortcut was routed \d+ ms after the visit ended") @("-IdleFile", $idle, "-Trials", "2")
+Case "clean" 0 @("done: 47 passed, 0 failed", "typing: with a reply arriving 2 whole, 0 broken; without 2 whole, 0 broken", "ending: the shortcut was routed \d+ ms after the visit ended", "recreate-evidence: idle wait starts; old window handle [1-9]\d*", "recreate-evidence: old window seen gone \d+ ms after the idle start", "recreate-evidence: new window handle [1-9]\d* \(different from the old [1-9]", "recreate-evidence: first editable focus seen \d+ ms after the double click") @("-IdleFile", $idle, "-Trials", "2")
 Case "boxonsolo" 1 @("FAIL\s+dblclick: the box does not show") @("-IdleFile", $idle, "-Fault", "boxonsolo", "-Cases", "dblclick")
 Case "noshow" 1 @("FAIL\s+second: Peak is shown") @("-IdleFile", $idle, "-Fault", "noshow", "-Cases", "second")
 Case "stealfront" 1 @("FAIL\s+passive: the stand-in keeps the keyboard") @("-IdleFile", $idle, "-Fault", "stealfront", "-Cases", "passive")
@@ -123,6 +123,19 @@ if (-not $Only -or $Only -eq "keysto") {
   if ($typing -match "\[T3\]::Chord\(@\(0x08\)\)") { $bad += "Backspace is sent raw, without the foreground check" }
   if ($typing -notmatch 'KeysTo \$b "clear the field \(Backspace\)"') { $bad += "the typing loop does not send Backspace through KeysTo" }
   $script:results += $(if ($bad.Count -eq 0) { "PASS keysto (zero target refused, foreign foreground VOID, verified foreground sends one chord, Backspace re-checked)" } else { "FAIL keysto: " + ($bad -join "; ") })
+}
+# the logs saved before the restore: the program's log, and the bubble's own trace when the build wrote one, or a note that it did not
+if (-not $Only -or $Only -eq "savelog") {
+  $tokens = $null; $errs = $null; $ast = [System.Management.Automation.Language.Parser]::ParseFile($Harness, [ref]$tokens, [ref]$errs)
+  $src = ($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "SaveProgramLog" }, $true) | Select-Object -First 1).Extent.Text
+  $d = Join-Path $Scratch "savelog-data"; $o = Join-Path $Scratch "savelog-out"; foreach ($x in $d, $o) { if (Test-Path $x) { Remove-Item $x -Recurse -Force }; New-Item -ItemType Directory -Force $x | Out-Null }
+  Set-Content (Join-Path $d "duo-log.txt") "1797000000000 line"
+  & { param($t, $Data, $Out) . ([scriptblock]::Create($t)); SaveProgramLog } $src $d $o
+  $ok = (Test-Path (Join-Path $o "program-log.txt")) -and (Test-Path (Join-Path $o "bubble-trace.absent.txt")) -and (-not (Test-Path (Join-Path $o "bubble-trace.log")))
+  Set-Content (Join-Path $d "bubble-trace.log") "1797000000001 destroyed after idle"
+  & { param($t, $Data, $Out) . ([scriptblock]::Create($t)); SaveProgramLog } $src $d $o
+  $ok = $ok -and (Test-Path (Join-Path $o "bubble-trace.log")) -and ((Get-Content (Join-Path $o "bubble-trace.log") -Raw) -match "destroyed after idle")
+  $script:results += $(if ($ok) { "PASS savelog (program log and bubble trace are copied; an absent trace is said so)" } else { "FAIL savelog" })
 }
 # the build must carry the identifier of the data folder (2026-12-10: a build made without the duospike config ran on the installed Peak's real data)
 if (-not $Only -or $Only -eq "identity") {

@@ -154,8 +154,16 @@ function Route([long]$after, [string]$press) { $l = WaitLine $after ("^press " +
 # ---------------------------------------------------------------- windows (titles compared, never written)
 function Win([string]$title, [bool]$visible = $true) { [T3]::Find($script:progPid, $title, $visible) }
 function Shown([string]$title) { (Win $title) -ne [IntPtr]::Zero }
-function WaitShown([string]$title, [bool]$want, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { if ((Shown $title) -eq $want) { return $true }; Start-Sleep -Milliseconds 100 }; (Shown $title) -eq $want }
+function WaitShown([string]$title, [bool]$want, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { if ($title -eq $BUBBLE) { BubbleSample }; if ((Shown $title) -eq $want) { if ($title -eq $BUBBLE) { BubbleSample }; return $true }; Start-Sleep -Milliseconds 100 }; (Shown $title) -eq $want }
 $PEAK = "Streakboom"; $BUBBLE = "Streakboom bubble"; $BOX = "Streakboom chat"
+# Evidence for the recreate case (Codex's proposal on #28, 2026-12-17): the bubble window as the harness SEES it (handle and whether it is shown), with the
+# time each change was first seen. Sampling, so a change is timed to the sample, not to the instant; a change between two samples of one state is missed.
+$script:bubbleSeen = $null; $script:bubbleChanges = New-Object System.Collections.Generic.List[string]
+function BubbleSample {
+  $h = Win $BUBBLE $false; $state = if ($h -eq [IntPtr]::Zero) { "no window" } else { "hwnd {0}, {1}" -f [int64]$h, $(if (Shown $BUBBLE) { "shown" } else { "hidden" }) }
+  if ($state -ne $script:bubbleSeen) { $script:bubbleSeen = $state; $script:bubbleChanges.Add(("{0} {1}: {2}" -f (NowMs), (Get-Date -Format "HH:mm:ss.fff"), $state)) }
+}
+function Evidence([string]$text) { Note "INFO" "recreate-evidence: $text"; Add-Content -Encoding utf8 (Join-Path $Out "recreate-evidence.txt") ("{0} {1}" -f (NowMs), $text) }
 # the window in front: live, the system's; dry, the handle the stand-in program says is in front (it never takes the foreground)
 function Front { if ($Dry) { $v = (Get-Content (Join-Path $Data "dry-front.txt") -ErrorAction SilentlyContinue | Select-Object -First 1); if ($v -match '^\d+$') { [IntPtr][int64]$v } else { [IntPtr]::Zero } } else { [T3]::GetForegroundWindow() } }
 $frontFn = [Func[IntPtr]] { Front }
@@ -176,7 +184,13 @@ function FrontEvidence([string]$what) {
   Note "INFO" ("evidence ({0}): the program is {1}" -f $what, $(if ($script:proc.HasExited) { "no longer running" } else { "running" }))
   SaveProgramLog
 }
-function SaveProgramLog { try { Copy-Item (Join-Path $Data "duo-log.txt") (Join-Path $Out "program-log.txt") -Force -ErrorAction Stop } catch { } }
+function SaveProgramLog {
+  try { Copy-Item (Join-Path $Data "duo-log.txt") (Join-Path $Out "program-log.txt") -Force -ErrorAction Stop } catch { }
+  # the bubble's own trace (made, fit, hide, destroyed after idle) is written only by a Preview build or one with the terrain-overlay feature
+  $t = Join-Path $Data "bubble-trace.log"
+  if (Test-Path $t) { try { Copy-Item $t (Join-Path $Out "bubble-trace.log") -Force -ErrorAction Stop } catch { } }
+  else { Set-Content -Encoding utf8 (Join-Path $Out "bubble-trace.absent.txt") "no bubble-trace.log in the data folder: the program writes it only when overlay_allowed() (a Preview build or the terrain-overlay feature)" }
+}
 # ---------------------------------------------------------------- keys: only after reading the window in front
 function DryKey([string]$k) { [System.IO.File]::WriteAllText((Join-Path $Data "dry-key.txt"), $k, [System.Text.Encoding]::ASCII); $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path (Join-Path $Data "dry-key.txt")) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 } }
 function SendChord([uint16[]]$vks) { [void][T3]::Chord($vks) } # the one place a real key leaves the harness (the inert tests replace it)
@@ -441,11 +455,24 @@ try {
   if ($list -contains "recreate") {
     Note "CASE" "recreate: the bubble is destroyed after it stays unused, and made again by a double click"
     if (-not (WaitShown $BUBBLE $false 15000)) { [void](Cmd "press:double click"); BubbleEsc }
+    BubbleSample
+    Evidence ("bubble changes seen before the idle wait: " + ($(if ($script:bubbleChanges.Count) { ($script:bubbleChanges -join " | ") } else { "none" })))
+    $old = Win $BUBBLE $false
+    Evidence ("idle wait starts; old window handle {0}" -f [int64]$old)
     Note "INFO" "waiting $RecreateWaitSec s with the bubble unused"
-    Start-Sleep $RecreateWaitSec
+    $idleStart = NowMs; $gone = 0; $mark = $script:bubbleChanges.Count; $end = (Get-Date).AddSeconds($RecreateWaitSec)
+    while ((Get-Date) -lt $end) { BubbleSample; if (-not $gone -and (Win $BUBBLE $false) -eq [IntPtr]::Zero) { $gone = NowMs }; Start-Sleep -Milliseconds 200 }
+    if (-not $gone -and (Win $BUBBLE $false) -eq [IntPtr]::Zero) { $gone = NowMs }
+    Evidence ($(if ($gone) { "old window seen gone {0} ms after the idle start" -f ($gone - $idleStart) } else { "old window still there after the whole wait: handle {0}" -f [int64](Win $BUBBLE $false) }))
+    for ($i = $mark; $i -lt $script:bubbleChanges.Count; $i++) { Evidence ("during the wait: " + $script:bubbleChanges[$i]) }
     Check ((Win $BUBBLE $false) -eq [IntPtr]::Zero) "recreate: the bubble window is gone"
     $t = Cmd "press:double click"
     Check (WaitShown $BUBBLE $true 5000) "recreate: a double click makes and shows it again"
+    $new = Win $BUBBLE $false
+    Evidence ("new window handle {0} ({1} the old {2}), seen shown {3} ms after the double click" -f [int64]$new, $(if ($new -eq $old) { "the SAME as" } else { "different from" }), [int64]$old, ((NowMs) - $t))
+    $focusAt = 0; $end = (Get-Date).AddMilliseconds(3000)
+    while ((Get-Date) -lt $end -and -not $focusAt) { if ((Front) -eq $new) { $e = EditOf $new; if ($e -and ($Dry -or $e.Current.HasKeyboardFocus)) { $focusAt = NowMs } }; if (-not $focusAt) { Start-Sleep -Milliseconds 50 } }
+    Evidence ($(if ($focusAt) { "first editable focus seen {0} ms after the double click" -f ($focusAt - $t) } else { "no editable focus seen within 3 s of the window being shown" }))
     Check ([bool](WaitLine $t '^solo input \(double click\): open$' 3000)) "recreate: the page opens the input"
     BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
   }
