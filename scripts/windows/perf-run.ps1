@@ -49,11 +49,11 @@ $need = [int][math]::Ceiling($pl.segment.needLeaseMinutes * $(if ($Dry) { [math]
 # 2. the lease, before the process check, the backup or any data use
 $null = Assert-LiveLease $LockFile $Lease $need
 $builds = @($Exe); if ($BaselineExe) { $builds += $BaselineExe }
-# no provider is ever contacted (C2, 2026-12-23): every launch that does not set STREAKBOOM_DUO_FAKE gets STREAKBOOM_TEST_NO_BRAIN=1, which only the
-# duospike build from claude/t4-integration on honours. A separate baseline build (main) cannot honour it, so live it is refused: the baseline is the T5 build
-# with the duo flags off.
-if ($BaselineExe -and -not $Dry) { throw "a separate baseline build cannot block a provider (STREAKBOOM_TEST_NO_BRAIN): run without -BaselineExe (nothing was started; the lock is kept)" }
+# no provider is ever contacted (C1 and C2, 2026-12-23): every launch that does not set STREAKBOOM_DUO_FAKE gets STREAKBOOM_TEST_NO_BRAIN=1, which only a
+# duospike build with C2's guard (a1868eb on) honours; live, every build, the baseline included, must carry the guard (lib\provider-guard.ps1) or is refused.
+. (Join-Path $here "lib\provider-guard.ps1")
 if (-not $Dry) {
+  foreach ($b in $builds) { if (Test-Path $b) { Assert-ProviderGuard $b } } # before the identity and the process checks: reads the exe only
   if (Get-Process $ProcessFilter -ErrorAction SilentlyContinue) { throw "a streakboom program is running: not run (the lock is kept)" }
   . (Join-Path $here "exe-identity.ps1")
   foreach ($b in $builds) { if (-not (Test-Path $b)) { throw "no build at $b (the lock is kept)" }; Assert-ExeIdentity $b $Data }
@@ -214,6 +214,9 @@ try {
 if (-not $stopped) { throw "a program of the run is still running: the data was not touched, the backup is kept in $bak and the lock is kept" }
 if (-not $same) { throw "the data could not be put back exactly; the backup is kept in $bak and the lock is kept" }
 if (-not $released) { throw "the lock was not released (the lease changed or the file is not accessible); report it to the coordinator" }
+$use = Get-ProviderUse @(Get-Content (Join-Path $Root "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue)
+Add-Content (Join-Path $Root "runner.txt") ("provider: {0} requests, {1} refused by the test build's guard" -f $use.requests, $use.refused)
+if ($use.requests -gt 0) { Write-Warning "a provider was contacted during the run ($($use.requests) requests in duo-log.txt): report it to the coordinator"; $code = 3 }
 & node (Join-Path $repo "scripts\perf\summarise.mjs") $Root
 if ($LASTEXITCODE -ne 0) { Write-Warning "the summary failed: the raw files are in $Root (run node scripts\perf\summarise.mjs on them)"; if ($code -eq 0) { $code = 3 } }
 "done" | Set-Content (Join-Path $Root "done.txt")

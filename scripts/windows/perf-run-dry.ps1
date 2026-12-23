@@ -88,10 +88,22 @@ $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lea
 Check ($r -match "scratch -Data" -and -not (Test-Path $f.root)) "refused: a dry run on the test data folder"
 $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root $f.root -Plan ($small -join ",") -Data $f.data -Dry 2>&1 }
 Check ($r -match "scratch -LockFile" -and -not (Test-Path $f.root)) "refused: a dry run on the live lock"
-$dummy = Join-Path $f.dir "streakboom.exe"; Set-Content $dummy "not a program" -Encoding ascii # exists, so the identity check is what refuses
+$dummy = Join-Path $f.dir "streakboom.exe"; Set-Content $dummy "not a program STREAKBOOM_TEST_NO_BRAIN provider blocked: " -Encoding ascii # exists and carries the guard texts, so the identity check is what refuses
 $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $dummy -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock 2>&1 }
 Check (($r -match "not an approved test identifier" -or $r -match "a streakboom program is running") -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: a live run on a scratch folder, before any backup (exe identity or a running program)"
-$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $dummy -BaselineExe $dummy -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock 2>&1 }
-Check ($r -match "a separate baseline build cannot block a provider" -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: a live run with a separate baseline build (it cannot honour STREAKBOOM_TEST_NO_BRAIN), before the process check or any backup"
+# the provider guard (C1, 2026-12-23): a build without it is refused before anything; the run's log is scanned for a request
+. (Join-Path $here "lib\provider-guard.ps1")
+$noguard = Join-Path $f.dir "noguard.exe"; Set-Content $noguard "com.streakboom.duospike STREAKBOOM_TEST_NO_BRAIN" -Encoding ascii
+$guarded = Join-Path $f.dir "guarded.exe"; Set-Content $guarded "com.streakboom.duospike STREAKBOOM_TEST_NO_BRAIN ... provider blocked: ..." -Encoding ascii
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $noguard -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock 2>&1 }
+Check ($r -match "lacks the provider guard" -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: a live run on a build without the provider guard (main before a1868eb), before any backup"
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $guarded -BaselineExe $noguard -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock 2>&1 }
+Check ($r -match "noguard.exe lacks the provider guard" -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: a baseline build without the provider guard, even when the T5 build has it"
+$ok = $true; try { Assert-ProviderGuard $guarded } catch { $ok = $false }
+Check $ok "the guard check accepts a build that carries both texts"
+$u = Get-ProviderUse @("1798000000000 provider blocked: brain_chat", "1798000000001 brain peak provider=groq model=x", "1798000000002 entry g=1: committed")
+Check ($u.requests -eq 1 -and $u.refused -eq 1) "the log scan counts one request and one refusal"
+$pr = if (Test-Path (Join-Path (Join-Path $Scratch "pass") "run\runner.txt")) { Get-Content (Join-Path (Join-Path $Scratch "pass") "run\runner.txt") -Raw } else { "" }
+Check ($pr -match "provider: 0 requests, \d+ refused") "pass: runner.txt states the provider count"
 ""
 if ($fails) { "$fails check(s) FAILED (scratch: $Scratch)"; exit 1 } else { "all checks passed (scratch: $Scratch)"; Remove-Item $Scratch -Recurse -Force -ErrorAction SilentlyContinue; exit 0 }
