@@ -15,9 +15,10 @@ interface World { pawsOut?: boolean; boxStays?: boolean; quiet?: boolean; peakOu
 async function run(call: "invite" | "home", source: string, w: World = {}) {
   const ev: string[] = [];
   const env: Record<string, unknown> = {
+    invitation: null, cancelInvitation: () => {}, sendQueue: { keepOnly: () => [] }, addressees: () => ["peak"],
     pawsMode: "chat", pawsOutNow: !!w.pawsOut, peakOutNow: w.peakOut ?? true, boxStays: !!w.boxStays, quiet: !!w.quiet, away: false, pose: w.dozing ? "sleep" : "idle",
     panel: w.panel ?? null, bubbleDraft: w.draft ?? "", lang: "vi", saidLast: "",
-    entries: { busy: () => false, takeHeld: () => true }, restorer: { give: (t: string[]) => ev.push(`carry ${t.join()}`) }, talk: { tucked: () => {} },
+    entries: { busy: () => false, takeHeld: () => true }, restorer: { give: (t: string[]) => ev.push(`carry ${t.join()}`), giveSolo: (t: string[]) => ev.push(`to the bubble ${t.join()}`) }, talk: { tucked: () => {} },
     ui: UI.vi, introducePaws: async () => ev.push("introduce once"), sayOne: (l: string[]) => pickLine(l, null, () => 0), isDozing: (p: string) => p === "sleep",
     refreshPawsOut: async () => {}, closePanel: () => ev.push("close panel"), pause: async () => {}, addNote: (t: string) => ev.push(`row ${t}`),
     scripted: async (pet: string, line: string) => ev.push(`say ${pet} ${line}`), sayAs: async (pet: string, line: string) => ev.push(`bubble ${pet} ${line}`),
@@ -32,7 +33,7 @@ async function run(call: "invite" | "home", source: string, w: World = {}) {
 test("an invitation from the bubble: Peak's line, the typed text carried, the entry, the row, then Paws's line", async () => {
   const { result, ev } = await run("invite", "tray", { panel: "chat", draft: "đang gõ dở" });
   assert.equal(result, "entered");
-  assert.deepEqual(ev, ["carry đang gõ dở", "close panel", "bubble peak Được. Mình nhích sang một tí.", "close panel", 'entry ""', "row Paws vào", "say paws Chào bạn. Xin phép đứng cạnh Peak.", "introduce once"]);
+  assert.deepEqual(ev, ["close panel", "bubble peak Được. Mình nhích sang một tí.", "close panel", 'entry ""', "carry đang gõ dở", "row Paws vào", "say paws Chào bạn. Xin phép đứng cạnh Peak.", "introduce once"]);
 });
 
 test("Peak says no line when hidden, asleep or in Quiet; in Quiet Paws says none either", async () => {
@@ -75,4 +76,48 @@ test("Paws goes home: tucked, its pending lines dropped, the row, its line; the 
 test("the leaving row and Paws's last line exist in all three languages, and no row says \"Paws ra\"", () => {
   for (const l of ["en", "vi", "ja"] as const) assert.ok(UI[l].pawsRowOut && UI[l].pawsBye.length >= 2, l);
   assert.equal(UI.vi.pawsRowOut, "Paws về");
+});
+
+test("a failed tray invitation with a draft puts the draft in the bubble, and in the box when the box was open before", async () => {
+  const fresh = await run("invite", "tray", { panel: "chat", draft: "nháp", outcome: "failed" });
+  assert.ok(fresh.ev.includes("to the bubble nháp") && fresh.ev.includes("duo_box_drop"));
+  const open = await run("invite", "tray", { panel: "chat", draft: "nháp", outcome: "failed", boxStays: true });
+  assert.ok(open.ev.includes("carry nháp") && !open.ev.includes("duo_box_drop"));
+});
+
+/** Both calls in one environment, with the invitation held at Peak's line until it is let go. */
+function held() {
+  const ev: string[] = [];
+  let go: () => void = () => {};
+  const env: Record<string, unknown> = {
+    invitation: null, pawsMode: "chat", pawsOutNow: false, peakOutNow: true, boxStays: false, quiet: false, away: false, pose: "idle", panel: null, bubbleDraft: "",
+    entries: { busy: () => false, takeHeld: () => true }, restorer: { give: () => {}, giveSolo: () => {} }, talk: { tucked: () => {} }, sendQueue: { keepOnly: () => [] },
+    ui: UI.vi, introducePaws: async () => {}, sayOne: (l: string[]) => l[0], isDozing: () => false, refreshPawsOut: async () => {}, closePanel: () => {},
+    pause: () => new Promise<void>((r) => { go = r; }), addNote: () => {}, scripted: async (p: string, l: string) => ev.push(`say ${p} ${l}`), sayAs: async () => {},
+    enterChatVisit: async () => { ev.push("entry"); return { outcome: "committed", g: 1 }; }, invoke: async () => {}, lt: () => {}, addressees: () => [],
+  };
+  env.cancelInvitation = () => { const i = env.invitation as { cancelled: boolean } | null; if (i) i.cancelled = true; };
+  const api = new Function("env", `with (env) { ${BODY}; return { invitePaws, sendPawsHome }; }`)(env);
+  return { ev, api, go: () => go() };
+}
+const tick = () => new Promise<void>((r) => setImmediate(r));
+
+test("a second invitation while the first is being said is not taken", async () => {
+  const h = held();
+  const first = h.api.invitePaws("tray", null);
+  await tick();
+  assert.equal(await h.api.invitePaws("tray", null), "failed");
+  h.go();
+  assert.equal(await first, "entered");
+  assert.equal(h.ev.filter((e) => e === "entry").length, 1);
+});
+
+test("sending Paws home during Peak's line cancels the invitation: no 'not here' line and no entry", async () => {
+  const h = held();
+  const first = h.api.invitePaws("tray", null);
+  await tick();
+  assert.equal(await h.api.sendPawsHome("typed"), "left");
+  h.go();
+  assert.equal(await first, "failed");
+  assert.ok(!h.ev.includes("entry") && !h.ev.some((e) => e.includes(UI.vi.pawsNotIn)));
 });

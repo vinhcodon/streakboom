@@ -111,8 +111,16 @@
     if (got) { lastGiveBack = got.last; givenBack = got.given; draft = got.draft; reportTyping(); }
   });
 
-  // ADR-0200: the pet page keeps the text being typed (memory only), so that an invitation can carry it into the box
-  $effect(() => { const d = draft; if (view.kind === "chat") void emitTo("main", "bubble-draft", d).catch(() => {}); });
+  // ADR-0200: the pet page keeps the text being typed (memory only), so that an invitation can carry it into the box. With the experiment only; not while a
+  // word is composed; cleared there when the chat closes
+  let composingField = $state(false);
+  let reportedDraft = "";
+  $effect(() => {
+    const d = view.kind === "chat" && view.duo === true ? draft : "";
+    if (composingField || d === reportedDraft) return;
+    reportedDraft = d;
+    void emitTo("main", "bubble-draft", d).catch(() => {});
+  });
 
   // T3b2 (rows 30a, 30c): text given back by a lost or reloaded box arrives with the chat view until it is acknowledged; each id is put in the field once
   const returns = new RestoreInbox();
@@ -300,6 +308,8 @@
             autocomplete="off"
             oninput={onInput}
             onkeydown={(e) => bubbleEnterSends(e, view.kind === "chat" && view.duo === true) && send()}
+            oncompositionstart={() => (composingField = true)}
+            oncompositionend={() => (composingField = false)}
           />
         </div>
       {/if}

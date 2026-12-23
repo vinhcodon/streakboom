@@ -456,7 +456,7 @@ test("the page and Rust: both invitation paths re-check the committed visit afte
   assert.ok(src.includes("return entryTurn(entries, text, entryHost(text), {"));
   assert.ok(src.includes("return nativeEntryHost({"), "the page's host is the library's");
   assert.equal((src.match(/const entry = await enterChatVisit\(text\);\s*await refreshPawsOut\(\);[\s\S]{0,260}if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) return true;/g) ?? []).length, 1, "the mention path");
-  assert.match(src, /const entry = await enterChatVisit\(words \?\? ""\);\s*await refreshPawsOut\(\);[\s\S]{0,400}if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) \{/, "the one entry re-checks the same way");
+  assert.match(src, /const entry = await enterChatVisit\(words \?\? "", !wasOpen\);\s*await refreshPawsOut\(\);[\s\S]{0,400}if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) \{/, "the one entry re-checks the same way");
   assert.ok(/function cancelTalk\(reason: "quiet" \| "touch" \| "clear" \| "visit-end"[^)]*\) \{\s*if \(reason === "clear" \|\| reason === "visit-end"\) endEntry\(reason\);/.test(src));
   assert.ok(src.includes('cancelTalk("clear");') && src.includes('cancelTalk("visit-end");') && src.includes('cancelTalk("quiet");') && src.includes('cancelTalk("touch");'));
   assert.ok(!/cancelTalk\(\);/.test(src), "every call names its reason");
@@ -837,18 +837,54 @@ test("T3b2 rows 30a and 30c: a return is applied once across a loss, a resend of
   assert.deepEqual(r.waiting(), []);
 });
 
+test("Codex 2026-12-23: a loss in any order of apply, mirror and the two acknowledgements leaves exactly one copy", () => {
+  for (const order of ["applied-mirrored", "applied-not-mirrored", "ack-after-loss", "acked-before-loss", "not-applied"]) {
+    let solo: { id: string; text: string }[] = [];
+    const sent: [string, string][] = [];
+    const r = new Restorer(async (id, text) => { sent.push([id, text]); }, (l) => (solo = l));
+    const mirror = new BoxMirror(), box = new RestoreInbox();
+    mirror.ready("p1");
+    r.give(["alpha"]);
+    let draft = "";
+    if (order !== "not-applied") draft = box.apply(draft, "r1", "alpha").draft;
+    if (order === "applied-mirrored") mirror.draft("p1", draft, box.ids());
+    if (order === "acked-before-loss") { mirror.draft("p1", draft, box.ids()); r.acked("r1", "box"); }
+    mirror.destroyed();
+    const lost = mirror.take();
+    r.loseBox([lost.draft], lost.applied);
+    if (order === "ack-after-loss") { r.acked("r1", "box"); assert.equal(mirror.isCurrent("p1"), false); }
+    mirror.draft("p1", "late", ["r1"]); // a late draft of the retired page
+    mirror.destroyed();
+    assert.equal(mirror.take().draft, "", order);
+    const bubble = new RestoreInbox();
+    let got = "";
+    for (let n = 0; n < 2; n++) for (const i of solo) got = bubble.apply(got, i.id, i.text).draft;
+    assert.equal(got, "alpha", order);
+  }
+});
+
+test("a failed invitation from the bubble gives its text to the bubble only, and the box's own returns stay", () => {
+  let solo: { id: string; text: string }[] = [];
+  const sent: string[] = [];
+  const r = new Restorer(async (_id, t) => { sent.push(t); }, (l) => (solo = l));
+  r.giveSolo(["gọi Paws", "tin chờ"]);
+  r.give(["b"]);
+  assert.deepEqual(solo.map((x) => x.text), ["gọi Paws\ntin chờ"]);
+  assert.deepEqual(sent, ["b"]);
+});
+
 test("T3b2 row 30a: the mirror gives the lost page's draft once, on a destroy and on a reload", () => {
   const m = new BoxMirror();
   assert.equal(m.ready("p1"), false);
   m.draft("p1", "half a sentence");
   m.destroyed();
-  assert.equal(m.take(), "half a sentence");
-  assert.equal(m.take(), "");
+  assert.equal(m.take().draft, "half a sentence");
+  assert.equal(m.take().draft, "");
   assert.equal(m.ready("p2"), false, "a box made again is not a reload");
   m.draft("p2", "typed before the reload");
-  m.draft("p3", ""); // the reloaded page reports its empty field before it says it is ready
+  m.draft("p3", "", []); // the reloaded page reports its empty field before it says it is ready
   assert.equal(m.ready("p3"), true);
-  assert.equal(m.take(), "typed before the reload");
+  assert.equal(m.take().draft, "typed before the reload");
   assert.equal(m.ready("p3"), false, "the same page ready again is not a reload");
 });
 

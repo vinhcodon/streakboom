@@ -23,7 +23,7 @@
   let slashSel = $state(0);
   const pageId = Math.random().toString(36).slice(2); // T3b2: tells the pet page a reload from the same page
   // T3b2 (row 30a): the unsent draft is kept by the pet page too (memory only, never logged), so that a lost or reloaded box does not lose it; not while a word is composed
-  $effect(() => { const d = draft; if (!composing) void emitTo("main", "chatbox-draft", { page: pageId, draft: d }).catch(() => {}); });
+  $effect(() => { const d = draft; if (!composing) void emitTo("main", "chatbox-draft", { page: pageId, draft: d, applied: restores.ids() }).catch(() => {}); });
   const restores = new RestoreInbox(); // T2a (note 2): a return of unsent text is applied once per id and acknowledged
   let composing = $state(false); // a word is being composed by a typing program (Telex, VNI, a Japanese IME): the field is left alone until it is done
   let settledDraft = $state(""); // the draft as the list of commands sees it: it does not move while a word is composed (ADR-0147)
@@ -48,7 +48,7 @@
   const placeholder = $derived(!view.canChat ? t.noBrain : !anyOut ? t.bothResting : t.say);
 
   const sent = $derived(view.turns.filter((t) => t.who === "person").map((t) => t.text).slice(-30));
-  const slash = $derived<SlashItem[]>(!slashOff && settledDraft.startsWith("/") && !settledDraft.includes(String.fromCharCode(10)) ? slashItems(settledDraft.slice(1), presence, pinned) : []);
+  const slash = $derived<SlashItem[]>(!slashOff && settledDraft.startsWith("/") && !settledDraft.includes(String.fromCharCode(10)) ? slashItems(settledDraft.slice(1), presence, pinned).filter((it) => pawsMode !== "chat" || (it.id !== "pin" && it.id !== "unpin")) : []);
   $effect(() => { void settledDraft; slashSel = 0; });
   // a mention being typed (ADR-0152): after an @ the names that fit are offered; the arrows, Tab or Enter choose, Esc closes, a click chooses
   let caret = $state(0);
@@ -196,7 +196,7 @@
       offs.push(await listen<{ id: string; text: string }>("chatbox-restore", (e) => {
         const r = restores.apply(draft, e.payload.id, e.payload.text); // the whole text, also beyond the 300 characters of typing: returning is not sending
         if (r.applied) { draft = r.draft; settledDraft = draft; void tick().then(grow); }
-        void emitTo("main", "chatbox-restored", e.payload.id).catch(() => {}); // acknowledged also when already applied: the page stops retrying
+        void emitTo("main", "chatbox-restored", { page: pageId, id: e.payload.id, draft, applied: restores.ids() }).catch(() => {}); // acknowledged also when already applied: the page stops retrying
       })); // #19: waiting messages not sent (the visit was dismissed) come back to the field
       pawsMode = await invoke<string>("duo_paws_mode").catch(() => "walk");
       offs.push(await listen<number>("chatbox-fade", (e) => { fade = e.payload; }));

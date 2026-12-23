@@ -2477,7 +2477,8 @@
   function boxLost(how: "destroyed" | "reloaded") {
     endEntry(`the box was ${how}`);
     const waiting = entries.busy() ? [] : sendQueue.takeAll(); // during an entry the entry gives its own text back
-    restorer.loseBox([...waiting, boxMirror.take()]);
+    const lost = boxMirror.take();
+    restorer.loseBox([...waiting, lost.draft], lost.applied);
     boxComposing = false;
     const w = compositionWaiters; compositionWaiters = []; for (const r of w) r();
     void invoke("duo_log", { line: `box ${how}: ${soloReturns.length} return(s) wait for Peak's bubble input` }).catch(() => {});
@@ -2501,17 +2502,25 @@
     memory: () => mem, save: async (m) => { mem = m; await save(); }, quiet: () => quiet,
     peakSays: (text) => scripted("peak", text), hint: (text) => addNote(text), u: ui,
   });
+  // one invitation at a time, held from its first line: a send-home, a close of the box or Quiet during it cancels it
+  let invitation: { cancelled: boolean } | null = null;
+  const cancelInvitation = () => { if (invitation) invitation.cancelled = true; };
   /** The one entry of an invitation (ADR-0200 decision 1): the tray and the typed phrase both come here. `words`: what the person typed, or null. */
   async function invitePaws(source: "tray" | "typed", words: string | null): Promise<"entered" | "already" | "failed"> {
-    if (pawsMode !== "chat" || entries.busy()) return "failed";
+    if (pawsMode !== "chat" || invitation || entries.busy()) return "failed";
+    const mine = (invitation = { cancelled: false });
+    try { return await runInvitation(source, words, mine); } finally { if (invitation === mine) invitation = null; }
+  }
+  async function runInvitation(source: "tray" | "typed", words: string | null, mine: { cancelled: boolean }): Promise<"entered" | "already" | "failed"> {
     await refreshPawsOut();
     if (pawsOutNow) {
       if (source === "tray" && !quiet) await scripted("peak", sayOne(ui.pawsAlready));
       return "already";
     }
     const wasOpen = boxStays;
-    if (panel === "chat" && bubbleDraft.trim()) restorer.give([bubbleDraft]); // what is being typed goes with the person into the box
+    const carried = panel === "chat" && bubbleDraft.trim() ? bubbleDraft : ""; // what is being typed: it follows the person, to the box or back to the bubble
     bubbleDraft = "";
+    const giveCarried = (entered: boolean) => { if (!carried) return; if (entered || wasOpen) restorer.give([carried]); else restorer.giveSolo([carried]); };
     // the swap, rough timing (rule 8: nothing of the motion is fixed until the author has looked): Peak's line, then the box. No line when Peak is hidden,
     // asleep or away, or in Quiet (copy section 4)
     if (!quiet && !away && peakOutNow && !isDozing(pose)) {
@@ -2519,8 +2528,10 @@
       else { closePanel(); await sayAs("peak", sayOne(ui.pawsAccept)); await pause(1200); }
     }
     closePanel();
-    const entry = await enterChatVisit(words ?? "");
+    if (mine.cancelled) { giveCarried(false); return "failed"; }
+    const entry = await enterChatVisit(words ?? "", !wasOpen);
     await refreshPawsOut();
+    giveCarried(entry.outcome === "committed" || entry.outcome === "committed-quiet");
     if (entry.outcome === "committed-quiet") { addNote(ui.pawsRowIn); await introducePaws(); return "entered"; }
     if (entry.outcome !== "committed" || !entries.takeHeld(entry.g)) {
       if (!wasOpen && entry.outcome !== "committed") void invoke("duo_box_drop").catch(() => {}); // a failed invitation leaves no box behind
@@ -2535,6 +2546,9 @@
   async function sendPawsHome(source: "tray" | "typed" | "box"): Promise<"left" | "notIn" | "failed"> {
     if (pawsMode !== "chat") return "failed";
     await refreshPawsOut();
+    const pending = invitation !== null;
+    cancelInvitation();
+    if (pending && !pawsOutNow && !entries.busy()) return "left"; // Paws was on the way and now is not coming
     if (!pawsOutNow && !entries.busy()) {
       if (source !== "tray" && !quiet) await scripted("peak", ui.pawsNotIn);
       return "notIn";
@@ -2544,6 +2558,9 @@
     if (!ok) return "failed";
     talk.tucked("paws");
     dropPetLines("paws"); // a reply of Paws's still pending is dropped; Peak's finishes in the box
+    // a waiting message addressed only to Paws goes back to the field, unsent, so that Peak does not answer it; the others stay queued for Peak
+    const forPaws = sendQueue.keepOnly((t) => { const a = addressees(t, { peak: true, paws: true }); return !(a.length === 1 && a[0] === "paws"); });
+    if (forPaws.length) restorer.give(forPaws);
     await refreshPawsOut();
     addNote(ui.pawsRowOut);
     if (!quiet) await scripted("paws", sayOne(ui.pawsBye));
@@ -2592,13 +2609,13 @@
     void invoke("duo_log", { line: `entry g=${g}: ended (${reason})` }).catch(() => {});
   }
   /** One entry, from the invitation to its outcome (lib/entry.ts entryTurn: the whole continuation, tested there). The page acts only on the outcome. */
-  function enterChatVisit(text: string): Promise<EntryResult> {
+  function enterChatVisit(text: string, fromBubbleOnly = false): Promise<EntryResult> {
     return entryTurn(entries, text, entryHost(text), {
       inviteRow: (t) => [...talk.room.turns].reverse().find((x) => x.from === "person" && x.text === t)?.id ?? null,
       markWaiting: (id, on) => { if (on) entryWaitingIds.add(id); else entryWaitingIds.delete(id); syncLog(); },
       removeRow: (id) => { talk.room = withoutTurn(talk.room, id); syncLog(); },
       takeWaiting: () => sendQueue.takeAll(),
-      giveBack: (texts) => void restorer.give(texts),
+      giveBack: (t, outcome) => void (fromBubbleOnly && outcome !== "committed-quiet" ? restorer.giveSolo(t) : restorer.give(t)),
       sayFailed: async () => {
         const line = ui.callBusy[Math.floor(Math.random() * ui.callBusy.length)];
         talk.room = addTurn(talk.room, { from: "peak", to: ["person"], text: line, at: Date.now(), act: "say" }).room;
@@ -4000,6 +4017,7 @@
           stopTimers();
           if (quiet && duoOn) {
             void invoke("duo_log", { line: "quiet: the talk is cancelled" }).catch(() => {});
+            cancelInvitation(); // before its entry starts; an entry in progress commits silently (row 10)
             cancelTalk("quiet");
             void invoke("duo_entry_disarm").catch(() => {}); // an entry in progress commits silently: the native side may not give it the keyboard now (row 10)
             // a committed visit whose words are not sent yet: they are dropped and what waits behind them goes back (row 14a); Quiet off later replays nothing
@@ -4053,14 +4071,19 @@
         // a box made or reloaded has no composition: one that was active in the old page never ends there, so an entry waiting for it must not wait forever
         if (boxComposing) { boxComposing = false; const w = compositionWaiters; compositionWaiters = []; for (const r of w) r(); }
       }));
-      cleanups.push(await win.listen<{ page: string; draft: string }>("chatbox-draft", (e) => boxMirror.draft(e.payload.page, e.payload.draft)));
+      cleanups.push(await win.listen<{ page: string; draft: string; applied: string[] }>("chatbox-draft", (e) => boxMirror.draft(e.payload.page, e.payload.draft, e.payload.applied)));
       cleanups.push(await win.listen("chatbox-lost", () => { boxMirror.destroyed(); boxLost("destroyed"); }));
       cleanups.push(await win.listen<string>("bubble-restored", (e) => {
         if (!soloReturns.some((r) => r.id === e.payload)) return; // a repeat of one already acknowledged
-        restorer.acked(e.payload);
+        restorer.acked(e.payload, "solo");
         void invoke("duo_log", { line: `return ${e.payload} acknowledged by the bubble` }).catch(() => {});
       }));
-      cleanups.push(await win.listen<string>("chatbox-restored", (e) => { restorer.acked(e.payload); void invoke("duo_log", { line: `return ${e.payload} acknowledged by the box` }).catch(() => {}); }));
+      cleanups.push(await win.listen<{ page: string; id: string; draft: string; applied: string[] }>("chatbox-restored", (e) => {
+        if (!boxMirror.isCurrent(e.payload.page)) return; // a page that was lost or replaced
+        boxMirror.draft(e.payload.page, e.payload.draft, e.payload.applied); // the acknowledgement and the draft that holds the text arrive as one
+        restorer.acked(e.payload.id, "box");
+        void invoke("duo_log", { line: `return ${e.payload.id} acknowledged by the box` }).catch(() => {});
+      }));
       cleanups.push(await win.listen<{ g: number; ok: boolean }>("duo-entry-focused", (e) => focusWaiters.get(e.payload.g)?.(e.payload.ok)));
       cleanups.push(await win.listen<boolean>("chatbox-composing", (e) => {
         boxComposing = e.payload;
@@ -4080,6 +4103,7 @@
       }));
       cleanups.push(await win.listen("chatbox-closed", () => {
         // an explicit close (Esc, the tray, its button) or the end of the fade: an entry in progress ends at this instant (note 3; row 9)
+        cancelInvitation();
         endEntry("the box was closed");
         // row 4 (T2b): in solo, an invitation still queued and every message behind it go back as unsent text (the draft is kept, they follow it); messages
         // before it go as usual. During an entry the entry gives its own text back (T2a)

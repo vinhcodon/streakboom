@@ -360,9 +360,11 @@ export class Restorer {
     else this.deliver(id);
     return id;
   }
-  /** The input it went to (the box or Peak's bubble) acknowledged this return. */
-  acked(id: string) {
+  /** The input it went to (the box or Peak's bubble) acknowledged this return. `from`: a late acknowledgement of the other input (a lost box, after the
+   *  return moved to the bubble) changes nothing. */
+  acked(id: string, from?: "box" | "solo") {
     const was = this.pending.get(id);
+    if (was && from && was.solo !== (from === "solo")) return;
     this.pending.delete(id);
     if (was?.solo) this.soloChanged(this.solo());
   }
@@ -370,11 +372,21 @@ export class Restorer {
   retry() { for (const id of this.pending.keys()) this.deliver(id); }
   /** T3b2 (row 30a, ADR-0186 decision 3): the box is lost or was reloaded. Every return it has not acknowledged goes to Peak's solo input instead, then `unsent`
    *  (what waited to be sent, then the draft) as one more return; later returns of the ended visit go there too, until the box is in use again. */
-  loseBox(unsent: readonly string[]) {
+  loseBox(unsent: readonly string[], applied: readonly string[] = []) {
     this.boxGone = true;
+    // a return the lost page had already put into its draft is in that draft, which is part of `unsent`: it does not travel a second time
+    for (const id of applied) if (this.pending.get(id)?.solo === false) this.pending.delete(id);
     for (const p of this.pending.values()) p.solo = true;
     this.give(unsent);
     this.soloChanged(this.solo());
+  }
+  /** Give back these texts to Peak's bubble input only (a failed invitation from the bubble: there is no box to put them in). The box's own returns stay. */
+  giveSolo(texts: readonly string[]): string | null {
+    const gone = this.boxGone;
+    this.boxGone = true;
+    const id = this.give(texts);
+    this.boxGone = gone;
+    return id;
   }
   /** A new entry or an action from a box: returns go to the box again (those already for the solo input stay there). */
   boxUsed() { this.boxGone = false; }
@@ -394,9 +406,12 @@ export class Restorer {
  *  A second page that says it is ready is a reload. A word being composed is not reported, so it cannot be saved (ADR-0167 decision 2). */
 export class BoxMirror {
   private current: string | null = null;
-  private drafts = new Map<string, string>();
-  private lost = "";
-  draft(page: string, text: string) { this.drafts.set(page, text); }
+  private last = { draft: "", applied: [] as string[] };
+  private lost = { draft: "", applied: [] as string[] };
+  /** The draft of the page that is current, with the returns already applied into it. A page that is not current (not ready yet, or retired) is ignored,
+   *  so a late message cannot bring a lost page's text back. */
+  draft(page: string, text: string, applied: readonly string[] = []) { if (page === this.current) this.last = { draft: text, applied: [...applied] }; }
+  isCurrent(page: string): boolean { return page === this.current; }
   /** True when this is a reload: another page was ready before and its window was not reported destroyed. */
   ready(page: string): boolean {
     const reloaded = this.current !== null && this.current !== page;
@@ -406,17 +421,19 @@ export class BoxMirror {
   }
   destroyed() { this.keep(); this.current = null; }
   /** The draft of the lost page, taken once. */
-  take(): string { const t = this.lost; this.lost = ""; return t; }
+  take(): { draft: string; applied: string[] } { const t = this.lost; this.lost = { draft: "", applied: [] }; return t; }
   private keep() {
     if (this.current === null) return;
-    this.lost = this.drafts.get(this.current) ?? "";
-    this.drafts.delete(this.current);
+    this.lost = this.last;
+    this.last = { draft: "", applied: [] };
   }
 }
 
 /** The box's side of a return: an id is applied once (a second delivery of the same id changes nothing); the text is appended to the draft whole. */
 export class RestoreInbox {
   private seen = new Set<string>();
+  /** The returns applied into this page. */
+  ids(): string[] { return [...this.seen]; }
   /** The draft after this return, and whether it was applied now. */
   apply(draft: string, id: string, text: string): { draft: string; applied: boolean } {
     if (this.seen.has(id)) return { draft, applied: false };
@@ -437,7 +454,7 @@ export interface EntryPage {
   removeRow(id: number): void;
   /** The messages waiting behind the entry, taken out of the queue (each once). */
   takeWaiting(): string[];
-  giveBack(texts: string[]): void;
+  giveBack(texts: string[], outcome: EntryResult["outcome"]): void;
   /** The existing line for a call that changed nothing, said by Peak (never in Quiet; ADR-0171). */
   sayFailed(): Promise<void>;
   quiet(): boolean;
@@ -472,10 +489,10 @@ export async function entryTurn(entries: Entries, text: string, h: EntryHost, p:
   if (r.stuck) { p.log(`entry g=${t.g}: membership stuck after the rollback`); p.memberStuck(); }
   if (r.outcome === "failed" || r.outcome === "closed") {
     if (row !== null) p.removeRow(row);
-    p.giveBack([text, ...p.takeWaiting()]); // the invitation, then what waited behind it, in order, once (row 8, row 9)
+    p.giveBack([text, ...p.takeWaiting()], r.outcome); // the invitation, then what waited behind it, in order, once (row 8, row 9)
     p.log(`entry ${r.outcome}: the invitation and the waiting messages given back, no request`);
   } else if (r.outcome === "committed-quiet") {
-    p.giveBack(p.takeWaiting()); // row 10: no greeting; the other unsent messages go back
+    p.giveBack(p.takeWaiting(), r.outcome); // row 10: no greeting; the other unsent messages go back
     p.log("entry committed in Quiet: no greeting, the waiting messages given back");
   }
   p.settled?.(t.g, r.outcome);
