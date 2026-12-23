@@ -29,10 +29,12 @@ Under ADR-0200 "Paws vào" is the row shown when Paws arrives, so a person who t
 | | Stays | Removed (an ordinary message) |
 |---|---|---|
 | VI | "Paws về", "Paws về nhà", "cất Paws", "Paws nghỉ", "Paws đi ngủ" | "Paws vào" |
-| EN | "send / put / take / tuck Paws away", "tuck Paws", "Paws go away" | "Paws go in", "Paws go back in", "send / bring / put / take / tuck Paws in", "bring Paws away" |
-| JA | "Pawsしまって", "Paws引っ込んで", "Pawsお休み" | "Paws入って", "Paws戻って" |
+| EN | "send / put / take / tuck Paws away", "tuck Paws", "Paws go away", **"Paws go home", "send Paws home", "see Paws out"** | "Paws go in", "Paws go back in", "send / bring / put / take / tuck Paws in", "bring Paws away" |
+| JA | "Pawsしまって", "Paws引っ込んで", "Pawsお休み", **"Paws帰って"** | "Paws入って", "Paws戻って" |
 
-The particles, the written forms, points 2 and 3 and ADR-0180 are unchanged (ADR-0180 point 2 now reads as the four "away" pairs that remain). The copy is `docs/plans/invite-paws-copy.md` section 1a on the duo line (`claude/invite-copy`). Not verified: nothing is built; no Japanese reader has checked the wordings.
+**Added the same day (Vinh, "Cho thêm", 2026-12-23, relayed by the coordinator):** the four wordings in bold, so that the leaving rows and the tray item have a matching typed form; Vietnamese is unchanged. They follow this record's rules: the whole message, the particles at most (EN "please", "now"; JA ね, よ), no leading "please" (ADR-0180 point 1), the written forms of the typed call, a space allowed before 帰って. Not a send-in (an ordinary message): "is Paws going home?", "Paws go home?", "don't send Paws home", "no need to see Paws out", "Paws went home", 「Paws帰った？」, 「Paws帰らないで」, 「Pawsを帰して」, longer text and a leading `@paws`.
+
+The particles, the written forms, points 2 and 3 and ADR-0180 are unchanged (ADR-0180 point 2 now reads as the four "away" pairs that remain). The copy is `docs/plans/invite-paws-copy.md` section 1a on the duo line (`claude/invite-copy`). Not verified: nothing is built; no Japanese reader has checked the wordings, 帰って included.
 
 ## Why
 A person who talks about sending Paws away, or says not to, should not see Paws leave and the message disappear. One shape for the call and the send-in is easy to say and to test.
