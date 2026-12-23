@@ -24,7 +24,7 @@ function Case([string]$name, [int]$want, [string[]]$must, [string[]]$a) {
   $bad = @($must | Where-Object { $log -notmatch $_ })
   if ($code -eq $want -and $bad.Count -eq 0) { $script:results += "PASS $name (exit $code)" } else { $script:results += "FAIL $name (exit $code, wanted $want; missing: $($bad -join ' | '))" }
 }
-Case "clean" 0 @("done: 50 passed, 0 failed", "typing: with a reply arriving 2 whole, 0 broken; without 2 whole, 0 broken", "ending: the shortcut was routed \d+ ms after the visit ended", "recreate-evidence: idle wait starts; old window handle [1-9]\d*", "recreate-evidence: old window seen gone \d+ ms after the idle start", "recreate-evidence: new window handle [1-9]\d* \(different from the old [1-9]", "recreate-evidence: first editable focus seen \d+ ms after the double click", "recreate-evidence: bubble windows at the idle start: 1 ", "recreate-evidence: bubble windows at the end of the wait: [01] ", "recreate-evidence: bubble windows after the double click: 1 ", "PASS\s+recreate: at most one bubble window after the double click") @("-IdleFile", $idle, "-Trials", "2")
+Case "clean" 0 @("done: 50 passed, 0 failed", "typing: while the reply renders 2 whole, 0 broken; with the reply already shown 2 whole, 0 broken", "ending: the shortcut was routed \d+ ms after the visit ended", "recreate-evidence: idle wait starts; old window handle [1-9]\d*", "recreate-evidence: old window seen gone \d+ ms after the idle start", "recreate-evidence: new window handle [1-9]\d* \(different from the old [1-9]", "recreate-evidence: first editable focus seen \d+ ms after the double click", "recreate-evidence: bubble windows at the idle start: 1 ", "recreate-evidence: bubble windows at the end of the wait: [01] ", "recreate-evidence: bubble windows after the double click: 1 ", "PASS\s+recreate: at most one bubble window after the double click") @("-IdleFile", $idle, "-Trials", "2")
 Case "boxonsolo" 1 @("FAIL\s+dblclick: the box does not show") @("-IdleFile", $idle, "-Fault", "boxonsolo", "-Cases", "dblclick")
 Case "noshow" 1 @("FAIL\s+second: Peak is shown") @("-IdleFile", $idle, "-Fault", "noshow", "-Cases", "second")
 Case "stealfront" 1 @("FAIL\s+passive: the stand-in keeps the keyboard") @("-IdleFile", $idle, "-Fault", "stealfront", "-Cases", "passive")
@@ -34,12 +34,13 @@ Case "nodestroy" 1 @("FAIL\s+recreate: the bubble window is gone") @("-IdleFile"
 Case "strayfront" 2 @("VOID\s+typing stopped: the window in front is neither", "evidence \(typing\): in front: .*; thread: active ", "evidence \(typing\): the program's windows: .*\[\d+ shown ", "evidence \(typing\): the program is running") @("-IdleFile", $idle, "-Fault", "strayfront", "-Cases", "typing", "-Trials", "2")
 Case "idle-notmet" 2 @("VOID\s+the person was not idle long enough") @("-IdleFile", $never, "-IdleCapSec", "3", "-Cases", "dblclick")
 # R2: real text loss fails (before: exit 0)
-Case "dropletter" 1 @("FAIL\s+typing trial \d+ \(line\): the text was not whole", "typing: with a reply arriving 0 whole, 3 broken;") @("-IdleFile", $idle, "-Fault", "dropletter", "-Cases", "typing", "-Trials", "3")
+Case "dropletter" 1 @("FAIL\s+typing trial \d+ \(reply\): the text was not whole") @("-IdleFile", $idle, "-Fault", "dropletter", "-Cases", "typing", "-Trials", "2")
+Case "noline" 2 @("VOID\s+typing: inconclusive", "not counted: no reply arrived") @("-IdleFile", $idle, "-Fault", "noline", "-Cases", "typing", "-Trials", "2")
+Case "noreveal" 2 @("VOID\s+typing: inconclusive", "not counted: the reply was already whole before the first key") @("-IdleFile", $idle, "-Fault", "noreveal", "-Cases", "typing", "-Trials", "2")
+Case "locked" 2 @("VOID\s+typing trial 2: the field is not editable", "not counted: the field did not become editable") @("-IdleFile", $idle, "-Fault", "locked", "-Cases", "typing", "-Trials", "1", "-MinValid", "1")
+Case "quick" 0 @("PASS\s+quick: both refused texts are back in the field, in order, once", "PASS\s+quick: only the later refused text comes back", "PASS\s+quick: two sends in all, no duplicate") @("-IdleFile", $idle, "-Cases", "quick")
+Case "lostgive" 1 @("FAIL\s+quick: both refused texts are back in the field") @("-IdleFile", $idle, "-Fault", "lostgive", "-Cases", "quick")
 # R2: no stimulus, a stimulus after the typing: inconclusive, never a pass (before: exit 0)
-Case "noline" 2 @("VOID\s+typing: inconclusive: 0 valid trials with a reply") @("-IdleFile", $idle, "-Fault", "noline", "-Cases", "typing", "-Trials", "3")
-Case "lateline" 2 @("VOID\s+typing: inconclusive", "0 whole, 0 broken", "(\d+) trials with no line, (\d+) lines outside the typing window") @("-IdleFile", $idle, "-Fault", "lateline", "-Cases", "typing", "-Trials", "3")
-Case "nopresent" 2 @("VOID\s+typing: inconclusive", "3 not presented in time") @("-IdleFile", $idle, "-Fault", "nopresent", "-Cases", "typing", "-Trials", "3")
-Case "latepresent" 2 @("VOID\s+typing: inconclusive", "3 not presented in time") @("-IdleFile", $idle, "-Fault", "latepresent", "-Cases", "typing", "-Trials", "3")
 # R2: row 28b: a press outside the box's hide-out did not test it; the ending needs an open visit (before: a pass)
 Case "latepress" 2 @("VOID\s+ending: the shortcut was routed \d+ ms after the visit ended, not within the box's 300 ms hide-out") @("-IdleFile", $idle, "-Fault", "latepress", "-Cases", "ending")
 Case "nobox" 2 @("VOID\s+ending: precondition not met: the box is not showing") @("-IdleFile", $idle, "-Fault", "nobox", "-Cases", "ending")
@@ -137,6 +138,14 @@ if (-not $Only -or $Only -eq "savelog") {
   & { param($t, $Data, $Out) . ([scriptblock]::Create($t)); SaveProgramLog } $src $d $o
   $ok = $ok -and (Test-Path (Join-Path $o "bubble-trace.log")) -and ((Get-Content (Join-Path $o "bubble-trace.log") -Raw) -match "destroyed after idle")
   $script:results += $(if ($ok) { "PASS savelog (program log and bubble trace are copied; an absent trace is said so)" } else { "FAIL savelog" })
+}
+# the unexpected-error line: a source line with much white space must not make the reporting itself throw
+if (-not $Only -or $Only -eq "shortline") {
+  $tokens = $null; $errs = $null; $ast = [System.Management.Automation.Language.Parser]::ParseFile($Harness, [ref]$tokens, [ref]$errs)
+  $src = ($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "ShortLine" }, $true) | Select-Object -First 1).Extent.Text
+  . ([scriptblock]::Create($src))
+  $ok = $true; try { $ok = ((ShortLine ("a" + (" " * 200) + "b")) -ceq "a b") -and ((ShortLine ("x" * 200)).Length -eq 80) -and ((ShortLine "") -ceq "") } catch { $ok = $false }
+  $script:results += $(if ($ok) { "PASS shortline (white space collapsed before it is cut)" } else { "FAIL shortline" })
 }
 # the build must carry the identifier of the data folder (2026-12-10: a build made without the duospike config ran on the installed Peak's real data)
 if (-not $Only -or $Only -eq "identity") {

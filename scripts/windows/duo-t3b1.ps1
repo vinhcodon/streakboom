@@ -19,7 +19,9 @@
 #   ending      the tray ends the visit; the shortcut right after goes to the bubble and the box does not come back
 #   passive     solo, the stand-in in front: Peak's passive line shows its bubble and the stand-in keeps the keyboard (E3)
 #   recreate    the bubble is destroyed after it stays unused (45 s), and a double click makes and opens it again
-#   typing      ADR-0187: typing into Peak's bubble input while a reply line arrives in it, against no line (-Trials each), the field read with UI Automation
+#   typing      ADR-0187: typing into Peak's bubble field while a long canned reply is revealed above it, against the same reply already shown (-Trials pairs);
+#               the send and the busy period end before any key; a trial whose render was not seen between the first and last key is not counted, with its reason
+#   quick       (not in the default list) the held reply: refused submits come back in order, once; after the restored draft is sent only the later one comes back
 # Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
 # precondition or stimulus was not there). Decided BEFORE the run (R2 of #28, Codex X1):
 #   typing    every counted trial with lost, added or changed text is a FAIL (with the reply or without it). A trial counts only if its stimulus is valid: a reply
@@ -51,7 +53,7 @@ if (-not $FakeProgram) { $FakeProgram = Join-Path $here "t3b1-fakeprogram.ps1" }
 if (-not $StandIn) { $StandIn = Join-Path $here "leave-standin.ps1" }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $logFile = Join-Path $Out "duo-t3b1-log.txt"; "" | Set-Content -Encoding utf8 $logFile
-$csv = Join-Path $Out "duo-t3b1-typing.csv"; "n,kind,sent,whole,missing,extra,first_diff,trigger_key,line_arrived,counted,note" | Set-Content -Encoding utf8 $csv
+$csv = Join-Path $Out "duo-t3b1-typing.csv"; "n,kind,sent,whole,missing,extra,first_diff,words_at_key2,words_at_end,words_total,counted,note" | Set-Content -Encoding utf8 $csv
 $script:fails = 0; $script:passes = 0
 function NowMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 function Note([string]$kind, [string]$text) { $l = "{0} {1,-6} {2}" -f (Get-Date -Format "HH:mm:ss.fff"), $kind, $text; if ($kind -eq "FAIL") { $script:fails++ }; if ($kind -eq "PASS") { $script:passes++ }; Write-Host $l; Add-Content -Encoding utf8 $logFile $l }
@@ -225,6 +227,18 @@ function KeysTo([IntPtr]$allowed, [string]$what, [string]$dryWord, [uint16[]]$vk
 }
 function EditOf([IntPtr]$h) { $root = [System.Windows.Automation.AutomationElement]::FromHandle($h); $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))) }
 function FieldText([IntPtr]$h) { $e = EditOf $h; if (-not $e) { VoidErr "the bubble's field could not be read" }; $vp = $null; if (-not $e.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { VoidErr "the bubble's field has no value to read" }; $vp.Current.Value }
+# the reply words showing in the bubble (the canned long reply is w01..w45), read from the text elements; the hidden copy that keeps the bubble's size is not in the tree
+function ReplyWords([IntPtr]$h) {
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+  $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)))
+  $t = ($all | ForEach-Object { $_.Current.Name }) -join " "
+  [regex]::Matches($t, '\bw\d\d\b').Count
+}
+function FieldEnabled([IntPtr]$h) { $e = EditOf $h; [bool]($e -and $e.Current.IsEnabled) }
+# the field must be editable and in front before a key is sent to it
+function WaitEditable([IntPtr]$h, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { if ((FieldEnabled $h) -and (Front) -eq $h) { return $true }; Start-Sleep -Milliseconds 50 }; $false }
+function WaitField([IntPtr]$h, [string]$want, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { if ((FieldText $h) -ceq $want) { return $true }; Start-Sleep -Milliseconds 50 }; (FieldText $h) -ceq $want }
+function ShortLine([string]$s) { $c = ($s.Trim() -replace "\s+", " "); $c.Substring(0, [math]::Min(80, $c.Length)) }
 function TypeInto([IntPtr]$h, [string]$text, [int]$trig = -1, [Action]$trigger = $null) {
   $post = $null
   if ($Dry) { $vp = (EditOf $h).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern); $post = [Action[char]] { param($c) $vp.SetValue($vp.Current.Value + [string]$c) } }
@@ -502,60 +516,108 @@ try {
     BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
   }
 
+  if ($list -contains "quick") {
+    Note "CASE" "quick: the reply held on purpose; further submits are refused and come back in order; after the restored draft is sent only the later refusal comes back"
+    $hold = "solo: a second message while the first is being handled is not taken"
+    WaitIdle
+    [void](Cmd "press:double click")
+    if (-not (WaitShown $BUBBLE $true 3000)) { VoidErr "quick: the bubble input did not open" }
+    $b = Win $BUBBLE
+    if (-not (WaitEditable $b 3000)) { VoidErr "quick: the bubble input did not take the keyboard" }
+    $t0 = Cmd "type:one [fake:slow]"
+    if (-not (WaitLine $t0 '^call peak solo$' 4000)) { VoidErr "quick: the first message was not sent" }
+    $t = Cmd "type:two [fake:slow]"
+    Check ([bool](WaitLine $t ('^' + [regex]::Escape($hold)) 2000)) "quick: the second submit is refused while the first is held"
+    $t = Cmd "type:three"
+    Check ([bool](WaitLine $t ('^' + [regex]::Escape($hold)) 2000)) "quick: the third submit is refused too"
+    if (@(LinesAfter $t0 '^line peak say').Count -gt 0) { VoidErr "quick: the first reply arrived before the two further submits were made: not the held state" }
+    Check (WaitField $b "two [fake:slow] three" 3000) "quick: both refused texts are back in the field, in order, once"
+    Note "INFO" ("quick: field: " + (FieldText $b))
+    Check ([bool](WaitLine $t0 '^line peak say' 9000)) "quick: the held reply arrives"
+    Check (@(LinesAfter $t0 '^call peak solo$').Count -eq 1) "quick: the accepted send happened once"
+    if (-not (WaitEditable $b 4000)) { VoidErr "quick: the field is not editable after the reply" }
+    Check ((FieldText $b) -ceq "two [fake:slow] three") "quick: the restored draft is still there after the reply"
+    $t1 = NowMs
+    if (-not (KeysTo $b "Enter in the bubble (send the restored draft)" "enter" @(0x0D))) { VoidErr "quick: the bubble lost the keyboard before Enter" }
+    if (-not (WaitLine $t1 '^call peak solo$' 4000)) { VoidErr "quick: the restored draft was not sent" }
+    $t = Cmd "type:four"
+    Check ([bool](WaitLine $t ('^' + [regex]::Escape($hold)) 2000)) "quick: a later submit is refused while the restored one is held"
+    Check (WaitField $b "four" 3000) "quick: only the later refused text comes back"
+    Note "INFO" ("quick: field: " + (FieldText $b))
+    Check ([bool](WaitLine $t1 '^line peak say' 9000)) "quick: the second held reply arrives"
+    Start-Sleep 1
+    Check (@(LinesAfter $t0 '^call peak solo$').Count -eq 2) "quick: two sends in all, no duplicate"
+    Check ((FieldText $b) -ceq "four") "quick: the field still holds only the later refused text"
+    BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
+  }
+
   if ($list -contains "typing") {
-    Note "CASE" "typing: Peak's bubble input typed in while a reply arrives in it, against no reply (ADR-0187)"
+    Note "CASE" "typing: Peak's bubble field typed in while a long reply is being revealed above it, against the same reply already shown (ADR-0187)"
     WaitIdle
     [void](Cmd "press:double click")
     if (-not (WaitShown $BUBBLE $true 3000)) { VoidErr "typing: the bubble input did not open" }
     $b = Win $BUBBLE
-    if (-not (WaitFront $b 3000)) { VoidErr "typing: the bubble input did not take the keyboard" }
-    $kinds = @(@("line") * $Trials + @("control") * $Trials) | Sort-Object { $rng.Next() }
-    $tally = @{ line = @(0, 0); control = @(0, 0); spont = 0; noline = 0; late = 0; nosurface = 0; nopresent = 0 }
+    if (-not (WaitEditable $b 3000)) { VoidErr "typing: the bubble input did not take the keyboard" }
+    $total = 45
+    # paired: each pair is one reveal trial and one static trial of the same reply, in a random order
+    $kinds = @(); for ($i = 0; $i -lt $Trials; $i++) { $kinds += @(@("reply", "control") | Sort-Object { $rng.Next() }) }
+    $tally = @{ reply = @(0, 0); control = @(0, 0) }; $voids = New-Object System.Collections.Generic.List[string]
     if ($MinValid -le 0) { $MinValid = [int][math]::Ceiling(0.75 * $Trials) }
     $n = 0
     foreach ($k in $kinds) {
       $n++
+      $why = ""; $w1 = -1; $w2 = -1; $sent = 0; $whole = $false; $got = ""
       $b = Win $BUBBLE
       if ($b -eq [IntPtr]::Zero) { VoidErr "typing trial ${n}: the bubble input is gone" }
+      if (-not (WaitEditable $b 8000)) { VoidErr "typing trial ${n}: the field is not editable with the keyboard" }
       if (-not (KeysTo $b "clear the field (Ctrl+A, Backspace)" "clear" @(0x11, 0x41))) { VoidErr "typing trial ${n}: the bubble lost the keyboard" }
       if (-not (KeysTo $b "clear the field (Backspace)" "backspace" @(0x08))) { VoidErr "typing trial ${n}: the bubble lost the keyboard before Backspace" } # the foreground is read again for this key too
       Start-Sleep -Milliseconds 400
       if ((FieldText $b) -ne "") { VoidErr "typing trial ${n}: the field could not be cleared" }
-      $t0 = NowMs; $trig = -1; $act = $null
-      $script:trigAt = 0
-      if ($k -eq "line") { $trig = $rng.Next(15, 70); $act = [Action] { $script:trigAt = NowMs; CmdNoWait "type:a4 ping $n" } }
-      $r = TypeInto $b $Text $trig $act
-      $typedEnd = NowMs
-      if ($r.stop -eq "front") { VoidErr "typing trial ${n}: the bubble lost the keyboard during the trial" }
-      if ($act -and -not (CmdConsumed)) { VoidErr "typing trial ${n}: the program did not read the command" }
-      Start-Sleep -Milliseconds 800
-      $got = FieldText $b
+      $t0 = NowMs
+      CmdNoWait "type:[fake:long] p$n"
+      if (-not (CmdConsumed)) { VoidErr "typing trial ${n}: the program did not read the command" }
+      # the send and the busy period end before any key: keys are only ever sent to an editable field
+      if (-not (WaitLine $t0 '^line peak say' 8000)) { $why = "no reply arrived" }
+      elseif (-not (WaitEditable $b 4000)) { $why = "the field did not become editable with the keyboard" }
+      else {
+        $want = if ($k -eq "reply") { 1 } else { $total }
+        $end = (Get-Date).AddMilliseconds(10000); while ((Get-Date) -lt $end -and (ReplyWords $b) -lt $want) { Start-Sleep -Milliseconds 50 }
+        $w0 = ReplyWords $b
+        if ($w0 -lt $want) { $why = "the reply was not observed in the bubble ($w0 of $total words)" }
+        elseif ($k -eq "reply" -and $w0 -ge $total) { $why = "the reply was already whole before the first key" }
+      }
+      if (-not $why) {
+        $script:w1 = -1; $script:trialB = $b
+        $act = [Action] { $script:w1 = ReplyWords $script:trialB } # read between the first and the last key, the same read in both arms
+        $r = TypeInto $b $Text 2 $act
+        $w2 = ReplyWords $b; $w1 = $script:w1; $sent = $r.sent
+        if ($r.stop -eq "front") { VoidErr "typing trial ${n}: the bubble lost the keyboard during the trial" }
+        Start-Sleep -Milliseconds 800
+        $got = FieldText $b; $whole = $Text -ceq $got
+        if ($r.stop) { $why = "typing stopped early ($($r.stop))" }
+        elseif (-not (FieldEnabled $b)) { $why = "the field was not editable at the end" }
+        elseif ($k -eq "reply" -and -not ($w1 -lt $total -and $w2 -gt $w1)) { $why = "the reply did not render between the first and last key ($w1 then $w2 of $total)" }
+        elseif ($k -eq "control" -and -not ($w1 -eq $total -and $w2 -eq $total)) { $why = "the static reply changed ($w1 then $w2 of $total)" }
+      }
       $i = 0; while ($i -lt $Text.Length -and $i -lt $got.Length -and $Text[$i] -eq $got[$i]) { $i++ }
-      $whole = $Text -ceq $got
-      $lineLogs = @(LinesAfter $t0 '^line peak say'); $arrived = $lineLogs.Count
-      $counted = $true; $note = ""
-      if ($k -eq "control" -and $arrived -gt 0) { $counted = $false; $tally.spont++; $note = "a line arrived by itself: not counted" }
-      if ($k -eq "line" -and $arrived -eq 0) { $counted = $false; $tally.noline++; $note = "no line arrived: not counted" }
-      # the stimulus must have come while keys were being sent: after the trigger key, before the last key (not merely sometime after the trial began)
-      if ($k -eq "line" -and $arrived -gt 0 -and -not ($lineLogs | Where-Object { $_.ms -ge $script:trigAt -and $_.ms -le $typedEnd })) { $counted = $false; $tally.late++; $note = "the line was not logged while keys were sent: not counted" }
-      # the line was said before it was presented: the presentation in the bubble (the program's `shown peak` line, after the say line) must also come while keys were sent
-      if ($k -eq "line" -and $counted) { $say = $lineLogs | Where-Object { $_.ms -ge $script:trigAt -and $_.ms -le $typedEnd } | Select-Object -First 1; if (-not (@(LinesAfter $say.ms '^shown peak \d+') | Where-Object { $_.ms -le $typedEnd })) { $counted = $false; $tally.nopresent++; $note = "the line was not presented in the bubble while keys were sent: not counted" } }
-      # and the own-input surface must have been there to see it: the bubble still shows and has the keyboard
-      if ($k -eq "line" -and $counted -and -not ((Shown $BUBBLE) -and (Front) -eq $b)) { $counted = $false; $tally.nosurface++; $note = "the bubble input was not showing with the keyboard after the line: not counted" }
+      $counted = -not $why
       if ($counted) { if ($whole) { $tally[$k][0]++ } else { $tally[$k][1]++; Note "FAIL" ("typing trial {0} ({1}): the text was not whole (missing {2}, extra {3}, first difference at {4})" -f $n, $k, [math]::Max(0, $Text.Length - $got.Length), [math]::Max(0, $got.Length - $Text.Length), $i) } }
-      Add-Content -Encoding utf8 $csv ("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10}" -f $n, $k, $r.sent, $whole, [math]::Max(0, $Text.Length - $got.Length), [math]::Max(0, $got.Length - $Text.Length), $(if ($whole) { -1 } else { $i }), $trig, $arrived, $counted, (("$note " + $(if ($whole) { "" } else { "got: $got" })).Trim() -replace ',', ';'))
-      if ($k -eq "line") { Start-Sleep -Milliseconds 1500 } # the reply settles before the next trial
+      else { $voids.Add("$k $n`: $why"); Note "INFO" "typing trial ${n} (${k}) not counted: $why" }
+      $note = $why; if (-not $whole -and $sent) { $note = ($note + " got: " + $got).Trim() }
+      Add-Content -Encoding utf8 $csv ("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11}" -f $n, $k, $sent, $whole, [math]::Max(0, $Text.Length - $got.Length), [math]::Max(0, $got.Length - $Text.Length), $(if ($whole -or -not $sent) { -1 } else { $i }), $w1, $w2, $total, $counted, ($note -replace ",", ";"))
     }
-    $summary["typing"] = ("with a reply arriving {0} whole, {1} broken; without {2} whole, {3} broken; not counted: {4} lines that came by themselves, {5} trials with no line, {6} lines outside the typing window, {8} not presented in time, {7} without the bubble's keyboard" -f $tally.line[0], $tally.line[1], $tally.control[0], $tally.control[1], $tally.spont, $tally.noline, $tally.late, $tally.nosurface, $tally.nopresent)
+    $summary["typing"] = ("while the reply renders {0} whole, {1} broken; with the reply already shown {2} whole, {3} broken; not counted: {4}" -f $tally.reply[0], $tally.reply[1], $tally.control[0], $tally.control[1], $voids.Count)
     Note "RESULT" "typing: $($summary['typing'])"
+    foreach ($v in $voids) { Note "INFO" "typing: not counted: $v" }
     BubbleEsc
-    $validLine = $tally.line[0] + $tally.line[1]; $validControl = $tally.control[0] + $tally.control[1]
-    if ($validLine -lt $MinValid -or $validControl -lt $MinValid) { VoidErr "typing: inconclusive: $validLine valid trials with a reply and $validControl without, fewer than the $MinValid required (the stimulus or the control was not there)" }
+    $validReply = $tally.reply[0] + $tally.reply[1]; $validControl = $tally.control[0] + $tally.control[1]
+    if ($validReply -lt $MinValid -or $validControl -lt $MinValid) { VoidErr "typing: inconclusive: $validReply valid trials while the reply renders and $validControl with it shown, fewer than the $MinValid required" }
   }
 } catch {
   $m = $_.Exception.Message
   $code = 2
-  if ($m -like "VOID: *") { Note "VOID" $m.Substring(6) } else { Note "VOID" ("script error: " + $m + " [line " + $_.InvocationInfo.ScriptLineNumber + ": " + (($_.InvocationInfo.Line + "").Trim() -replace "\s+", " ").Substring(0, [math]::Min(80, ($_.InvocationInfo.Line + "").Trim().Length)) + "]") }
+  if ($m -like "VOID: *") { Note "VOID" $m.Substring(6) } else { Note "VOID" ("script error: " + $m + " [line " + $_.InvocationInfo.ScriptLineNumber + ": " + (ShortLine ($_.InvocationInfo.Line + "")) + "]") }
 } finally {
   SaveProgramLog # before the program is stopped and the runner restores the data folder
   if ($script:proc) { Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue }

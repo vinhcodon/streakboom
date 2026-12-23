@@ -56,7 +56,7 @@ function BubbleHide {
   $g = ++$script:bubbleGen
   if ($Fault -ne "nodestroy") { Later ($DestroySec * 1000) { param($g) if ($script:bubbleGen -eq $g -and $script:bubble -and -not $script:bubble.IsVisible) { $script:bubble.Close(); $script:bubble = $null } } $g }
 }
-function OpenInput { $b = BubbleWin; $script:bubbleGen++; $script:bubbleField.Text = ""; $b.Show(); $S.panel = "chat"; SetFront (Hwnd $b) }
+function OpenInput { $b = BubbleWin; $script:bubbleGen++; $script:bubbleField.Text = ""; $script:bubbleField.IsEnabled = $true; $script:hold = $false; $script:reveal = $null; $script:bubbleLine.Text = ""; $b.Show(); $S.panel = "chat"; SetFront (Hwnd $b) }
 function PeakShow([bool]$on) { if ($on) { $peak.Show() } else { $peak.Hide(); BubbleHide } }
 
 function Press([string]$p) {
@@ -94,14 +94,7 @@ function Handle([string]$c) {
     Log "entry g=${g}: the box shown and focused at the commit"
     Later 1200 { Log "box hold false" }
   }
-  elseif ($c -like "type:*") {
-    if ($Fault -eq "noline") { return }
-    Later $(if ($Fault -eq "lateline") { 2500 } else { 250 }) {
-      Log "line peak say to=person Fine, as usual."
-      $show = { if ($script:bubble -and $S.panel -eq "chat") { $script:bubbleLine.Text = "Fine, as usual."; Log "shown peak 15"; if ($Fault -eq "dropletter") { $script:drops = 10 } } }
-      if ($Fault -eq "latepresent") { Later 2500 $show } elseif ($Fault -ne "nopresent") { & $show }
-    }
-  }
+  elseif ($c -like "type:*") { Submit $c.Substring(5) }
   elseif ($c -like "say:peak:*") {
     if ($S.panel -ne "chat") { $b = BubbleWin; $script:bubbleGen++; $script:bubbleLine.Text = $c.Substring(9); $b.Show(); if ($Fault -eq "stealfront") { SetFront (Hwnd $b) }; Later 1500 { BubbleHide } }
   }
@@ -110,12 +103,39 @@ function Handle([string]$c) {
   elseif ($c -eq "peakpose:release") { $S.pose = "idle" }
   else { Log "unknown command (fake program)" }
 }
+# the solo bubble's send: one at a time; a held or long reply as the real program's canned branch (lib/delivery.ts fakeSoloReply)
+$script:hold = $false; $script:given = @(); $script:reveal = $null; $script:revealAt = 0
+function Submit([string]$t) {
+  if ($script:hold) {
+    Log "solo: a second message while the first is being handled is not taken"
+    $script:given += $t
+    if ($Fault -eq "lostgive") { $script:bubbleField.Text = $t } else { $script:bubbleField.Text = ($script:given -join " ") }
+    return
+  }
+  $script:given = @(); $script:hold = $true
+  if ($script:bubbleField) { $script:bubbleField.Text = ""; $script:bubbleField.IsEnabled = $false }
+  Log "call peak solo"
+  if ($Fault -eq "noline") { $script:hold = $false; $script:bubbleField.IsEnabled = $true; return }
+  $slow = $t.Contains("[fake:slow]")
+  $line = if ($t.Contains("[fake:long]")) { ((1..45 | ForEach-Object { "w{0:D2}" -f $_ }) -join " ") + "." } else { "Fine, as usual." }
+  Later $(if ($slow) { 6000 } else { 100 }) {
+    param($line)
+    Log "line peak say to=person $line"
+    $script:hold = $false
+    if ($script:bubbleField -and $Fault -ne "locked") { $script:bubbleField.IsEnabled = $true }
+    if ($script:bubble -and $S.panel -eq "chat") {
+      if ($Fault -eq "noreveal") { $script:bubbleLine.Text = $line } else { $script:bubbleLine.Text = ""; $script:reveal = [System.Collections.Queue]::new([object[]]($line -split " ")) }
+      if ($Fault -eq "dropletter") { $script:drops = 10 }
+    }
+  } $line
+}
 function HandleKey([string]$k) {
   $front = (Get-Content $frontFile -ErrorAction SilentlyContinue | Select-Object -First 1)
   $onBubble = $script:bubble -and $script:bubble.IsVisible -and $front -eq [string](Hwnd $script:bubble)
   if ($k -eq "esc" -and $onBubble) { BubbleHide }
   elseif ($k -eq "clear" -and $onBubble) { $script:bubbleField.Text = "" }
   elseif ($k -eq "backspace") { } # the clear already emptied the field in the stand-in
+  elseif ($k -eq "enter" -and $onBubble -and $script:bubbleField.IsEnabled) { $x = $script:bubbleField.Text; $script:bubbleField.Text = ""; Submit $x }
   elseif ($k -eq "hotkey") { Press "shortcut" }
   elseif ($k -like "front:*") { SetFront ([long]$k.Substring(6)) }
 }
@@ -131,6 +151,8 @@ $timer.Add_Tick({
 ' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) { if ($pair[1] -eq "cmd") { Handle $one } else { HandleKey $one } } } }
     } catch [System.IO.IOException] { } catch { Log ("fake program error: " + $_.Exception.Message) }
   }
+  # the reply is revealed word by word above the field, as the bubble's typewriter does
+  if ($script:reveal -and $script:reveal.Count -gt 0 -and (NowMs) -ge $script:revealAt) { $script:bubbleLine.Text = ($script:bubbleLine.Text + " " + $script:reveal.Dequeue()).Trim(); $script:revealAt = (NowMs) + 30 }
   # the dry fault: after a line arrives the field loses its last letter on ten ticks (one lost between the harness's read and write of the field could be undone)
   if ($Fault -eq "dropletter" -and $script:drops -gt 0 -and $script:bubbleField -and $script:bubbleField.Text.Length -gt 0) { $script:drops--; $script:bubbleField.Text = $script:bubbleField.Text.Substring(0, $script:bubbleField.Text.Length - 1) }
   if ($Fault -eq "strayfront" -and $script:bubbleField -and $script:bubbleField.Text.Length -ge 30) { SetFront 4 }
