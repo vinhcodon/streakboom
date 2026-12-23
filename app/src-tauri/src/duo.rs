@@ -273,7 +273,7 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
                 // test aids for row 30a (ADR-0186 decision 4): the box window destroyed or its page loaded again; logged yes or no
                 "boxdestroy" => { let ok = app.get_webview_window(BOX_LABEL).is_some_and(|w| w.destroy().is_ok()); log(&app, &format!("boxdestroy: {}", if ok { "yes" } else { "no" })); }
                 "boxreload" => { let ok = app.get_webview_window(BOX_LABEL).is_some_and(|w| w.eval("location.reload()").is_ok()); log(&app, &format!("boxreload: {}", if ok { "yes" } else { "no" })); }
-                "bubblegap" => crate::bubble_gap_aid(&app), // test aid (V-244): a bubble_ensure inside the moment of the destroy
+                "bubblegap" => crate::bubble_gap_aid(&app), // test aid (V-249): a bubble_ensure inside the moment of the destroy
                 // a message typed to the pets without the box: `type:<text>` (the page routes it like the chat box does)
                 l if l.starts_with("type:") => { let _ = app.emit_to("main", "duo-type", l[5..].to_string()); }
                 // Quiet on or off as the page hears it, without the tray menu (the page handler only; the saved preference is not touched): `quiet:on`, `quiet:off`

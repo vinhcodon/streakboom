@@ -21,7 +21,7 @@
 #   recreate    the bubble is destroyed after it stays unused (45 s), and a double click makes and opens it again
 #   typing      ADR-0187: typing into Peak's bubble field while a long canned reply is revealed above it, against the same reply already shown (-Trials pairs);
 #               the send and the busy period end before any key; a trial whose render was not seen between the first and last key is not counted, with its reason
-#   gap         (not in the default list; V-244) a bubble_ensure inside the destroy of the old window, by the test aid bubblegap
+#   gap         (not in the default list; V-249) a bubble_ensure inside the destroy of the old window, by the test aid bubblegap
 #   boxlost     (not in the default list; T3b2 row 30a) the box destroyed and reloaded by test aids in a visit
 #   body        (not in the default list; row 29) sleep and an outside hide of Peak keep the visit
 #   scale       (not in the default list; row 31) by hand: the person changes the display scale while the box shows
@@ -574,7 +574,7 @@ try {
   }
 
   if ($list -contains "gap") {
-    Note "CASE" "gap: a bubble_ensure inside the moment the old bubble window is being destroyed (V-244); a new window is made and the input opens in it"
+    Note "CASE" "gap: a bubble_ensure inside the moment the old bubble window is being destroyed (V-249); a new window is made and the input opens in it"
     WaitIdle
     [void](Cmd "press:double click")
     if (-not (WaitShown $BUBBLE $true 3000)) { VoidErr "gap: the bubble input did not open" }

@@ -667,7 +667,7 @@ pub(crate) fn create_once<R>(lock: &Mutex<()>, exists: impl FnOnce() -> bool, ma
 /// How long the idle destroy waits for the window to leave the program's record before it gives up the lock.
 const BUBBLE_GONE_BOUND: Duration = Duration::from_secs(5);
 
-/// The idle destroy, under the same lock as the making (2026-12-23, V-244). `destroy` only posts a message: the window stays in the program's record until its
+/// The idle destroy, under the same lock as the making (2026-12-23, V-249). `destroy` only posts a message: the window stays in the program's record until its
 /// Destroyed event, so a bubble_ensure that came in between saw a window, made none, and the view was lost with the old one. The lock is therefore held until the
 /// window is gone (bounded). The event loop never takes this lock (bubble_ensure is async, the idle destroy has its own thread), so holding it cannot stop the
 /// loop from finishing the destruction. None: not wanted any more; Some(gone).
@@ -2301,7 +2301,7 @@ mod away_tests {
         assert!(src.contains(concat!("Ok(()) => \"keyboard ", "taken\"")), "taken is said only for Ok");
     }
 
-    /// V-244: an ensure that comes while the old window is being destroyed ends with a window. The "event loop" is a thread that removes the record later and,
+    /// V-249: an ensure that comes while the old window is being destroyed ends with a window. The "event loop" is a thread that removes the record later and,
     /// like the real one, takes no lock.
     #[test]
     fn an_ensure_during_the_destroy_waits_for_the_window_to_be_gone_and_makes_a_new_one() {
