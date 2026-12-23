@@ -664,6 +664,95 @@ pub(crate) fn create_once<R>(lock: &Mutex<()>, exists: impl FnOnce() -> bool, ma
     if exists() { None } else { Some(make()) }
 }
 
+/// How long the idle destroy waits for the window to leave the program's record before it gives up the lock.
+const BUBBLE_GONE_BOUND: Duration = Duration::from_secs(5);
+
+/// The idle destroy, under the same lock as the making (2026-12-23, V-244). `destroy` only posts a message: the window stays in the program's record until its
+/// Destroyed event, so a bubble_ensure that came in between saw a window, made none, and the view was lost with the old one. The lock is therefore held until the
+/// window is gone (bounded). The event loop never takes this lock (bubble_ensure is async, the idle destroy has its own thread), so holding it cannot stop the
+/// loop from finishing the destruction. None: not wanted any more; Some(gone).
+pub(crate) fn destroy_and_wait(lock: &Mutex<()>, wanted: impl FnOnce() -> bool, destroy: impl FnOnce(), mut exists: impl FnMut() -> bool, bound: Duration) -> Option<bool> {
+    let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if !wanted() || !exists() {
+        return None;
+    }
+    destroy();
+    let t0 = std::time::Instant::now();
+    while exists() {
+        if t0.elapsed() >= bound {
+            return Some(false);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Some(true)
+}
+
+fn destroy_bubble(app: &AppHandle, wanted: impl FnOnce() -> bool) -> Option<bool> {
+    let gone = destroy_and_wait(
+        &BUBBLE_LOCK,
+        wanted,
+        || {
+            if let Some(w) = app.get_webview_window("bubble") {
+                let _ = w.destroy();
+            }
+        },
+        || app.get_webview_window("bubble").is_some(),
+        BUBBLE_GONE_BOUND,
+    );
+    if let (Some(gone), true) = (gone, overlay_allowed()) {
+        append_trace(app, "bubble-trace.log", if gone { "destroyed after idle" } else { "destroy sent, the window is still recorded" });
+    }
+    gone
+}
+
+/// Destroy the hidden window after it has stayed unused, to give its memory back; a later use (a newer generation) cancels it.
+fn arm_idle_destroy(app: &AppHandle, generation: u64) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(BUBBLE_IDLE_DESTROY);
+        let state = app.state::<AppState>();
+        destroy_bubble(&app, || state.bubble_gen.load(Ordering::Relaxed) == generation && !state.bubble.lock().unwrap().visible);
+    });
+}
+
+/// A use of the bubble window: cancels a pending idle destroy, then makes the window if there is none (waiting for a destroy that is under way). A window that
+/// stays hidden gets a new idle destroy.
+fn ensure_bubble(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let generation = state.bubble_gen.fetch_add(1, Ordering::Relaxed) + 1; // before the lock: a destroy that has not looked yet is called off
+    let _ = create_bubble(app);
+    if !state.bubble.lock().unwrap().visible {
+        arm_idle_destroy(app, generation);
+    }
+}
+
+/// TEST AID (developer command `bubblegap`, duo experiment only): put a bubble_ensure inside the moment between the destroy request and the Destroyed event.
+/// The event loop is held for 800 ms so that the moment is wide and certain; the destroy and the ensure are the program's own.
+pub(crate) fn bubble_gap_aid(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if app.state::<AppState>().bubble.lock().unwrap().visible || app.get_webview_window("bubble").is_none() {
+            duo::log(&app, "bubblegap: skipped (needs a hidden bubble window)");
+            return;
+        }
+        let _ = app.run_on_main_thread(|| std::thread::sleep(Duration::from_millis(800)));
+        std::thread::sleep(Duration::from_millis(50));
+        let app2 = app.clone();
+        let ensurer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            let had = app2.get_webview_window("bubble").is_some();
+            let t0 = std::time::Instant::now();
+            ensure_bubble(&app2);
+            (had, t0.elapsed().as_millis())
+        });
+        let gone = destroy_bubble(&app, || true);
+        let (had, waited) = ensurer.join().unwrap_or((false, 0));
+        let after = app.get_webview_window("bubble").is_some();
+        let yn = |b: bool| if b { "yes" } else { "no" };
+        duo::log(&app, &format!("bubblegap: old window still recorded at the ensure: {}; destroy finished: {}; ensure waited {} ms; bubble window after: {}", yn(had), yn(gone == Some(true)), waited, yn(after)));
+    });
+}
+
 fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
     let mut result = Ok(());
     create_once(&BUBBLE_LOCK, || app.get_webview_window("bubble").is_some(), || {
@@ -698,7 +787,7 @@ fn build_bubble(app: &AppHandle) -> tauri::Result<()> {
 /// the thread that handles a synchronous command, which can deadlock on Windows.)
 #[tauri::command]
 async fn bubble_ensure(app: AppHandle) {
-    let _ = create_bubble(&app);
+    ensure_bubble(&app);
 }
 
 #[derive(Clone, Serialize)]
@@ -812,21 +901,7 @@ fn bubble_hide(app: AppHandle, state: State<AppState>) {
         }
     }
     // Destroy the window if it stays unused, to give its memory back.
-    let gen_now = state.bubble_gen.fetch_add(1, Ordering::Relaxed) + 1;
-    let app2 = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(BUBBLE_IDLE_DESTROY);
-        let state = app2.state::<AppState>();
-        let _one = BUBBLE_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // not while the window is being made, and not made while it is destroyed
-        if state.bubble_gen.load(Ordering::Relaxed) == gen_now && !state.bubble.lock().unwrap().visible {
-            if let Some(w) = app2.get_webview_window("bubble") {
-                let _ = w.destroy();
-                if overlay_allowed() {
-                    append_trace(&app2, "bubble-trace.log", "destroyed after idle");
-                }
-            }
-        }
-    });
+    arm_idle_destroy(&app, state.bubble_gen.fetch_add(1, Ordering::Relaxed) + 1);
 }
 
 // ------------------------------------------------------------ settings and menus
@@ -2225,6 +2300,58 @@ mod away_tests {
         assert!(src.contains(concat!("Ok(()) => \"keyboard ", "taken\"")), "taken is said only for Ok");
     }
 
+    /// V-244: an ensure that comes while the old window is being destroyed ends with a window. The "event loop" is a thread that removes the record later and,
+    /// like the real one, takes no lock.
+    #[test]
+    fn an_ensure_during_the_destroy_waits_for_the_window_to_be_gone_and_makes_a_new_one() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        use std::sync::Arc;
+        let lock = Mutex::new(());
+        let recorded = Arc::new(AtomicBool::new(true));
+        let made = AtomicUsize::new(0);
+        let asked = Arc::new(AtomicBool::new(false));
+        std::thread::scope(|s| {
+            let (r2, a2) = (recorded.clone(), asked.clone());
+            s.spawn(move || {
+                while !a2.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                std::thread::sleep(Duration::from_millis(150));
+                r2.store(false, Ordering::SeqCst); // the Destroyed event
+            });
+            s.spawn(|| {
+                let gone = destroy_and_wait(&lock, || true, || asked.store(true, Ordering::SeqCst), || recorded.load(Ordering::SeqCst), Duration::from_secs(5));
+                assert_eq!(gone, Some(true));
+            });
+            s.spawn(|| {
+                while !asked.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                assert!(recorded.load(Ordering::SeqCst), "the ensure comes while the old window is still recorded");
+                create_once(&lock, || recorded.load(Ordering::SeqCst), || {
+                    made.fetch_add(1, Ordering::SeqCst);
+                    recorded.store(true, Ordering::SeqCst);
+                });
+            });
+        });
+        assert_eq!((made.load(Ordering::SeqCst), recorded.load(Ordering::SeqCst)), (1, true), "a new window, and it is there at the end");
+    }
+
+    #[test]
+    fn a_called_off_or_missing_window_is_not_destroyed_and_a_stuck_one_releases_the_lock_after_the_bound() {
+        use std::sync::atomic::AtomicUsize;
+        let lock = Mutex::new(());
+        let n = AtomicUsize::new(0);
+        let d = || {
+            n.fetch_add(1, Ordering::SeqCst);
+        };
+        assert_eq!(destroy_and_wait(&lock, || false, d, || true, Duration::from_millis(30)), None);
+        assert_eq!(destroy_and_wait(&lock, || true, d, || false, Duration::from_millis(30)), None);
+        assert_eq!(n.load(Ordering::SeqCst), 0);
+        assert_eq!(destroy_and_wait(&lock, || true, d, || true, Duration::from_millis(30)), Some(false));
+        assert!(lock.try_lock().is_ok(), "the lock is free again");
+    }
+
     #[test]
     fn the_bubble_window_is_made_once_under_a_lock_and_destroyed_under_the_same_lock() {
         use std::sync::atomic::{AtomicBool, AtomicUsize};
@@ -2248,8 +2375,11 @@ mod away_tests {
         let src = include_str!("lib.rs");
         let create = &src[src.find("fn create_bubble(").unwrap()..src.find("fn build_bubble(").unwrap()];
         assert!(create.contains("create_once(&BUBBLE_LOCK") && !create.contains("WebviewWindowBuilder"), "create_bubble goes through create_once and builds nothing itself");
-        let hide = &src[src.find("fn bubble_hide(").unwrap()..src.find("// ------------------------------------------------------------ settings and menus").unwrap()];
-        assert!(hide.contains("BUBBLE_LOCK.lock()") && hide.find("BUBBLE_LOCK.lock()").unwrap() < hide.find("w.destroy()").unwrap(), "the idle destroy holds the lock");
+        let destroy = &src[src.find("fn destroy_bubble(").unwrap()..src.find("fn arm_idle_destroy(").unwrap()];
+        assert!(destroy.contains("destroy_and_wait(") && destroy.contains("&BUBBLE_LOCK"), "the idle destroy holds the lock until the window is gone");
+        assert_eq!(src.matches(concat!("create_bubble(", "app)")).count(), 1, "only ensure_bubble makes it");
+        let ensure = &src[src.find("fn ensure_bubble(").unwrap()..src.find("pub(crate) fn bubble_gap_aid(").unwrap()];
+        assert!(ensure.find("bubble_gen.fetch_add").unwrap() < ensure.find("create_bubble(").unwrap(), "an ensure calls off a pending destroy before it waits");
         assert_eq!(src.matches("WebviewWindowBuilder::new(app, \"bubble\"").count(), 1, "one place builds the bubble window");
     }
 

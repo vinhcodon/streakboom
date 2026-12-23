@@ -95,6 +95,11 @@ function Handle([string]$c) {
     Later 1200 { Log "box hold false" }
   }
   elseif ($c -like "type:*") { Submit $c.Substring(5) }
+  elseif ($c -eq "bubblegap") {
+    if ($script:bubble) { $script:bubble.Close(); $script:bubble = $null }
+    if ($Fault -ne "nogapfix") { [void](Hwnd (BubbleWin)) }
+    Log ("bubblegap: old window still recorded at the ensure: yes; destroy finished: yes; ensure waited 700 ms; bubble window after: " + $(if ($Fault -eq "nogapfix") { "no" } else { "yes" }))
+  }
   elseif ($c -like "say:peak:*") {
     if ($S.panel -ne "chat") { $b = BubbleWin; $script:bubbleGen++; $script:bubbleLine.Text = $c.Substring(9); $b.Show(); if ($Fault -eq "stealfront") { SetFront (Hwnd $b) }; Later 1500 { BubbleHide } }
   }

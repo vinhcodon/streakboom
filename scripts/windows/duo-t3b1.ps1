@@ -21,6 +21,7 @@
 #   recreate    the bubble is destroyed after it stays unused (45 s), and a double click makes and opens it again
 #   typing      ADR-0187: typing into Peak's bubble field while a long canned reply is revealed above it, against the same reply already shown (-Trials pairs);
 #               the send and the busy period end before any key; a trial whose render was not seen between the first and last key is not counted, with its reason
+#   gap         (not in the default list; V-244) a bubble_ensure inside the destroy of the old window, by the test aid bubblegap
 #   quick       (not in the default list) the held reply: refused submits come back in order, once; after the restored draft is sent only the later one comes back
 # Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
 # precondition or stimulus was not there). Decided BEFORE the run (R2 of #28, Codex X1):
@@ -549,6 +550,30 @@ try {
     Check (@(LinesAfter $t0 '^call peak solo$').Count -eq 2) "quick: two sends in all, no duplicate"
     Check ((FieldText $b) -ceq "four") "quick: the field still holds only the later refused text"
     BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
+  }
+
+  if ($list -contains "gap") {
+    Note "CASE" "gap: a bubble_ensure inside the moment the old bubble window is being destroyed (V-244); a new window is made and the input opens in it"
+    WaitIdle
+    [void](Cmd "press:double click")
+    if (-not (WaitShown $BUBBLE $true 3000)) { VoidErr "gap: the bubble input did not open" }
+    BubbleEsc
+    if (-not (WaitShown $BUBBLE $false 3000)) { VoidErr "gap: the bubble input could not be closed" }
+    $old = Win $BUBBLE $false
+    if ($old -eq [IntPtr]::Zero) { VoidErr "gap: no hidden bubble window to destroy" }
+    $t = Cmd "bubblegap"
+    $l = WaitLine $t '^bubblegap: ' 8000
+    if (-not $l) { VoidErr "gap: the test aid logged nothing" }
+    Note "INFO" ("gap: " + (LinesAfter $t '^bubblegap: ' | Select-Object -First 1))
+    if (-not (@(LinesAfter $t 'old window still recorded at the ensure: yes').Count)) { VoidErr "gap: the boundary was not hit: the old window was not recorded at the ensure" }
+    Check (@(LinesAfter $t 'destroy finished: yes;.*bubble window after: yes').Count -eq 1) "gap: the destroy finished and the ensure left a bubble window"
+    Start-Sleep -Milliseconds 1500
+    BubbleWindows "after the gap"
+    Check ((Win $BUBBLE $false) -ne [IntPtr]::Zero -and (Win $BUBBLE $false) -ne $old) "gap: the window is a new one"
+    [void](Cmd "press:double click")
+    Check (WaitShown $BUBBLE $true 4000) "gap: the input opens in the new window"
+    if (Shown $BUBBLE) { Check (WaitEditable (Win $BUBBLE) 4000) "gap: its field is editable with the keyboard" }
+    BubbleEsc
   }
 
   if ($list -contains "typing") {
