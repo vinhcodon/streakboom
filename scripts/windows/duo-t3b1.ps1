@@ -25,9 +25,11 @@
 #   stays       (not in the default list; ADR-0200) Paws leaves, the box stays: no fade, presses and Peak's answers stay in it, a close returns to the bubble
 #   boxlost     (not in the default list; T3b2 row 30a) the box destroyed and reloaded by test aids in a visit
 #   body        (not in the default list; row 29) sleep and an outside hide of Peak keep the visit
-#   scale       (not in the default list; row 31) by hand: the person changes the display scale while the box shows. The harness reads the box's DPI
-#               (GetDpiForWindow) and its monitor's DPI (GetDpiForMonitor) apart from the work area (#29, Codex's point 2): a scale change is a change of the
-#               monitor's DPI, and the box must follow it; a change of the work area alone is the separate display route. Neither within the time is a VOID.
+#   scale       (not in the default list; row 31) by hand: the person changes the display scale while the box shows. The harness reads the box's rectangle,
+#               its monitor's work area, the box's DPI and an independent reference DPI apart (#29, Codex's points 2 and 3): the reference is GetDpiForWindow on
+#               a 1x1 transparent, never-activated per-monitor-aware window of the harness's own on the box's monitor (GetDpiForMonitor is not for a per-monitor-
+#               aware thread). Every read is validated. The route is judged on the SETTLED observation (unchanged for 4 s): a new reference DPI is a scale
+#               change, and the box must follow it; a new work area with the same DPI is the display route. No change, no settling, or an invalid read: VOID.
 #   quick       (not in the default list) the held reply: refused submits come back in order, once; after the restored draft is sent only the later one comes back
 # Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
 # precondition or stimulus was not there). Decided BEFORE the run (R2 of #28, Codex X1):
@@ -192,33 +194,71 @@ public static class T3S {
   [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, int f);
   [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MI i);
   [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
-  [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int type, out uint x, out uint y);
-  // "box;work;window DPI;monitor DPI", all in real pixels. A DPI that cannot be read is 0 (GetDpiForWindow fails on a bad handle; the monitor call returns an error).
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowEx(int ex, string cls, string name, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr p);
+  [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
+  [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr h; public uint m; public IntPtr w; public IntPtr l; public uint t; public int x, y; }
+  [DllImport("user32.dll")] static extern int GetMessage(out MSG m, IntPtr h, uint a, uint b);
+  [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG m);
+  [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG m);
+  [DllImport("user32.dll")] static extern bool PostThreadMessage(uint t, uint m, IntPtr w, IntPtr l);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  static IntPtr refWin = IntPtr.Zero; static uint refThread = 0;
+  // Row 31: the reference window, made and pumped on its own thread under per-monitor-v2 awareness, so the system keeps its DPI current. Its own window only:
+  // 1x1, layered and fully transparent, click-through, a tool window that is never activated.
+  public static IntPtr RefStart(IntPtr box) {
+    var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); var i = new MI(); i.size = Marshal.SizeOf(typeof(MI)); bool ok = GetMonitorInfo(MonitorFromWindow(box, 0), ref i);
+    SetThreadDpiAwarenessContext(old); if (!ok) return IntPtr.Zero;
+    int x = i.work.l + 8, y = i.work.t + 8; var ready = new System.Threading.ManualResetEvent(false);
+    var t = new System.Threading.Thread(() => {
+      SetThreadDpiAwarenessContext(new IntPtr(-4));
+      refWin = CreateWindowEx(0x08000000 | 0x80 | 0x80000 | 0x20, "STATIC", "StreakboomScaleRef", 0x80000000, x, y, 1, 1, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero); // NOACTIVATE|TOOLWINDOW|LAYERED|TRANSPARENT, POPUP
+      if (refWin != IntPtr.Zero) { SetLayeredWindowAttributes(refWin, 0, 0, 2); ShowWindow(refWin, 4); } // alpha 0; SW_SHOWNOACTIVATE
+      refThread = GetCurrentThreadId(); ready.Set();
+      MSG m; while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { TranslateMessage(ref m); DispatchMessage(ref m); }
+      if (refWin != IntPtr.Zero) DestroyWindow(refWin); refWin = IntPtr.Zero;
+    });
+    t.IsBackground = true; t.Start(); ready.WaitOne(5000); return refWin;
+  }
+  public static void RefStop() { if (refThread != 0) PostThreadMessage(refThread, 0x12, IntPtr.Zero, IntPtr.Zero); refThread = 0; } // WM_QUIT
+  // "box;work;box DPI;reference DPI;problem", in real pixels. The problem is empty when every read is valid, else the first one that was not.
   public static string Place(IntPtr h) {
     var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); // real pixels, whatever the scale
-    R w; GetWindowRect(h, out w); var mon = MonitorFromWindow(h, 2); var i = new MI(); i.size = Marshal.SizeOf(typeof(MI)); GetMonitorInfo(mon, ref i);
-    uint wd = GetDpiForWindow(h); uint mx = 0, my = 0; if (GetDpiForMonitor(mon, 0, out mx, out my) != 0) mx = 0; // 0: MDT_EFFECTIVE_DPI
+    string bad = "";
+    R w; bool okw = GetWindowRect(h, out w); var mon = MonitorFromWindow(h, 0); var i = new MI(); i.size = Marshal.SizeOf(typeof(MI)); bool okm = mon != IntPtr.Zero && GetMonitorInfo(mon, ref i);
+    uint wd = GetDpiForWindow(h); uint rd = refWin != IntPtr.Zero && IsWindow(refWin) ? GetDpiForWindow(refWin) : 0;
+    var rmon = refWin != IntPtr.Zero ? MonitorFromWindow(refWin, 0) : IntPtr.Zero;
     SetThreadDpiAwarenessContext(old);
-    return w.l + "," + w.t + "," + w.r + "," + w.b + ";" + i.work.l + "," + i.work.t + "," + i.work.r + "," + i.work.b + ";" + wd + ";" + mx;
+    if (!okw || w.r <= w.l || w.b <= w.t) bad = "the box's rectangle";
+    else if (!okm || i.work.r <= i.work.l || i.work.b <= i.work.t) bad = "the work area";
+    else if (wd == 0) bad = "the box's DPI";
+    else if (rd == 0) bad = "the reference DPI";
+    else if (rmon != mon) bad = "the reference window is not on the box's monitor";
+    return w.l + "," + w.t + "," + w.r + "," + w.b + ";" + i.work.l + "," + i.work.t + "," + i.work.r + "," + i.work.b + ";" + wd + ";" + rd + ";" + bad;
   }
 }
 "@
-# Row 31 (#29, Codex's point 2): one read of the box's place as an object; the route of a change is "dpi" when the monitor's DPI changed (a scale change,
-# whatever the work area did), "work" when only the work area changed (a display or taskbar change), "" when neither did. -Fault scale-dpi, scale-nofollow
-# and scale-work make the dry run's reads after the first look like each route (the fake program's windows cannot change scale); live they are never used.
-function ScaleRead([IntPtr]$h, [bool]$later) {
+# Row 31 (#29, Codex's points 2 and 3): one read of the box's place as an object (rdpi: the reference DPI; problem: an invalid read, or ""). The route compares
+# the settled read with the one before: "dpi" when the reference DPI changed (a scale change, whatever the work area did), "work" when only the work area
+# changed, "" when neither did. -Fault scale-dpi, scale-nofollow, scale-work, scale-invalid and scale-workthendpi make the dry run's reads after the first
+# look like each case ($k counts the reads; the fake program's windows cannot change scale); live they are never used.
+function ScaleRead([IntPtr]$h, [int]$k) {
   $p = ([T3S]::Place($h)).Split(";")
-  $r = [pscustomobject]@{ box = @($p[0].Split(",") | ForEach-Object { [int]$_ }); work = @($p[1].Split(",") | ForEach-Object { [int]$_ }); wdpi = [int]$p[2]; mdpi = [int]$p[3] }
-  if ($Dry -and $later -and $Fault -like "scale-*") {
-    if ($Fault -eq "scale-dpi") { $r.mdpi = $r.mdpi + 48; $r.wdpi = $r.mdpi }
-    elseif ($Fault -eq "scale-nofollow") { $r.mdpi = $r.mdpi + 48 }
-    elseif ($Fault -eq "scale-work") { $r.work = @($r.work[0], $r.work[1], $r.work[2], ($r.work[3] - 40)) }
+  $r = [pscustomobject]@{ box = @($p[0].Split(",") | ForEach-Object { [int]$_ }); work = @($p[1].Split(",") | ForEach-Object { [int]$_ }); wdpi = [int]$p[2]; rdpi = [int]$p[3]; problem = $p[4] }
+  if ($Dry -and $k -ge 1 -and $Fault -like "scale-*") {
+    $dpi = $Fault -in @("scale-dpi", "scale-nofollow") -or ($Fault -eq "scale-workthendpi" -and $k -ge 4)
+    $work = $Fault -eq "scale-work" -or $Fault -eq "scale-workthendpi"
+    if ($work) { $r.work = @($r.work[0], $r.work[1], $r.work[2], ($r.work[3] - 40)) }
+    if ($dpi) { $r.rdpi = $r.rdpi + 48; if ($Fault -ne "scale-nofollow") { $r.wdpi = $r.rdpi } }
+    if ($Fault -eq "scale-invalid") { $r.rdpi = 0; $r.problem = "the reference DPI" }
     $r.box = @(($r.work[2] - ($r.box[2] - $r.box[0])), ($r.work[3] - ($r.box[3] - $r.box[1])), $r.work[2], $r.work[3]) # the box as the app places it: bottom right
   }
   $r
 }
-function ScaleText($r) { "box $($r.box -join ','); work $($r.work -join ','); box DPI $($r.wdpi); monitor DPI $($r.mdpi)" }
-function ScaleRoute($a, $b) { if ($b.mdpi -gt 0 -and $a.mdpi -gt 0 -and $b.mdpi -ne $a.mdpi) { "dpi" } elseif (($b.work -join ',') -ne ($a.work -join ',')) { "work" } else { "" } }
+function ScaleText($r) { "box $($r.box -join ','); work $($r.work -join ','); box DPI $($r.wdpi); reference DPI $($r.rdpi)" + $(if ($r.problem) { "; INVALID: $($r.problem)" } else { "" }) }
+function ScaleKey($r) { "$($r.box -join ',');$($r.work -join ',');$($r.wdpi);$($r.rdpi)" }
+function ScaleRoute($a, $b) { if ($b.rdpi -ne $a.rdpi) { "dpi" } elseif (($b.work -join ',') -ne ($a.work -join ',')) { "work" } else { "" } }
 
 # Evidence for the recreate case (Codex's proposal on #28, 2026-12-17): the bubble window as the harness SEES it (handle and whether it is shown), with the
 # time each change was first seen. Sampling, so a change is timed to the sample, not to the instant; a change between two samples of one state is missed.
@@ -729,30 +769,42 @@ try {
   }
 
   if ($list -contains "scale") {
-    Note "CASE" "scale (row 31, by hand): the box shows; the PERSON changes the display scale; the harness reads the box's rectangle, the work area and both DPIs"
+    Note "CASE" "scale (row 31, by hand): the box shows; the PERSON changes the display scale; the harness reads the box's rectangle, the work area, the box's DPI and a reference DPI"
     WaitIdle
     [void](Cmd "type:call Paws")
     if (-not (WaitShown $BOX $true 8000)) { VoidErr "scale: the box did not show" }
     [void](Cmd "pinbox")
     Start-Sleep -Seconds 4
     $h = Win $BOX
-    $before = ScaleRead $h $false
-    Note "INFO" "scale: before: $(ScaleText $before)"
-    if ($before.wdpi -le 0 -or $before.mdpi -le 0) { VoidErr "scale: the DPI could not be read before the change (window $($before.wdpi), monitor $($before.mdpi))" }
-    Write-Host ">>> CHANGE THE DISPLAY SCALE NOW (Settings > Display), within 120 s <<<"
-    $end = (Get-Date).AddSeconds($(if ($Dry) { 5 } else { 120 })); $now = $before
-    while ((Get-Date) -lt $end -and (ScaleRoute $before $now) -eq "") { Start-Sleep -Milliseconds 500; $now = ScaleRead $h $true }
-    $route = ScaleRoute $before $now
-    if ($route -eq "") { VoidErr "scale: neither the display scale (monitor DPI) nor the work area changed within the time" }
-    Start-Sleep -Seconds 4
-    $now = ScaleRead $h $true
-    Note "INFO" "scale: after ($route route): $(ScaleText $now)"
-    if ($now.wdpi -le 0 -or $now.mdpi -le 0) { VoidErr "scale: the DPI could not be read after the change (window $($now.wdpi), monitor $($now.mdpi))" }
-    if ($route -eq "dpi") { Check ($now.wdpi -eq $now.mdpi) "scale: the box follows the monitor's new DPI ($($before.mdpi) -> $($now.mdpi); the box's is $($now.wdpi))" }
-    else { Note "INFO" "scale: the work area changed with the DPI unchanged ($($now.mdpi)): the display route, not a scale change" }
-    $box4 = $now.box; $work = $now.work
-    Check ($box4[0] -ge $work[0] - 2 -and $box4[1] -ge $work[1] - 2 -and $box4[2] -le $work[2] + 2 -and $box4[3] -le $work[3] + 2) "scale: the box is inside the work area after the change"
-    Check ([math]::Abs($box4[2] - $work[2]) -le 2 -and [math]::Abs($box4[3] - $work[3]) -le 2) "scale: the box is at its bottom right"
+    if ([T3S]::RefStart($h) -eq [IntPtr]::Zero) { VoidErr "scale: the reference window could not be made" }
+    try {
+      $before = ScaleRead $h 0
+      Note "INFO" "scale: before: $(ScaleText $before)"
+      if ($before.problem) { VoidErr "scale: an invalid read before the change: $($before.problem)" }
+      Write-Host ">>> CHANGE THE DISPLAY SCALE NOW (Settings > Display), within 120 s <<<"
+      $end = (Get-Date).AddSeconds($(if ($Dry) { 8 } else { 120 })); $settleMs = $(if ($Dry) { 1500 } else { 4000 })
+      $k = 0; $first = ""; $last = $null; $since = $null; $settled = $null; $invalid = 0
+      while ((Get-Date) -lt $end) {
+        Start-Sleep -Milliseconds 500; $k++; $s = ScaleRead $h $k
+        if ($s.problem) { $invalid++; $last = $null; $since = $null; continue } # an invalid read is never judged, and it breaks the settling
+        if (-not $first -and (ScaleKey $s) -ne (ScaleKey $before)) { $first = ScaleRoute $before $s; if (-not $first) { $first = "box" }; Note "INFO" "scale: first change seen ($first): $(ScaleText $s)" }
+        if ($first) {
+          if ($last -and (ScaleKey $s) -eq (ScaleKey $last)) { if (-not $since) { $since = Get-Date } elseif (((Get-Date) - $since).TotalMilliseconds -ge $settleMs) { $settled = $s; break } }
+          else { $since = $null }
+          $last = $s
+        }
+      }
+      if (-not $first) { VoidErr "scale: neither the display scale (reference DPI) nor the work area changed within the time ($invalid invalid reads)" }
+      if (-not $settled) { VoidErr "scale: the change did not settle within the time ($invalid invalid reads; first change: $first)" }
+      $route = ScaleRoute $before $settled
+      Note "INFO" "scale: settled ($(if ($route) { $route } else { 'none' }) route; first change seen: $first; $invalid invalid reads): $(ScaleText $settled)"
+      if (-not $route) { VoidErr "scale: the settled reading has the DPI and the work area of before (the change came back)" }
+      if ($route -eq "dpi") { Check ($settled.wdpi -eq $settled.rdpi) "scale: the box follows the new DPI ($($before.rdpi) -> $($settled.rdpi); the box's is $($settled.wdpi))" }
+      else { Note "INFO" "scale: the work area changed with the DPI unchanged ($($settled.rdpi)): the display route, not a scale change" }
+      $box4 = $settled.box; $work = $settled.work
+      Check ($box4[0] -ge $work[0] - 2 -and $box4[1] -ge $work[1] - 2 -and $box4[2] -le $work[2] + 2 -and $box4[3] -le $work[3] + 2) "scale: the box is inside the work area after the change"
+      Check ([math]::Abs($box4[2] - $work[2]) -le 2 -and [math]::Abs($box4[3] - $work[3]) -le 2) "scale: the box is at its bottom right"
+    } finally { [T3S]::RefStop() }
     [void](Cmd "unpinbox")
     [void](Cmd "boxclose")
     Write-Host ">>> put the display scale back <<<"
