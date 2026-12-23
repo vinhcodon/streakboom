@@ -106,16 +106,27 @@ function Write-CmdFile([string]$text) {
   $end = (Get-Date).AddMilliseconds(2000)
   while ($true) { try { [System.IO.File]::WriteAllText($cmdFile, $text, [System.Text.Encoding]::ASCII); return } catch [System.UnauthorizedAccessException], [System.IO.IOException] { if ((Get-Date) -gt $end) { throw }; Start-Sleep -Milliseconds 40 } }
 }
+# whether the command file is still there. Under $ErrorActionPreference Stop, Test-Path throws "Access is denied" (UnauthorizedAccessException)
+# when it meets the file while the program is deleting it: on Windows a file being deleted by another process refuses access for a moment. Seen
+# 2 of 6 dry suites on 2026-12-24 and reproduced by a loop (4 in 1868 commands, all in the wait for the receipt). Only that refusal and an
+# IOException are retried, for up to 2 s, as duo-t3b1.ps1's WriteCmd; one that lasts longer stays an error that names the file.
+function Test-CmdFile {
+  $end = (Get-Date).AddMilliseconds(2000)
+  while ($true) {
+    try { return (Test-Path -LiteralPath $cmdFile) }
+    catch [System.UnauthorizedAccessException], [System.IO.IOException] { if ((Get-Date) -gt $end) { throw "the command file $cmdFile refused access for more than 2 s: $($_.Exception.Message)" }; Start-Sleep -Milliseconds 20 }
+  }
+}
 function LogAfter([long]$after, [string]$pattern) {
   @(Get-Content $logFile -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { if ($_ -match '^(\d{13}) (.*)$') { $ms = [long]$matches[1]; if ($ms -ge $after -and $matches[2] -match $pattern) { $ms } } }) | Select-Object -First 1
 }
 # one command: written, taken by the program (it deletes the file: the receipt), and, if the step says so, the program's own line after it
 function Send-Step($launch, [string]$cmd, [string]$expect = "", [int]$timeoutMs = 0) {
-  $end = (Get-Date).AddSeconds(5); while ((Test-Path $cmdFile) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 20 }
-  if (Test-Path $cmdFile) { Void "the program did not take the previous command" }
+  $end = (Get-Date).AddSeconds(5); while ((Test-CmdFile) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 20 }
+  if (Test-CmdFile) { Void "the program did not take the previous command" }
   $w = NowMs; Write-CmdFile $cmd; Add-Event $launch "written" $cmd
-  $end = (Get-Date).AddSeconds(3); while ((Test-Path $cmdFile) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 10 }
-  if (Test-Path $cmdFile) { Add-Event $launch "timeout" $cmd; Void "the program did not take '$cmd' within 3 s" }
+  $end = (Get-Date).AddSeconds(3); while ((Test-CmdFile) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 10 }
+  if (Test-CmdFile) { Add-Event $launch "timeout" $cmd; Void "the program did not take '$cmd' within 3 s" }
   Add-Event $launch "received" $cmd
   if ($expect) {
     $end = (Get-Date).AddMilliseconds($timeoutMs)
