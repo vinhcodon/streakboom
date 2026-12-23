@@ -726,31 +726,58 @@ fn ensure_bubble(app: &AppHandle) {
     }
 }
 
-/// TEST AID (developer command `bubblegap`, duo experiment only): put a bubble_ensure inside the moment between the destroy request and the Destroyed event.
-/// The event loop is held for 800 ms so that the moment is wide and certain; the destroy and the ensure are the program's own.
-pub(crate) fn bubble_gap_aid(app: &AppHandle) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        if app.state::<AppState>().bubble.lock().unwrap().visible || app.get_webview_window("bubble").is_none() {
-            duo::log(&app, "bubblegap: skipped (needs a hidden bubble window)");
-            return;
-        }
-        let _ = app.run_on_main_thread(|| std::thread::sleep(Duration::from_millis(800)));
-        std::thread::sleep(Duration::from_millis(50));
-        let app2 = app.clone();
-        let ensurer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            let had = app2.get_webview_window("bubble").is_some();
-            let t0 = std::time::Instant::now();
-            ensure_bubble(&app2);
-            (had, t0.elapsed().as_millis())
-        });
-        let gone = destroy_bubble(&app, || true);
-        let (had, waited) = ensurer.join().unwrap_or((false, 0));
-        let after = app.get_webview_window("bubble").is_some();
-        let yn = |b: bool| if b { "yes" } else { "no" };
-        duo::log(&app, &format!("bubblegap: old window still recorded at the ensure: {}; destroy finished: {}; ensure waited {} ms; bubble window after: {}", yn(had), yn(gone == Some(true)), waited, yn(after)));
+/// TEST AID (developer command `bubblegap`, duo experiment only): the page's NEXT bubble_ensure, the one of a real view it is about to deliver, is made to fall
+/// between the destroy request and the Destroyed event.
+static BUBBLE_GAP_ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) fn arm_bubble_gap() {
+    BUBBLE_GAP_ARMED.store(true, Ordering::SeqCst);
+}
+
+/// The armed ensure: the event loop is held so that the moment is certain, the program's own idle destroy posts its request (a channel says when), then the
+/// program's own ensure runs while the old handle is still recorded. Each step is logged in order; a timeout or a skip is said as such, never as a pass.
+fn gap_ensure(app: &AppHandle) {
+    let say = |l: &str| duo::log(app, &format!("bubblegap: {l}"));
+    let Some(old) = app.get_webview_window("bubble") else {
+        say("skipped: no old window");
+        return ensure_bubble(app);
+    };
+    if app.state::<AppState>().bubble.lock().unwrap().visible {
+        say("skipped: the bubble is showing");
+        return ensure_bubble(app);
+    }
+    let old_handle = old.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    drop(old);
+    let _ = app.run_on_main_thread(|| std::thread::sleep(Duration::from_millis(800)));
+    let (posted, was_posted) = std::sync::mpsc::channel();
+    let app2 = app.clone();
+    let destroyer = std::thread::spawn(move || {
+        destroy_and_wait(
+            &BUBBLE_LOCK,
+            || true,
+            || {
+                if let Some(w) = app2.get_webview_window("bubble") {
+                    let _ = w.destroy();
+                }
+                let _ = posted.send(());
+            },
+            || app2.get_webview_window("bubble").is_some(),
+            BUBBLE_GONE_BOUND,
+        )
     });
+    if was_posted.recv_timeout(Duration::from_secs(2)).is_err() {
+        say("TIMEOUT: the destroy was not posted");
+        return ensure_bubble(app);
+    }
+    say(&format!("destroy posted (old handle {old_handle})"));
+    say(&format!("ensure arrived, the old window still recorded: {}", if app.get_webview_window("bubble").is_some() { "yes" } else { "no" }));
+    ensure_bubble(app);
+    match destroyer.join().unwrap_or(None) {
+        Some(true) => say("the old window was unregistered before the replacement was made"),
+        Some(false) => say("TIMEOUT: the old window stayed recorded past the bound"),
+        None => say("rejected: nothing was destroyed"),
+    }
+    let new_handle = app.get_webview_window("bubble").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    say(&format!("done: replacement handle {new_handle}, a new window: {}", if new_handle != 0 && new_handle != old_handle { "yes" } else { "no" }));
 }
 
 fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
@@ -787,7 +814,11 @@ fn build_bubble(app: &AppHandle) -> tauri::Result<()> {
 /// the thread that handles a synchronous command, which can deadlock on Windows.)
 #[tauri::command]
 async fn bubble_ensure(app: AppHandle) {
-    ensure_bubble(&app);
+    if duo::enabled() && BUBBLE_GAP_ARMED.swap(false, Ordering::SeqCst) {
+        gap_ensure(&app);
+    } else {
+        ensure_bubble(&app);
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -2379,7 +2410,7 @@ mod away_tests {
         let destroy = &src[src.find("fn destroy_bubble(").unwrap()..src.find("fn arm_idle_destroy(").unwrap()];
         assert!(destroy.contains("destroy_and_wait(") && destroy.contains("&BUBBLE_LOCK"), "the idle destroy holds the lock until the window is gone");
         assert_eq!(src.matches(concat!("create_bubble(", "app)")).count(), 1, "only ensure_bubble makes it");
-        let ensure = &src[src.find("fn ensure_bubble(").unwrap()..src.find("pub(crate) fn bubble_gap_aid(").unwrap()];
+        let ensure = &src[src.find("fn ensure_bubble(").unwrap()..src.find("static BUBBLE_GAP_ARMED").unwrap()];
         assert!(ensure.find("bubble_gen.fetch_add").unwrap() < ensure.find("create_bubble(").unwrap(), "an ensure calls off a pending destroy before it waits");
         assert_eq!(src.matches("WebviewWindowBuilder::new(app, \"bubble\"").count(), 1, "one place builds the bubble window");
     }

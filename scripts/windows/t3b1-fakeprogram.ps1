@@ -97,10 +97,16 @@ function Handle([string]$c) {
   elseif ($c -like "type:*") { Submit $c.Substring(5) }
   elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat" }
   elseif ($c -eq "pawsleave") { Log "paws left the chat"; if ($Fault -eq "fades") { $box.Hide(); Log "box fade begins" } }
-  elseif ($c -eq "bubblegap") {
+  elseif ($c -eq "bubblegap") { $script:gap = $true }
+  elseif ($c -like "say:peak:*" -and $script:gap) {
+    $script:gap = $false
     if ($script:bubble) { $script:bubble.Close(); $script:bubble = $null }
-    if ($Fault -ne "nogapfix") { [void](Hwnd (BubbleWin)) }
-    Log ("bubblegap: old window still recorded at the ensure: yes; destroy finished: yes; ensure waited 700 ms; bubble window after: " + $(if ($Fault -eq "nogapfix") { "no" } else { "yes" }))
+    Log "bubblegap: destroy posted (old handle 1)"; Log "bubblegap: ensure arrived, the old window still recorded: yes"
+    Log "bubblegap: the old window was unregistered before the replacement was made"
+    if ($Fault -eq "nogapfix") { Log "bubblegap: done: replacement handle 0, a new window: no"; return }
+    $b = BubbleWin; $script:bubbleGen++; $mark = if ($Fault -eq "lostview") { "" } else { $c.Substring(9) }
+    $script:bubbleLine.Text = $mark; [System.IO.File]::WriteAllText((Join-Path (Split-Path $cmdFile) "dry-bubble-text.txt"), $mark); $b.Show()
+    Log "bubblegap: done: replacement handle 2, a new window: yes"; Later 4000 { BubbleHide }
   }
   elseif ($c -like "say:peak:*") {
     if ($S.panel -ne "chat") { $b = BubbleWin; $script:bubbleGen++; $script:bubbleLine.Text = $c.Substring(9); $b.Show(); if ($Fault -eq "stealfront") { SetFront (Hwnd $b) }; Later 1500 { BubbleHide } }

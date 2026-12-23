@@ -229,6 +229,11 @@ function KeysTo([IntPtr]$allowed, [string]$what, [string]$dryWord, [uint16[]]$vk
 }
 function EditOf([IntPtr]$h) { $root = [System.Windows.Automation.AutomationElement]::FromHandle($h); $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))) }
 function FieldText([IntPtr]$h) { $e = EditOf $h; if (-not $e) { VoidErr "the bubble's field could not be read" }; $vp = $null; if (-not $e.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { VoidErr "the bubble's field has no value to read" }; $vp.Current.Value }
+function BubbleText([IntPtr]$h) {
+  if ($Dry) { $p = Join-Path $Data "dry-bubble-text.txt"; if (Test-Path $p) { return "$(Get-Content $p -Raw)" }; return "" }
+  $all = [System.Windows.Automation.AutomationElement]::FromHandle($h).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)))
+  ($all | ForEach-Object { $_.Current.Name }) -join " "
+}
 # the reply words showing in the bubble (the canned long reply is w01..w45), read from the text elements; the hidden copy that keeps the bubble's size is not in the tree
 function ReplyWords([IntPtr]$h) {
   $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
@@ -596,15 +601,19 @@ try {
     if (-not (WaitShown $BUBBLE $false 3000)) { VoidErr "gap: the bubble input could not be closed" }
     $old = Win $BUBBLE $false
     if ($old -eq [IntPtr]::Zero) { VoidErr "gap: no hidden bubble window to destroy" }
-    $t = Cmd "bubblegap"
-    $l = WaitLine $t '^bubblegap: ' 8000
-    if (-not $l) { VoidErr "gap: the test aid logged nothing" }
-    Note "INFO" ("gap: " + (LinesAfter $t '^bubblegap: ' | Select-Object -First 1))
-    if (-not (@(LinesAfter $t 'old window still recorded at the ensure: yes').Count)) { VoidErr "gap: the boundary was not hit: the old window was not recorded at the ensure" }
-    Check (@(LinesAfter $t 'destroy finished: yes;.*bubble window after: yes').Count -eq 1) "gap: the destroy finished and the ensure left a bubble window"
-    Start-Sleep -Milliseconds 1500
+    [void](Cmd "bubblegap")
+    $mark = "gapmark-$((NowMs) % 100000)"
+    $t = Cmd "say:peak:$mark" # a real view, delivered by the page's own path: its bubble_ensure is the one the armed aid puts inside the destroy
+    if (-not (WaitLine $t '^bubblegap: (done|skipped|TIMEOUT|rejected)' 12000)) { VoidErr "gap: the test aid logged no end" }
+    foreach ($x in @(LinesAfter $t '^bubblegap: ')) { Note "INFO" ("gap: " + $x.t) }
+    if (@(LinesAfter $t '^bubblegap: (skipped|TIMEOUT|rejected)').Count) { VoidErr "gap: not exercised (skipped, rejected or timed out: see the lines above)" }
+    if (-not (@(LinesAfter $t 'still recorded: yes').Count)) { VoidErr "gap: the boundary was not hit: the old window was not recorded at the ensure" }
+    Check (@(LinesAfter $t 'was unregistered before the replacement was made').Count -eq 1) "gap: the replacement was made after the old window was unregistered"
+    Check (@(LinesAfter $t '^bubblegap: done: .*a new window: yes').Count -eq 1) "gap: the ensure left a new bubble window"
+    Check (WaitShown $BUBBLE $true 6000) "gap: the pending view renders in the new window with no press"
+    if (Shown $BUBBLE) { $seen = $false; $end = (Get-Date).AddSeconds(4); while (-not $seen -and (Get-Date) -lt $end) { $seen = (BubbleText (Win $BUBBLE)).Contains($mark); if (-not $seen) { Start-Sleep -Milliseconds 100 } }; Check $seen "gap: it is the marked line" }
     BubbleWindows "after the gap"
-    Check ((Win $BUBBLE $false) -ne [IntPtr]::Zero -and (Win $BUBBLE $false) -ne $old) "gap: the window is a new one"
+    Check ((Win $BUBBLE $false) -ne $old) "gap: the window is not the old one"
     [void](Cmd "press:double click")
     Check (WaitShown $BUBBLE $true 4000) "gap: the input opens in the new window"
     if (Shown $BUBBLE) { Check (WaitEditable (Win $BUBBLE) 4000) "gap: its field is editable with the keyboard" }
