@@ -653,10 +653,26 @@ const AWAY_SLICE: Duration = Duration::from_secs(20);
 
 /// A transparent topmost window of its own, so the bubble is never clipped by the small pet
 /// window and can sit on whichever side of the pet has room.
+/// One thing at a time may make or destroy the bubble window (2026-12-23): bubble_ensure is called by the page at every view change and is async, so two calls
+/// that both found no window each built one, and the second was left as an orphan that the idle destroy never found (seen as a new hidden window right after
+/// the destroy; the same kind of race as the shared object's, which BALL_LOCK closes).
+static BUBBLE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Make once: under the lock, `make` runs only if `exists` says there is none yet. Pure on purpose, so the two-thread test needs no window.
+pub(crate) fn create_once<R>(lock: &Mutex<()>, exists: impl FnOnce() -> bool, make: impl FnOnce() -> R) -> Option<R> {
+    let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if exists() { None } else { Some(make()) }
+}
+
 fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
-    if app.get_webview_window("bubble").is_some() {
-        return Ok(());
-    }
+    let mut result = Ok(());
+    create_once(&BUBBLE_LOCK, || app.get_webview_window("bubble").is_some(), || {
+        result = build_bubble(app);
+    });
+    result
+}
+
+fn build_bubble(app: &AppHandle) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, "bubble", WebviewUrl::App("bubble".into()))
         .title("Streakboom bubble")
         .inner_size(240.0, 80.0)
@@ -801,6 +817,7 @@ fn bubble_hide(app: AppHandle, state: State<AppState>) {
     std::thread::spawn(move || {
         std::thread::sleep(BUBBLE_IDLE_DESTROY);
         let state = app2.state::<AppState>();
+        let _one = BUBBLE_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // not while the window is being made, and not made while it is destroyed
         if state.bubble_gen.load(Ordering::Relaxed) == gen_now && !state.bubble.lock().unwrap().visible {
             if let Some(w) = app2.get_webview_window("bubble") {
                 let _ = w.destroy();
@@ -2206,6 +2223,34 @@ mod away_tests {
         assert!(fit.contains("show_taking_keyboard(&bubble)") && fit.contains("take_keyboard(&bubble)") && fit.contains("show_without_activating(&bubble)"));
         assert!(hide.contains("hide_window(&bubble)"));
         assert!(src.contains(concat!("Ok(()) => \"keyboard ", "taken\"")), "taken is said only for Ok");
+    }
+
+    #[test]
+    fn the_bubble_window_is_made_once_under_a_lock_and_destroyed_under_the_same_lock() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        // two callers that both look before either has made: without the lock both would make one (the orphan window of 2026-12-17)
+        let lock = Mutex::new(());
+        let exists = AtomicBool::new(false);
+        let made = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    create_once(&lock, || exists.load(Ordering::SeqCst), || {
+                        std::thread::sleep(Duration::from_millis(40)); // a slow make
+                        made.fetch_add(1, Ordering::SeqCst);
+                        exists.store(true, Ordering::SeqCst);
+                    });
+                });
+            }
+        });
+        assert_eq!(made.load(Ordering::SeqCst), 1, "made exactly once");
+        // the real code goes through it, and the idle destroy takes the same lock
+        let src = include_str!("lib.rs");
+        let create = &src[src.find("fn create_bubble(").unwrap()..src.find("fn build_bubble(").unwrap()];
+        assert!(create.contains("create_once(&BUBBLE_LOCK") && !create.contains("WebviewWindowBuilder"), "create_bubble goes through create_once and builds nothing itself");
+        let hide = &src[src.find("fn bubble_hide(").unwrap()..src.find("// ------------------------------------------------------------ settings and menus").unwrap()];
+        assert!(hide.contains("BUBBLE_LOCK.lock()") && hide.find("BUBBLE_LOCK.lock()").unwrap() < hide.find("w.destroy()").unwrap(), "the idle destroy holds the lock");
+        assert_eq!(src.matches("WebviewWindowBuilder::new(app, \"bubble\"").count(), 1, "one place builds the bubble window");
     }
 
     #[test]

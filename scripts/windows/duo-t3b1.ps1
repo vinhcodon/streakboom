@@ -109,6 +109,17 @@ public static class T3 {
     public static bool Unicode(char c) { return Send(new List<INPUT> { Key(0, c, 4), Key(0, c, 4 | 2) }); }
     /// virtual keys pressed together then released in reverse (Esc alone; Ctrl+A; Ctrl+Alt+P)
     public static bool Chord(ushort[] vks) { var l = new List<INPUT>(); foreach (var v in vks) l.Add(Key(v, 0, 0)); for (int i = vks.Length - 1; i >= 0; i--) l.Add(Key(vks[i], 0, 2)); return Send(l); }
+    /// EVERY top-level window of process `pid` whose title is `title`, as "handle:shown" or "handle:hidden" (a second window of one name is the orphan of 2026-12-17)
+    public static string AllOf(uint pid, string title) {
+        var o = new List<string>();
+        EnumWindows((h, l) => {
+            if (PidOf(h) != pid) return true;
+            var s = new StringBuilder(256); GetWindowTextW(h, s, 256);
+            if (s.ToString() == title) o.Add(((long)h).ToString() + ":" + (IsWindowVisible(h) ? "shown" : "hidden"));
+            return true;
+        }, IntPtr.Zero);
+        return string.Join(",", o);
+    }
     /// the top-level window of process `pid` whose title is `title` (compared here, never written); `visible`: only a shown one
     public static IntPtr Find(uint pid, string title, bool visible) {
         IntPtr r = IntPtr.Zero;
@@ -137,14 +148,19 @@ public static class T3 {
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
 # ---------------------------------------------------------------- the program's command file and log (as in T3a's harness)
+# the program reads the command file and then deletes it: a write in the instant between is refused ("Access is denied", seen in the dry suite on 12-17 and 12-23); try again for up to 2 s
+function WriteCmd([string]$f, [string]$command) {
+  $end = (Get-Date).AddMilliseconds(2000)
+  while ($true) { try { [System.IO.File]::WriteAllText($f, $command, [System.Text.Encoding]::ASCII); return } catch [System.UnauthorizedAccessException], [System.IO.IOException] { if ((Get-Date) -gt $end) { throw }; Start-Sleep -Milliseconds 40 } }
+}
 function Cmd([string]$command) {
   $f = Join-Path $Data "duo-cmd.txt"; $sent = NowMs
-  [System.IO.File]::WriteAllText($f, $command, [System.Text.Encoding]::ASCII)
+  WriteCmd $f $command
   $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }
   if (Test-Path $f) { VoidErr "the program did not read the command '$command' within 3 s" }
   Note "INFO" "sent $command"; return $sent
 }
-function CmdNoWait([string]$command) { [System.IO.File]::WriteAllText((Join-Path $Data "duo-cmd.txt"), $command, [System.Text.Encoding]::ASCII) }
+function CmdNoWait([string]$command) { WriteCmd (Join-Path $Data "duo-cmd.txt") $command }
 function CmdConsumed { $f = Join-Path $Data "duo-cmd.txt"; $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }; -not (Test-Path $f) }
 function Lines { @(Get-Content (Join-Path $Data "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { if ($_ -match '^(\d{13}) (.*)$') { $ms = [long]$matches[1]; if ($ms -ge $runStart) { [pscustomobject]@{ ms = $ms; t = $matches[2] } } } }) }
 function LinesAfter([long]$after, [string]$pattern) { @(Lines | Where-Object { $_.ms -ge $after -and $_.t -match $pattern }) }
@@ -162,6 +178,12 @@ $script:bubbleSeen = $null; $script:bubbleChanges = New-Object System.Collection
 function BubbleSample {
   $h = Win $BUBBLE $false; $state = if ($h -eq [IntPtr]::Zero) { "no window" } else { "hwnd {0}, {1}" -f [int64]$h, $(if (Shown $BUBBLE) { "shown" } else { "hidden" }) }
   if ($state -ne $script:bubbleSeen) { $script:bubbleSeen = $state; $script:bubbleChanges.Add(("{0} {1}: {2}" -f (NowMs), (Get-Date -Format "HH:mm:ss.fff"), $state)) }
+}
+# every window titled like the bubble, at a named moment; more than one at any moment is a FAIL (never a pass by the first match)
+function BubbleWindows([string]$moment) {
+  $all = [T3]::AllOf($script:progPid, $BUBBLE); $n = @($all -split "," | Where-Object { $_ }).Count
+  Evidence ("bubble windows {0}: {1} ({2})" -f $moment, $n, $(if ($all) { $all } else { "none" }))
+  Check ($n -le 1) ("recreate: at most one bubble window {0} (found {1})" -f $moment, $n)
 }
 function Evidence([string]$text) { Note "INFO" "recreate-evidence: $text"; Add-Content -Encoding utf8 (Join-Path $Out "recreate-evidence.txt") ("{0} {1}" -f (NowMs), $text) }
 # the window in front: live, the system's; dry, the handle the stand-in program says is in front (it never takes the foreground)
@@ -458,17 +480,20 @@ try {
     BubbleSample
     Evidence ("bubble changes seen before the idle wait: " + ($(if ($script:bubbleChanges.Count) { ($script:bubbleChanges -join " | ") } else { "none" })))
     $old = Win $BUBBLE $false
+    BubbleWindows "at the idle start"
     Evidence ("idle wait starts; old window handle {0}" -f [int64]$old)
     Note "INFO" "waiting $RecreateWaitSec s with the bubble unused"
     $idleStart = NowMs; $gone = 0; $mark = $script:bubbleChanges.Count; $end = (Get-Date).AddSeconds($RecreateWaitSec)
     while ((Get-Date) -lt $end) { BubbleSample; if (-not $gone -and (Win $BUBBLE $false) -eq [IntPtr]::Zero) { $gone = NowMs }; Start-Sleep -Milliseconds 200 }
     if (-not $gone -and (Win $BUBBLE $false) -eq [IntPtr]::Zero) { $gone = NowMs }
+    BubbleWindows "at the end of the wait"
     Evidence ($(if ($gone) { "old window seen gone {0} ms after the idle start" -f ($gone - $idleStart) } else { "old window still there after the whole wait: handle {0}" -f [int64](Win $BUBBLE $false) }))
     for ($i = $mark; $i -lt $script:bubbleChanges.Count; $i++) { Evidence ("during the wait: " + $script:bubbleChanges[$i]) }
     Check ((Win $BUBBLE $false) -eq [IntPtr]::Zero) "recreate: the bubble window is gone"
     $t = Cmd "press:double click"
     Check (WaitShown $BUBBLE $true 5000) "recreate: a double click makes and shows it again"
     $new = Win $BUBBLE $false
+    BubbleWindows "after the double click"
     Evidence ("new window handle {0} ({1} the old {2}), seen shown {3} ms after the double click" -f [int64]$new, $(if ($new -eq $old) { "the SAME as" } else { "different from" }), [int64]$old, ((NowMs) - $t))
     $focusAt = 0; $end = (Get-Date).AddMilliseconds(3000)
     while ((Get-Date) -lt $end -and -not $focusAt) { if ((Front) -eq $new) { $e = EditOf $new; if ($e -and ($Dry -or $e.Current.HasKeyboardFocus)) { $focusAt = NowMs } }; if (-not $focusAt) { Start-Sleep -Milliseconds 50 } }
@@ -530,7 +555,7 @@ try {
 } catch {
   $m = $_.Exception.Message
   $code = 2
-  if ($m -like "VOID: *") { Note "VOID" $m.Substring(6) } else { Note "VOID" ("script error: " + $m) }
+  if ($m -like "VOID: *") { Note "VOID" $m.Substring(6) } else { Note "VOID" ("script error: " + $m + " [line " + $_.InvocationInfo.ScriptLineNumber + ": " + (($_.InvocationInfo.Line + "").Trim() -replace "\s+", " ").Substring(0, [math]::Min(80, ($_.InvocationInfo.Line + "").Trim().Length)) + "]") }
 } finally {
   SaveProgramLog # before the program is stopped and the runner restores the data folder
   if ($script:proc) { Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue }

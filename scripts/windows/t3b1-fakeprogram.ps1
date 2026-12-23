@@ -45,6 +45,7 @@ function BubbleWin {
     $script:bubbleField = New-Object System.Windows.Controls.TextBox
     [void]$sp.Children.Add($script:bubbleLine); [void]$sp.Children.Add($script:bubbleField)
     $script:bubble.Content = $sp
+    if ($Fault -eq "orphan") { $script:orphan = NewWindow "Streakboom bubble" 560 380 260 90; [void](Hwnd $script:orphan) } # a second window of the same name, never closed (the 2026-12-17 race)
   }
   $script:bubble
 }
