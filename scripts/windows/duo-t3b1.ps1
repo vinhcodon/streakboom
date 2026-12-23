@@ -21,7 +21,7 @@
 #   recreate    the bubble is destroyed after it stays unused (45 s), and a double click makes and opens it again
 #   typing      ADR-0187: typing into Peak's bubble field while a long canned reply is revealed above it, against the same reply already shown (-Trials pairs);
 #               the send and the busy period end before any key; a trial whose render was not seen between the first and last key is not counted, with its reason
-#   gap         (not in the default list; V-244) a bubble_ensure inside the destroy of the old window, by the test aid bubblegap
+#   gap         (not in the default list; V-249) a bubble_ensure inside the destroy of the old window, by the test aid bubblegap
 #   quick       (not in the default list) the held reply: refused submits come back in order, once; after the restored draft is sent only the later one comes back
 # Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
 # precondition or stimulus was not there). Decided BEFORE the run (R2 of #28, Codex X1):
@@ -553,7 +553,7 @@ try {
   }
 
   if ($list -contains "gap") {
-    Note "CASE" "gap: a bubble_ensure inside the moment the old bubble window is being destroyed (V-244); a new window is made and the input opens in it"
+    Note "CASE" "gap: a bubble_ensure inside the moment the old bubble window is being destroyed (V-249); a new window is made and the input opens in it"
     WaitIdle
     [void](Cmd "press:double click")
     if (-not (WaitShown $BUBBLE $true 3000)) { VoidErr "gap: the bubble input did not open" }
