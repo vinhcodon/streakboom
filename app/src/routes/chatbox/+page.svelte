@@ -113,6 +113,16 @@
     if (pawsMode === "chat") void invoke("chatbox_composition", { active }).catch(() => {});
     else void emitTo("main", "chatbox-composing", active).catch(() => {});
   }
+  /** A real close or hide, not an ordinary blur: a composition the typing program never ended is dropped here (Codex on #29). Only the settled text stays; held
+   *  returns go in once. Without it the next opening still said "composing": Enter stayed blocked and the returns never went in. */
+  function resetAtClose() {
+    if (!composing) return;
+    composing = false;
+    draft = settledDraft;
+    reportComposition(false);
+    returnsHeld.settled();
+    settledDraft = draft;
+  }
   function onKey(e: KeyboardEvent) {
     if (composing || chatKeyBelongsToIme(e)) return; // a word still being composed (a typing mode) is not a key of the box
     // the list of mentions, while it is open
@@ -202,6 +212,7 @@
     void (async () => {
       offs.push(await listen<BoxView>("chatbox-view", (e) => { view = e.payload; void refreshPresence(); }));
       offs.push(await listen<boolean>("chatbox-mode", (e) => { engaged = e.payload; }));
+      offs.push(await listen("chatbox-reset", resetAtClose));
       offs.push(await listen("chatbox-members", () => void refreshPresence())); // #17: who is in the chat changed
       offs.push(await listen<{ id: string; text: string }>("chatbox-restore", (e) => returnsHeld.arrive(composing, e.payload.id, e.payload.text))); // #19: waiting messages not sent (the visit was dismissed) come back to the field
       pawsMode = await invoke<string>("duo_paws_mode").catch(() => "walk");

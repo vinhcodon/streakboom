@@ -1082,10 +1082,18 @@ fn provider_is_blocked(fake: bool, no_brain: Option<&str>, identifier: &str) -> 
 /// with the command's name only.
 fn provider_blocked(app: &AppHandle, command: &str) -> Result<(), AiError> {
     if !provider_is_blocked(duo::duo_fake(), std::env::var("STREAKBOOM_TEST_NO_BRAIN").ok().as_deref(), &app.config().identifier) {
+        // every request passes here: in the duospike build each one leaves a line, so that a run can show that none was made
+        if app.config().identifier == "com.streakboom.duospike" { duo::log(app, &format!("provider request: {command}")); }
         return Ok(());
     }
     duo::log(app, &format!("provider blocked: {command}"));
     Err(AiError::new(Kind::Network, "test build: no provider"))
+}
+
+/// A line for a measuring run: written in the duospike build only, with the experiment on or off.
+#[tauri::command]
+fn test_log(app: AppHandle, line: String) {
+    if app.config().identifier == "com.streakboom.duospike" { duo::log(&app, &line); }
 }
 
 /// One request to the active provider, with failover to another model when the model is unknown,
@@ -2354,6 +2362,7 @@ pub fn run() {
             brain_set_provider,
             brain_chat,
             brain_remember,
+            test_log,
             brain_forget,
             open_key_page
         ])

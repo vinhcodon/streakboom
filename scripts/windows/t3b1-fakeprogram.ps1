@@ -82,7 +82,7 @@ function Press([string]$p) {
     "ShowPeak" { if ($Fault -ne "noshow") { PeakShow $true } }
     "TogglePeak" { PeakShow (-not $pv) }
     "FocusBox" { $box.Show(); SetFront (Hwnd $box) }
-    "BoxTray" { $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "box session ends"; Log "visit ended with the chat: paws is no longer a member" }
+    "BoxTray" { if ($Fault -eq "cardafter") { Later 2000 { (BubbleWin).Show() } }; $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "box session ends"; Log "visit ended with the chat: paws is no longer a member" }
   }
 }
 
@@ -95,7 +95,7 @@ function Handle([string]$c) {
     Later 1200 { Log "box hold false" }
   }
   elseif ($c -like "type:*") { Submit $c.Substring(5) }
-  elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat" }
+  elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat"; if ($Fault -eq "tourcard") { Later 4000 { (BubbleWin).Show() } } }
   elseif ($c -eq "pawsleave") { Log "paws left the chat"; if ($Fault -eq "fades") { $box.Hide(); Log "box fade begins" } }
   elseif ($c -like "draft:*") { $boxField.Text = $c.Substring(6) }
   elseif ($c -eq "boxdestroy" -or $c -eq "boxreload") {

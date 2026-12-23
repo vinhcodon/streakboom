@@ -298,7 +298,7 @@ function FrontEvidence([string]$what) {
 function CheckNoProvider {
   $all = @(Get-Content (Join-Path $Data "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue)
   if (-not $all.Count) { return }
-  Check (-not @($all | Where-Object { $_ -match ' brain (peak|paws) provider=' }).Count) "no request to a provider in duo-log"
+  Check (-not @($all | Where-Object { $_ -match ' brain (peak|paws) provider=| provider request: ' }).Count) "no request to a provider in duo-log"
   Note "INFO" ("provider requests refused (test build): {0}" -f @($all | Where-Object { $_ -match ' provider blocked: brain_' }).Count)
 }
 function SaveProgramLog {
@@ -425,7 +425,6 @@ function SecondStart {
   Note "INFO" "a second start"; return $t
 }
 function BubbleEsc { if (Shown $BUBBLE) { if (KeysTo (Win $BUBBLE) "Esc in the bubble" "esc" @(0x1B)) { [void](WaitShown $BUBBLE $false 3000) } else { Note "INFO" "the bubble does not have the keyboard: no Esc" } } }
-
 # ---------------------------------------------------------------- the run
 $Text = "passive committee balloon coffee bookkeeper address letters glass spoon sheep apple success mississippi hello" # A4's text, 109 characters
 if ($Seed -eq 0) { $Seed = [int]((NowMs) % 100000) + 1 }
@@ -443,6 +442,10 @@ try {
   Note "STEP" "starting the test's own stand-in window"
   StartStandIn
   Note "STEP" "stand-in window up"
+  if ($list -contains "firstcards") {
+    if ($list.Count -ne 1) { VoidErr "firstcards runs alone: it needs a first-install start of its own" }
+    Remove-Item (Join-Path $Data "pet.json"), (Join-Path $Data "memory.json") -ErrorAction SilentlyContinue
+  } else { . (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "returning-user.ps1"); Set-ReturningUser $Data } # no tour or consent card over a case
   $env:STREAKBOOM_DUO = "1"; $env:STREAKBOOM_DUO_FAKE = "1"; $env:STREAKBOOM_PAWS_CHAT = "1"
   Note "STEP" "starting the program (bounded to $StartBoundSec s)"
   $script:proc = if ($Dry) { StartProgram "powershell" $(if ($Fault -eq "exitstart") { "-NoProfile -Command exit 3" } else { "-NoProfile -STA -ExecutionPolicy Bypass -File `"$FakeProgram`" -Data `"$Data`" -Fault $(if ($Fault) { $Fault } else { 'none' })" }) } else { StartProgram $Exe "" }
@@ -462,6 +465,21 @@ try {
     Check $true "start check: the program read its command file (STREAKBOOM_DUO reached it); no key or click was sent"
     if ($Dry) { Check ([bool](WaitLine $runStart '^env DUO=1 FAKE=1 PAWS=1$' 2000)) "start check (dry): the program's own log shows the three variables" }
     $list = @()
+  }
+
+  if ($list -contains "firstcards") {
+    Note "CASE" "firstcards: a first install, the invite at once; no card opens over the box, and a card comes after the box is closed"
+    $t = Cmd "pawsinvite"
+    if (-not (WaitLine $t 'paws joined the chat' 10000)) { VoidErr "firstcards: Paws did not join" }
+    if (-not (WaitShown $BOX $true 8000)) { VoidErr "firstcards: the box did not show" }
+    Start-Sleep -Seconds $(if ($Dry) { 6 } else { 30 }) # past the tour's 4 s, the consent's 12 s and its first retry
+    Check (-not (Shown $BUBBLE)) "firstcards: no card over the box"
+    $t = Cmd "pawsleave"
+    if (-not (WaitLine $t 'paws left the chat' 5000)) { VoidErr "firstcards: Paws did not leave" }
+    Start-Sleep -Seconds 1
+    $t = Cmd "press:tray"
+    Check ([bool](WaitLine $t 'box session ends' 3000)) "firstcards: the box is closed"
+    Check (WaitShown $BUBBLE $true 30000) "firstcards: a card comes after the box is closed"
   }
 
   if ($list -contains "dblclick") {

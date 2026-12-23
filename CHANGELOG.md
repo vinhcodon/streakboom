@@ -4,7 +4,7 @@ Release notes of every version of Streakboom, newest first. **GitHub keeps the l
 
 ## Unreleased
 
-- **Confirming text with an input method keeps the draft.** In Peak's chat bubble and short naming field, Enter confirms the current composition before a separate Enter submits it. Escape stays with the input method during conversion. This also applies with the experiment off.
+- **Confirming text with an input method keeps the draft.** In Peak's chat bubble and short naming field, Enter confirms the current composition before a separate Enter submits it. Escape stays with the input method during conversion.
 
 ## 0.10.0 (2026-11-14)
 - **You can ask Peak to step aside.** Double right-click on Peak, or type xê ra, tránh ra, move over, step aside or どいて: Peak walks away from the pointer along the surface it stands on until the pointer is clear, and nods and stays if there is no room. It never leaves and never falls. A single right click is still a push, but it now waits a quarter of a second to see whether a second click follows. After you push Peak three times in a short while, it says once, in its whole life, that you can also say xê ra.

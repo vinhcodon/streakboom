@@ -1835,6 +1835,7 @@ mod box_composition_tests {
         assert!(body("fn show_box(").contains("cancel_box_hide();"));
         assert!(body("fn show_ambient(").contains("cancel_box_hide();"));
         assert!(body("fn cancel_box_hide(").contains("composition.cancel_hide();"));
+        assert!(body("fn hide_box(").contains("\"chatbox-reset\"") && body("fn finish_box_composition(").contains("\"chatbox-reset\""));
     }
 }
 
@@ -1856,6 +1857,7 @@ fn finish_box_composition(app: &AppHandle, win: &tauri::WebviewWindow) -> bool {
     let end = BOX_COMPOSITION.lock().unwrap().on_blur();
     if end != CompositionEnd::Idle { let _ = app.emit_to("main", "chatbox-composing", false); }
     if let CompositionEnd::Close(generation, effects_before) = end {
+        let _ = app.emit_to(BOX_LABEL, "chatbox-reset", ()); // the close is decided here, whether or not the program ever ended the composition
         start_box_hide(app, win, generation, effects_before);
         return true;
     }
@@ -1913,6 +1915,7 @@ fn hide_box(win: &tauri::WebviewWindow) {
         if end != CompositionEnd::Idle { let _ = win.app_handle().emit_to("main", "chatbox-composing", false); }
     }
     BOX_ENGAGED.store(false, Ordering::SeqCst);
+    let _ = win.app_handle().emit_to(BOX_LABEL, "chatbox-reset", ()); // a real hide: the page drops a composition left open
     let had_keyboard = has_keyboard(win);
     crate::platform::hide_window(win); // the system call: the ambient box is shown by one too (ADR-0158, the same trap as Peak's window)
     // the keyboard goes back to the program the person was in. Left alone, a hidden box could stay the foreground window: the keys typed next went nowhere,

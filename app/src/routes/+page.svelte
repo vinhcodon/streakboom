@@ -408,7 +408,7 @@
   /** Shares the next unshared milestone, if any (never over another bubble or panel). */
   function shareNextMark(): boolean {
     const id = nextMark(mem);
-    if (!id || quiet || panel !== null || bubbleOn) return false;
+    if (!id || quiet || panel !== null || bubbleOn || !mayOpenByItself()) return false;
     mem = shareMark(mem, id, Date.now());
     scheduleSave();
     const said = memSay(`mark.${id}`, { n: mem.days });
@@ -432,6 +432,31 @@
     stopTimers();
     enter("happy");
     openPanel("tour");
+  }
+  /** ADR-0200: a card or line that a timer opens never lands on the box: not during an invitation or an entry, and not while a box session is on (Paws in, or
+   *  the box stayed). It waits and tries again; nothing is counted or marked meanwhile. What the person asks for opens as always. Always true without the experiment. */
+  const mayOpenByItself = () => !(invitation || entries.busy() || boxStays || (pawsMode === "chat" && pawsOutNow));
+  /** The first-run tour by its timer: it waits until the box is closed. */
+  function tourByItself() {
+    if (data.tour.done) return;
+    if (!mayOpenByItself()) return void setTimeout(tourByItself, 20_000);
+    startTour();
+  }
+  /** A tour or consent card open when an invitation starts is put away, not lost: it comes back after the box is closed, without counting another ask. */
+  function shelveCard() {
+    const card = panel;
+    if (card !== "tour" && card !== "consent" && card !== "dailyconsent") return;
+    const step = tourStep, wasDone = data.tour.done;
+    const again = () => {
+      if (card === "tour" && !wasDone && data.tour.done) return; // taken and ended from Settings meanwhile
+      if (card === "consent" && data.telemetry.consent !== "unset") return; // answered in Settings meanwhile
+      if (card === "dailyconsent" && (data.telemetry.consent !== "on" || countsDaily(data))) return;
+      if (!mayOpenByItself() || quiet || panel || bubbleOn) return void setTimeout(again, 20_000);
+      if (card !== "tour") return openPanel(card);
+      startTour();
+      tourStep = step;
+    };
+    setTimeout(again, 20_000);
   }
   function endTour() {
     closePanel();
@@ -762,7 +787,7 @@
       await new Promise((r) => setTimeout(r, firstDelayMs));
       for (let i = 0; i < tries; i++) {
         const fo = await probeFocus();
-        if (fo.speakAllowed && !panel && !bubbleOn && !isDozing(pose) && !quiet) {
+        if (fo.speakAllowed && !panel && !bubbleOn && !isDozing(pose) && !quiet && mayOpenByItself()) {
           show();
           return;
         }
@@ -1352,7 +1377,7 @@
     const attempt = () => {
       tries++;
       if (data.said.hintaside) return void (hintAsideWaiting = false); // step aside was used meanwhile
-      const free = !quiet && !away && !leaving && !flying && pose !== "held" && panel === null && !bubbleOn;
+      const free = !quiet && !away && !leaving && !flying && pose !== "held" && panel === null && !bubbleOn && mayOpenByItself();
       if (free && say("hintaside")) {
         data = { ...data, said: { ...data.said, hintaside: Date.now() } };
         scheduleSave();
@@ -1800,7 +1825,7 @@
       // the cry is still on the screen: the remark waits for it to go (at most 6 s), it does not replace it
       for (let i = 0; i < 20 && bubbleOn; i++) await sleepMs(300);
       const fo = await probeFocus();
-      if (quiet || panel !== null || bubbleOn || pose === "held" || isDozing(pose) || !fo.speakAllowed) {
+      if (quiet || panel !== null || bubbleOn || pose === "held" || isDozing(pose) || !fo.speakAllowed || !mayOpenByItself()) {
         note(`remark not shown: ${fo.speakAllowed ? "busy" : "the user is active"}`);
         return;
       }
@@ -1928,8 +1953,11 @@
   }
 
   // ---------------------------------------------------------------- panels
+  /** Which card is open, for measuring runs (T5): a line in duo-log in the duospike build only; nothing in Stable or Preview. */
+  const panelLog = (line: string) => void invoke("test_log", { line }).catch(() => {});
   function openPanel(p: Exclude<Panel, null>) {
     if (away) return;
+    panelLog(`panel open ${p}`);
     if (pose === "walk") stopWalking();
     panel = p;
     resetMenuTimer();
@@ -1937,6 +1965,7 @@
   function closePanel() {
     soloGiveBack = undefined; // a stale give-back must not be put into a bubble opened later
     if (panel === "chat" && duoOn) void invoke("duo_bubble_to", { pet: "peak", ms: 0 }).catch(() => {}); // the bubble goes back to Peak
+    if (panel !== null) panelLog("panel closed");
     panel = null;
     clearTimeout(menuTimer);
     clearTimeout(slowTimer);
@@ -2018,7 +2047,7 @@
    *  Peak first). */
   function soloInput(press: string) {
     const act = soloInputAct(press, { quiet, dozing: isDozing(pose), panel });
-    void invoke("duo_log", { line: `solo input (${press}): ${act.join(", ") || "nothing"}` }).catch(() => {});
+    void invoke("duo_log", { line: `solo input (${press}): ${act.join(", ") || "nothing"}${panel ? ` (panel ${panel})` : ""}` }).catch(() => {});
     for (const a of act) {
       if (a === "wake") enter("idle");
       else if (a === "keyboard") void invoke("bubble_keyboard").catch(() => {});
@@ -2312,7 +2341,7 @@
       const info = await invoke<{ version: string } | null>("update_check", { scope: "background" });
       if (!info || !shouldOfferUpdate(data, info.version, Date.now())) return;
       const busyNow = await invoke<boolean>("is_busy").catch(() => false);
-      if (quiet || busyNow || panel !== null || isNight(new Date().getHours())) {
+      if (quiet || busyNow || panel !== null || !mayOpenByItself() || isNight(new Date().getHours())) {
         updateRetry = setTimeout(autoCheckUpdate, 10 * MIN); // not now; try again shortly
         return;
       }
@@ -2321,7 +2350,11 @@
         // Installing restarts the app: say so, then go (only when nothing else is going on).
         closePanel();
         showBubble(ui.updatingNow.replace("{v}", info.version), 600_000);
-        setTimeout(() => void startUpdate(), 2500);
+        setTimeout(() => {
+          if (mayOpenByItself()) return void startUpdate();
+          bubbleOn = false; // an invitation came in between: no restart in the middle of a visit
+          updateRetry = setTimeout(autoCheckUpdate, 10 * MIN);
+        }, 2500);
         return;
       }
       openPanel("update");
@@ -2518,6 +2551,7 @@
       if (source === "tray" && !quiet) await scripted("peak", sayOne(ui.pawsAlready));
       return "already";
     }
+    shelveCard();
     const wasOpen = boxStays;
     const carried = panel === "chat" && bubbleDraft.trim() ? bubbleDraft : ""; // what is being typed: it follows the person, to the box or back to the bubble
     bubbleDraft = "";
@@ -3362,7 +3396,7 @@
         }
         return;
       }
-      const free = () => !(quiet || away || leaving || flying || pose === "held" || panel !== null || bubbleOn || busy || isDozing(pose));
+      const free = () => !(quiet || away || leaving || flying || pose === "held" || panel !== null || bubbleOn || busy || isDozing(pose) || !mayOpenByItself());
       if (!free()) return;
       const fo = await probeFocus();
       if (!fo.speakAllowed || !free()) return;
@@ -3833,6 +3867,7 @@
       isDozing(pose) ||
       panel !== null ||
       bubbleOn ||
+      !mayOpenByItself() ||
       !mayChatter(mode);
     if (blocked || !fo.speakAllowed) {
       proactiveTimer = setTimeout(() => fireProactive(), blocked ? 2 * MIN : FOCUS_RETRY_MS);
@@ -3884,15 +3919,16 @@
       scheduleSave();
       if (await aiProactive(trigger, hour)) {
         markShown();
+        panelLog(`proactive ${trigger}`);
         return scheduleProactive();
       }
     }
     // The pet may have dozed off while the model was answering: wait, do not talk in its sleep.
-    if (isDozing(pose) || bubbleOn || panel !== null || !focusOut.speakAllowed) {
+    if (isDozing(pose) || bubbleOn || panel !== null || !focusOut.speakAllowed || !mayOpenByItself()) {
       proactiveTimer = setTimeout(() => fireProactive(), focusOut.speakAllowed ? 2 * MIN : FOCUS_RETRY_MS);
       return;
     }
-    if (say(trigger)) markShown();
+    if (say(trigger)) { markShown(); panelLog(`proactive ${trigger}`); }
     scheduleProactive();
   }
 
@@ -3913,7 +3949,7 @@
       });
       const reply = clip(out.text, MAX_REMARK_CHARS);
       const fo = await probeFocus(); // the user may have started typing while the model was answering
-      if (quiet || panel !== null || bubbleOn || pose === "held" || isDozing(pose) || !fo.speakAllowed) return false;
+      if (quiet || panel !== null || bubbleOn || pose === "held" || isDozing(pose) || !fo.speakAllowed || !mayOpenByItself()) return false;
       enter(moodBeat(out.mood, data.settings.gentle).steps[0].pose);
       showBubble(reply, 5000);
       return true;
@@ -4141,6 +4177,7 @@
       cleanups.push(await win.listen<SettingsPatch>("settings-patch", (e) => onSettingsPatch(e.payload)));
       cleanups.push(await win.listen<BrainChange>("brain-changed", (e) => onBrainChanged(e.payload)));
 
+      panelLog("panel log on");
       const prefs = await invoke<{ quiet: boolean }>("get_prefs");
       quiet = prefs.quiet;
 
@@ -4174,6 +4211,7 @@
         let triesDaily = 0;
         const tryDaily = () => {
           if (!shouldAskDaily(data) || quiet) return;
+          if (!mayOpenByItself()) return void setTimeout(tryDaily, 20_000); // ADR-0200: not counted as a try
           if (!panel && !bubbleOn && !shouldAskConsent(data)) {
             data = recordDailyAsk(data);
             openPanel("dailyconsent");
@@ -4189,6 +4227,7 @@
         let tries = 0;
         const tryConsent = () => {
           if (!shouldAskConsent(data) || quiet) return;
+          if (!mayOpenByItself()) return void setTimeout(tryConsent, 20_000); // ADR-0200: not counted as a try
           if (!panel && !bubbleOn) {
             data = recordConsentAsk(data);
             openPanel("consent");
@@ -4204,6 +4243,7 @@
 
       if (!quiet) {
         setTimeout(() => {
+          if (!mayOpenByItself()) return;
           // Remembering beats a generic hello when there is something real to remember.
           const days = Math.floor(s.absentMs / DAY_MS);
           if (s.returned && days >= 2 && memSay("away", { absentDays: days })) return;
@@ -4211,7 +4251,7 @@
           say(s.returned ? "return" : "greeting");
         }, 1500);
         setTimeout(shareNextMark, 25_000);
-        if (isNew && !data.tour.done) setTimeout(startTour, 4000);
+        if (isNew && !data.tour.done) setTimeout(tourByItself, 4000);
       }
       scheduleProactive();
       groundLoop = setInterval(groundTick, GROUND_POLL_MS);
