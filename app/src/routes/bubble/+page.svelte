@@ -6,8 +6,9 @@
   import { invoke } from "@tauri-apps/api/core";
   import { applyGiveBack } from "$lib/delivery";
   import { emitTo } from "@tauri-apps/api/event";
+  import { RestoreInbox } from "$lib/entry";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { fromBubble, type BubbleView } from "$lib/bus";
   import { pauseAfter, speedFor, words } from "$lib/reveal";
   import { bubbleEnterSends } from "$lib/compose-guard";
@@ -108,6 +109,20 @@
     const g = view.kind === "chat" ? view.giveBack : undefined;
     const got = applyGiveBack(lastGiveBack, draft, givenBack, g);
     if (got) { lastGiveBack = got.last; givenBack = got.given; draft = got.draft; reportTyping(); }
+  });
+
+  // T3b2 (rows 30a, 30c): text given back by a lost or reloaded box arrives with the chat view until it is acknowledged; each id is put in the field once
+  const returns = new RestoreInbox();
+  $effect(() => {
+    const list = view.kind === "chat" ? view.returned : undefined;
+    if (!list) return;
+    untrack(() => {
+      for (const item of list) {
+        const got = returns.apply(draft, item.id, item.text);
+        if (got.applied) { draft = got.draft; reportTyping(); }
+        void emitTo("main", "bubble-restored", item.id).catch(() => {}); // also when already applied: the pet page stops sending it
+      }
+    });
   });
 
   function send() {

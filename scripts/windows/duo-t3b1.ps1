@@ -22,6 +22,9 @@
 #   typing      ADR-0187: typing into Peak's bubble field while a long canned reply is revealed above it, against the same reply already shown (-Trials pairs);
 #               the send and the busy period end before any key; a trial whose render was not seen between the first and last key is not counted, with its reason
 #   gap         (not in the default list; V-244) a bubble_ensure inside the destroy of the old window, by the test aid bubblegap
+#   boxlost     (not in the default list; T3b2 row 30a) the box destroyed and reloaded by test aids in a visit
+#   body        (not in the default list; row 29) sleep and an outside hide of Peak keep the visit
+#   scale       (not in the default list; row 31) by hand: the person changes the display scale while the box shows
 #   quick       (not in the default list) the held reply: refused submits come back in order, once; after the restored draft is sent only the later one comes back
 # Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
 # precondition or stimulus was not there). Decided BEFORE the run (R2 of #28, Codex X1):
@@ -175,6 +178,24 @@ function Win([string]$title, [bool]$visible = $true) { [T3]::Find($script:progPi
 function Shown([string]$title) { (Win $title) -ne [IntPtr]::Zero }
 function WaitShown([string]$title, [bool]$want, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { if ($title -eq $BUBBLE) { BubbleSample }; if ((Shown $title) -eq $want) { if ($title -eq $BUBBLE) { BubbleSample }; return $true }; Start-Sleep -Milliseconds 100 }; (Shown $title) -eq $want }
 $PEAK = "Streakboom"; $BUBBLE = "Streakboom bubble"; $BOX = "Streakboom chat"
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class T3S {
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [StructLayout(LayoutKind.Sequential)] struct R { public int l, t, r, b; }
+  [StructLayout(LayoutKind.Sequential)] struct MI { public int size; public R mon; public R work; public int flags; }
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, int f);
+  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MI i);
+  public static string Place(IntPtr h) {
+    var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); // real pixels, whatever the scale
+    R w; GetWindowRect(h, out w); var i = new MI(); i.size = Marshal.SizeOf(typeof(MI)); GetMonitorInfo(MonitorFromWindow(h, 2), ref i);
+    SetThreadDpiAwarenessContext(old);
+    return w.l + "," + w.t + "," + w.r + "," + w.b + ";" + i.work.l + "," + i.work.t + "," + i.work.r + "," + i.work.b;
+  }
+}
+"@
 # Evidence for the recreate case (Codex's proposal on #28, 2026-12-17): the bubble window as the harness SEES it (handle and whether it is shown), with the
 # time each change was first seen. Sampling, so a change is timed to the sample, not to the instant; a change between two samples of one state is missed.
 $script:bubbleSeen = $null; $script:bubbleChanges = New-Object System.Collections.Generic.List[string]
@@ -574,6 +595,87 @@ try {
     Check (WaitShown $BUBBLE $true 4000) "gap: the input opens in the new window"
     if (Shown $BUBBLE) { Check (WaitEditable (Win $BUBBLE) 4000) "gap: its field is editable with the keyboard" }
     BubbleEsc
+  }
+
+  if ($list -contains "boxlost") {
+    Note "CASE" "boxlost (row 30a): the box destroyed, then reloaded, in a visit: the visit ends once and the unsent draft is the bubble input's draft at its next opening"
+    foreach ($aid in @("boxdestroy", "boxreload")) {
+      WaitIdle
+      $t = Cmd "type:@paws hi"
+      if (-not (WaitShown $BOX $true 8000)) { VoidErr "boxlost ($aid): the box did not show: no visit" }
+      Start-Sleep -Seconds 3
+      $want = "unsent words for $aid"
+      [void](Cmd "draft:$want")
+      Start-Sleep -Seconds 1
+      $t = Cmd $aid
+      if (-not (WaitLine $t ('^' + $aid + ': yes') 3000)) { VoidErr "boxlost ($aid): the test aid did not act" }
+      Check ([bool](WaitLine $t 'visit ended with the chat' 5000)) "boxlost (${aid}): the visit ends"
+      Start-Sleep -Seconds 3
+      Check (@(LinesAfter $t 'visit ended with the chat').Count -eq 1) "boxlost (${aid}): it ends once"
+      Check (-not (Shown $BOX)) "boxlost (${aid}): the box is off the screen"
+      Check (-not (Shown $BUBBLE)) "boxlost (${aid}): nothing opens by itself"
+      [void](Cmd "press:double click")
+      if (-not (WaitShown $BUBBLE $true 4000)) { VoidErr "boxlost ($aid): the bubble input did not open" }
+      $b = Win $BUBBLE
+      Check (WaitField $b $want 4000) "boxlost (${aid}): the unsent text is the draft of Peak's bubble input"
+      Note "INFO" ("boxlost (${aid}): field: " + (FieldText $b))
+      Check (@(LinesAfter $t '^call peak solo$').Count -eq 0) "boxlost (${aid}): nothing is sent"
+      BubbleEsc
+      Start-Sleep -Seconds 2
+    }
+  }
+
+  if ($list -contains "body") {
+    Note "CASE" "body (row 29): sleep and an outside hide of Peak during a visit keep the visit, and a line of Paws does not reveal Peak (touch, drag, push and leaving are by hand)"
+    WaitIdle
+    [void](Cmd "type:@paws hi")
+    if (-not (WaitShown $BOX $true 8000)) { VoidErr "body: the box did not show: no visit" }
+    [void](Cmd "pinbox")
+    Start-Sleep -Seconds 4
+    $t = Cmd "peakpose:sleep"
+    [void](Cmd "say:paws:a line while peak sleeps")
+    Start-Sleep -Seconds 2
+    Check ((Shown $BOX) -and @(LinesAfter $t 'visit ended').Count -eq 0) "body: the visit stays while Peak sleeps"
+    [void](Cmd "peakpose:release")
+    $p = Win $PEAK
+    if ($p -eq [IntPtr]::Zero) { VoidErr "body: Peak's window was not found" }
+    $t = NowMs
+    [void][T3S]::ShowWindow($p, 0) # hidden from outside: only the program under test's own window
+    try {
+      Start-Sleep -Milliseconds 500
+      [void](Cmd "say:paws:a line while peak is hidden")
+      Start-Sleep -Seconds 3
+      Check (-not (Shown $PEAK)) "body: Peak is not revealed for Paws"
+      Check ((Shown $BOX) -and @(LinesAfter $t 'visit ended').Count -eq 0) "body: the visit stays with Peak hidden from outside"
+    } finally { [void][T3S]::ShowWindow($p, 8) }
+    [void](Cmd "unpinbox")
+    [void](Cmd "boxclose")
+    [void](WaitShown $BOX $false 4000)
+  }
+
+  if ($list -contains "scale") {
+    Note "CASE" "scale (row 31, by hand): the box shows; the PERSON changes the display scale; the harness reads only the box's rectangle"
+    WaitIdle
+    [void](Cmd "type:@paws hi")
+    if (-not (WaitShown $BOX $true 8000)) { VoidErr "scale: the box did not show" }
+    [void](Cmd "pinbox")
+    Start-Sleep -Seconds 4
+    $h = Win $BOX
+    $before = [T3S]::Place($h)
+    Note "INFO" "scale: before: $before"
+    Write-Host ">>> CHANGE THE DISPLAY SCALE NOW (Settings > Display), within 120 s <<<"
+    $end = (Get-Date).AddSeconds($(if ($Dry) { 5 } else { 120 })); $now = $before
+    while ((Get-Date) -lt $end -and $now.Split(";")[1] -eq $before.Split(";")[1]) { Start-Sleep -Milliseconds 500; $now = [T3S]::Place($h) }
+    if ($now.Split(";")[1] -eq $before.Split(";")[1]) { VoidErr "scale: the work area did not change within the time" }
+    Start-Sleep -Seconds 4
+    $now = [T3S]::Place($h)
+    Note "INFO" "scale: after: $now"
+    $n = $now.Split(";"); $box4 = $n[0].Split(",") | ForEach-Object { [int]$_ }; $work = $n[1].Split(",") | ForEach-Object { [int]$_ }
+    Check ($box4[0] -ge $work[0] - 2 -and $box4[1] -ge $work[1] - 2 -and $box4[2] -le $work[2] + 2 -and $box4[3] -le $work[3] + 2) "scale: the box is inside the work area after the change"
+    Check ([math]::Abs($box4[2] - $work[2]) -le 2 -and [math]::Abs($box4[3] - $work[3]) -le 2) "scale: the box is at its bottom right"
+    [void](Cmd "unpinbox")
+    [void](Cmd "boxclose")
+    Write-Host ">>> put the display scale back <<<"
   }
 
   if ($list -contains "typing") {

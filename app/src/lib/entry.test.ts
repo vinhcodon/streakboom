@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { DeferredPress, ENTRY_DEADLINE_MS, Entries, onDeferredEvent, Membership, Restorer, RestoreInbox, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
+import { DeferredPress, ENTRY_DEADLINE_MS, Entries, onDeferredEvent, Membership, Restorer, RestoreInbox, BoxMirror, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
 import { SendQueue } from "./send-queue.ts";
 
 // T2a of ADR-0167 (issue 23), with the return of comment 7235779508. The page's whole continuation is entryTurn, its host is nativeEntryHost and its
@@ -467,7 +467,7 @@ test("the page and Rust: both invitation paths re-check the committed visit afte
   assert.ok(rust.includes("let done = ENTRY.guarded(g, false, || match app.get_webview_window(BOX_LABEL) {"), "the show worker checks the generation under the gate's lock at the effect");
   assert.ok(rust.includes("if let Err(e) = persist(s) { s.pets.paws = before; return Err(e.to_string()); }"));
   assert.ok(box.includes("restores.apply(draft, e.payload.id, e.payload.text)") && box.includes('emitTo("main", "chatbox-composing", true)'));
-  assert.ok(/listen\("chatbox-ready"[\s\S]{0,400}if \(boxComposing\) \{ boxComposing = false;/.test(src));
+  assert.ok(/listen(?:<\{ page: string \}>)?\("chatbox-ready"[\s\S]{0,600}if \(boxComposing\) \{ boxComposing = false;/.test(src));
 });
 
 // ---------------------------------------------------------------- row 6 (ADR-0167; Vinh 2026-11-28): show AND focus at the commit
@@ -798,4 +798,64 @@ test("R1: the page closes its deferred press with every end of an entry, and the
   assert.ok(/function endEntry\(reason: string\) \{\s*deferred\.closed\(\);/.test(page));
   const rust = readFileSync(new URL("../../src-tauri/src/duo.rs", import.meta.url), "utf8");
   assert.ok(rust.includes('deferred_payload(p.name(), eg)') && rust.includes('deferred_payload("shortcut", g)'));
+});
+
+test("T3b2 row 30a: a lost box moves what it had not acknowledged, then the unsent text, to the solo input; later returns follow until the box is used again", () => {
+  const sent: string[] = [];
+  let solo: { id: string; text: string }[] = [];
+  const r = new Restorer(async (id) => { sent.push(id); }, (l) => (solo = l));
+  r.give(["a"]); // sent to the box, never acknowledged
+  r.loseBox(["waiting", "draft"]);
+  assert.deepEqual(solo.map((x) => x.text), ["a", "waiting\ndraft"]);
+  r.give(["from the entry's rollback"]);
+  assert.equal(solo.length, 3);
+  assert.deepEqual(sent, ["r1"], "nothing goes to the lost box again");
+  r.retry(); // a new box page is ready: the solo returns stay the solo input's
+  assert.deepEqual(sent, ["r1"]);
+  r.boxUsed();
+  r.give(["b"]);
+  assert.deepEqual(sent, ["r1", "r4"]);
+  assert.equal(solo.length, 3);
+});
+
+test("T3b2 rows 30a and 30c: a return is applied once across a loss, a resend of the view and a repeated acknowledgement", () => {
+  let solo: { id: string; text: string }[] = [];
+  const r = new Restorer(async () => {}, (l) => (solo = l));
+  r.loseBox(["x"]);
+  r.loseBox([""]); // a second loss with nothing new adds nothing
+  assert.equal(solo.length, 1);
+  const bubble = new RestoreInbox();
+  let draft = "";
+  for (let n = 0; n < 3; n++) for (const i of solo) draft = bubble.apply(draft, i.id, i.text).draft; // the view is sent again while unacknowledged
+  assert.equal(draft, "x");
+  r.acked("r1"); r.acked("r1");
+  assert.deepEqual(solo, []);
+  assert.deepEqual(r.waiting(), []);
+});
+
+test("T3b2 row 30a: the mirror gives the lost page's draft once, on a destroy and on a reload", () => {
+  const m = new BoxMirror();
+  assert.equal(m.ready("p1"), false);
+  m.draft("p1", "half a sentence");
+  m.destroyed();
+  assert.equal(m.take(), "half a sentence");
+  assert.equal(m.take(), "");
+  assert.equal(m.ready("p2"), false, "a box made again is not a reload");
+  m.draft("p2", "typed before the reload");
+  m.draft("p3", ""); // the reloaded page reports its empty field before it says it is ready
+  assert.equal(m.ready("p3"), true);
+  assert.equal(m.take(), "typed before the reload");
+  assert.equal(m.ready("p3"), false, "the same page ready again is not a reload");
+});
+
+test("T3b2: the pages are wired to it (the draft mirrored outside composition, the loss handled before anything is sent to the new page)", () => {
+  const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const page = read("../routes/+page.svelte");
+  assert.match(page, /boxMirror\.ready\(e\.payload\.page\)\) \{ boxLost\("reloaded"\); void invoke\("chatbox_lost"\)[^\n]*return; \}\n\s+pushBox\(true\);/);
+  assert.match(page, /listen\("chatbox-lost", \(\) => \{ boxMirror\.destroyed\(\); boxLost\("destroyed"\); \}\)/);
+  assert.match(page, /returned: soloReturns/);
+  assert.match(read("../routes/chatbox/+page.svelte"), /if \(!composing\) void emitTo\("main", "chatbox-draft"/);
+  const bubble = read("../routes/bubble/+page.svelte");
+  assert.match(bubble, /returns\.apply\(draft, item\.id, item\.text\)/);
+  assert.doesNotMatch(bubble.slice(bubble.indexOf("returns.apply"), bubble.indexOf("function send()")), /send\(|\.focus\(/, "a return sends nothing and takes no focus");
 });

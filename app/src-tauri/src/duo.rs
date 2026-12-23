@@ -270,6 +270,9 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
                 "traysingle" => tray_single(&app), // the tray clicks without the mouse (the real tray is for the person to try)
                 "traydouble" => tray_double(&app),
                 "cancel" => scene_cleanup(&app),
+                // test aids for row 30a (ADR-0186 decision 4): the box window destroyed or its page loaded again; logged yes or no
+                "boxdestroy" => { let ok = app.get_webview_window(BOX_LABEL).is_some_and(|w| w.destroy().is_ok()); log(&app, &format!("boxdestroy: {}", if ok { "yes" } else { "no" })); }
+                "boxreload" => { let ok = app.get_webview_window(BOX_LABEL).is_some_and(|w| w.eval("location.reload()").is_ok()); log(&app, &format!("boxreload: {}", if ok { "yes" } else { "no" })); }
                 "bubblegap" => crate::bubble_gap_aid(&app), // test aid (V-244): a bubble_ensure inside the moment of the destroy
                 // a message typed to the pets without the box: `type:<text>` (the page routes it like the chat box does)
                 l if l.starts_with("type:") => { let _ = app.emit_to("main", "duo-type", l[5..].to_string()); }
@@ -1100,6 +1103,31 @@ mod tests {
         let mut none = DuoState::default(); none.pets.peak.out = false;
         assert!(!none.call(Id::Peak, Id::Paws), "a pet that is not out cannot call");
     }
+    /// Row 31: the box's place on fake monitor lists and scales.
+    #[test]
+    fn the_box_sits_at_the_bottom_right_of_the_work_area_at_any_scale_and_stays_inside_it() {
+        let m = |x, y, w, h| Mon { id: "m".into(), x, y, w, h };
+        assert_eq!(box_place(&[m(0, 0, 1920, 1040)], 1.0, 200), (1580, 840));
+        assert_eq!(box_place(&[m(0, 0, 2560, 1380)], 1.5, 200), (2050, 1080));
+        assert_eq!(box_place(&[m(-1920, 0, 1920, 1040), m(0, 0, 1366, 728)], 1.25, 200), (-425, 790), "the first of the list, also at negative coordinates");
+        assert_eq!(box_place(&[m(0, 40, 1280, 680)], 1.0, 200), (940, 520), "a taskbar at the top");
+        assert_eq!(box_place(&[m(0, 0, 400, 300)], 2.0, 400), (0, 0), "larger than the area: never past its left or top edge");
+        assert_eq!(box_place(&[], 1.0, 200), (100, 100));
+    }
+
+    /// Rows 29 and 30a: only a close of the box, a completed fade and a lost box end a visit; no body event (drag, sleep, leaving, an outside hide) calls it.
+    #[test]
+    fn a_visit_is_ended_only_by_a_close_a_completed_fade_or_a_lost_box() {
+        let src = include_str!("duo.rs").replace("\r\n", "\n");
+        let callers = src.matches(concat!("portrait_dismiss(", "app)")).count() + src.matches(concat!("portrait_dismiss(", "&app)")).count();
+        assert_eq!(callers, 3);
+        for f in ["fn hide_box_soft(", "pub fn chatbox_end(", "fn box_lost("] {
+            let body = &src[src.find(f).unwrap()..];
+            assert!(body[..body.find("\n}\n").unwrap()].contains("portrait_dismiss("), "{f}");
+        }
+        assert!(!include_str!("lib.rs").contains("portrait_dismiss"));
+    }
+
     #[test]
     fn the_entrance_is_flush_with_the_edge_and_falls_back_to_a_present_monitor() {
         let e = Entrance { monitor: Some("m2".into()), edge: Edge::Right, along: 0.0 };
@@ -1185,13 +1213,43 @@ fn dismiss_tray_flyout() {
     }
 }
 
-fn box_position(app: &AppHandle) -> (i32, i32) {
-    let s = scale(app);
-    let (w, h, m) = ((BOX_W * s).round() as i32, (BOX_CUR_H.load(Ordering::SeqCst) as f64 * s).round() as i32, (BOX_MARGIN * s).round() as i32);
-    match monitors(app).first() {
-        Some(mon) => (mon.x + mon.w - w - m, mon.y + mon.h - h - m),
+fn box_position(app: &AppHandle) -> (i32, i32) { box_place(&monitors(app), scale(app), BOX_CUR_H.load(Ordering::SeqCst)) }
+
+/// Where the box goes: the bottom right of the first work area, at the screen's scale; never past that area's left or top edge (row 31).
+pub fn box_place(mons: &[Mon], s: f64, height: u64) -> (i32, i32) {
+    let (w, h, m) = ((BOX_W * s).round() as i32, (height as f64 * s).round() as i32, (BOX_MARGIN * s).round() as i32);
+    match mons.first() {
+        Some(mon) => ((mon.x + mon.w - w - m).max(mon.x), (mon.y + mon.h - h - m).max(mon.y)),
         None => (100, 100),
     }
+}
+
+/// T3b2 (row 31): the box that shows is put back where it belongs after a change of the display, the work area or the scale.
+fn box_replace(app: &AppHandle, win: &tauri::WebviewWindow) {
+    let (x, y) = box_position(app);
+    let Ok(p) = win.outer_position() else { return };
+    if (p.x, p.y) != (x, y) {
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+        log(app, &format!("box placed again: x={x} y={y}"));
+    }
+}
+
+/// T3b2 (row 30a): the box window is gone or its page was loaded again: the native side of an entry ends, and the visit ends once (`portrait_dismiss` does
+/// nothing when Paws is already out). Nothing is focused.
+fn box_lost(app: &AppHandle) {
+    ENTRY.set_now(0);
+    fade_reset();
+    BOX_ENGAGED.store(false, Ordering::SeqCst);
+    log(app, "box lost");
+    portrait_dismiss(app);
+}
+
+/// The pet page saw the box's page load again: the same end, and the box leaves the screen.
+#[tauri::command]
+pub fn chatbox_lost(app: AppHandle) {
+    if !enabled() { return; }
+    box_lost(&app);
+    if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box(&w); emit_fade(&app, 1000); }
 }
 
 /// The box as the ambient log: transparent to the mouse, no focus, shown without taking the keyboard from the program that has it.
@@ -1527,10 +1585,13 @@ fn cursor_pos() -> Option<(i32, i32)> { None }
 fn spawn_hover(app: AppHandle) {
     std::thread::spawn(move || {
         let (mut inside_since, mut outside_since): (Option<u64>, Option<u64>) = (None, None);
+        let mut ticks = 0u32;
         loop {
             std::thread::sleep(Duration::from_millis(100));
             let Some(win) = app.get_webview_window(BOX_LABEL) else { continue };
             if !win.is_visible().unwrap_or(false) { inside_since = None; outside_since = None; fade_reset(); WAS_WHOLE.store(true, Ordering::SeqCst); continue; }
+            ticks = ticks.wrapping_add(1);
+            if ticks % 10 == 0 { box_replace(&app, &win); }
             let Some((inside, (px, py), pos, size)) = pointer_on_box(&app, &win) else { continue };
             let now = now_ms();
             // the fade: nothing has made the box matter for a while (the keyboard is elsewhere, the pointer is not on it, no draft, not pinned): it fades slowly and goes
@@ -1707,6 +1768,7 @@ fn make_box(app: &AppHandle, engaged: bool) {
     WATCHER.call_once(|| spawn_hover(app.clone()));
     let app2 = app.clone();
     win.on_window_event(move |e| {
+        if let tauri::WindowEvent::Destroyed = e { let _ = app2.emit_to("main", "chatbox-lost", ()); box_lost(&app2); } // row 30a: the page first, then the end
         if let tauri::WindowEvent::Focused(false) = e {
             let recently = now_ms().saturating_sub(BOX_SHOWN_AT.load(Ordering::SeqCst)) < BLUR_GRACE_MS;
             if BOX_ENGAGED.load(Ordering::SeqCst) && !recently {

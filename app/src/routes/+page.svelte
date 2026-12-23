@@ -21,7 +21,7 @@
   import { Deliveries, SoloGate, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, viewIsCurrent, fakeSoloReply, type Placement, type SoloStage } from "$lib/delivery";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
-  import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
+  import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, BoxMirror, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
   import type { BoxAction, BoxView } from "$lib/chatbox";
   import type { PetId } from "$lib/duo";
   import { LEAVE_PACE_PX_S, RETRY_SECS, isLeaveCommand, leaveDeadlineMs, mayLeave, nearerEdge } from "$lib/farewell";
@@ -2473,7 +2473,19 @@
   // T2a (issue 23): entering a group visit. One owner of the entry generation (this page); the returns of unsent text carry ids and are acknowledged by the box
   const entries = new Entries();
   const focusWaiters = new Map<number, (ok: boolean) => void>(); // row 6: the native worker's report of the focus it did (or not), by entry g
-  const restorer = new Restorer((id, text) => emitTo("chatbox", "chatbox-restore", { id, text }));
+  let soloReturns = $state<{ id: string; text: string }[]>([]); // T3b2: returns that go to Peak's bubble input instead of the box
+  const restorer = new Restorer((id, text) => emitTo("chatbox", "chatbox-restore", { id, text }), (list) => (soloReturns = list));
+  const boxMirror = new BoxMirror();
+  /** T3b2 (row 30a, ADR-0186 decision 3): the box was destroyed or reloaded. The entry in progress ends, and every unsent text goes to Peak's bubble input,
+   *  shown the next time it opens; no focus is taken and nothing is sent. The native side ends the visit once. */
+  function boxLost(how: "destroyed" | "reloaded") {
+    endEntry(`the box was ${how}`);
+    const waiting = entries.busy() ? [] : sendQueue.takeAll(); // during an entry the entry gives its own text back
+    restorer.loseBox([...waiting, boxMirror.take()]);
+    boxComposing = false;
+    const w = compositionWaiters; compositionWaiters = []; for (const r of w) r();
+    void invoke("duo_log", { line: `box ${how}: ${soloReturns.length} return(s) wait for Peak's bubble input` }).catch(() => {});
+  }
   const entryWaitingIds = new Set<number>(); // the invitation's row shows as waiting until the entry commits (row 2)
   let boxComposing = false; // the box says when a word is being composed (an input method)
   let compositionWaiters: (() => void)[] = [];
@@ -2532,7 +2544,7 @@
         await sayAs("peak", line);
       },
       quiet: () => quiet,
-      setGen: (g) => void invoke("duo_entry_gen", { g }).catch(() => {}),
+      setGen: (g) => { restorer.boxUsed(); void invoke("duo_entry_gen", { g }).catch(() => {}); },
       endGen: (g) => void invoke("duo_entry_end", { g }).catch(() => {}),
       memberStuck: () => { void refreshPawsOut(); },
       takeDeferred: (g) => deferred.take(g),
@@ -2607,6 +2619,7 @@
   }
   $effect(() => pushBox());
   function onBoxAction(a: BoxAction) {
+    restorer.boxUsed();
     if (a.type === "send") { void sendChat(a.text, a.mid, a.at); return; }
     if (a.type === "name") { const n = cleanName(a.value); if (n) answerInput("callMe", n); return; } // `/name Vinh`
     if (a.type === "clear") {
@@ -3845,6 +3858,7 @@
         thinking: ui.thinking,
         slow: chatSlow ? ui.slowChat : "",
         ...(soloGiveBack ? { giveBack: soloGiveBack } : {}),
+        ...(soloReturns.length ? { returned: soloReturns } : {}),
         log: bubbleLog(pawsOutNow, talkLog), // ADR-0199: the talk log (and its name tags) only while Paws is in the room; alone, the bubble is the regular one
         ...(duoOn ? { duo: true } : {}), // row 32 (T2b, ADR-0175): the bubble's Enter waits for a composed word, with the experiment only
       };
@@ -3968,11 +3982,19 @@
       }));
       cleanups.push(await win.listen("duo-touch", () => { if (duoOn) cancelTalk("touch"); })); // a touch on Paws ends the talk, as a touch on Peak does
       void initDuo();
-      cleanups.push(await win.listen("chatbox-ready", () => {
+      cleanups.push(await win.listen<{ page: string }>("chatbox-ready", (e) => {
+        if (boxMirror.ready(e.payload.page)) { boxLost("reloaded"); void invoke("chatbox_lost").catch(() => {}); return; }
         pushBox(true);
         restorer.retry(); // a return not acknowledged yet goes again, with its id
         // a box made or reloaded has no composition: one that was active in the old page never ends there, so an entry waiting for it must not wait forever
         if (boxComposing) { boxComposing = false; const w = compositionWaiters; compositionWaiters = []; for (const r of w) r(); }
+      }));
+      cleanups.push(await win.listen<{ page: string; draft: string }>("chatbox-draft", (e) => boxMirror.draft(e.payload.page, e.payload.draft)));
+      cleanups.push(await win.listen("chatbox-lost", () => { boxMirror.destroyed(); boxLost("destroyed"); }));
+      cleanups.push(await win.listen<string>("bubble-restored", (e) => {
+        if (!soloReturns.some((r) => r.id === e.payload)) return; // a repeat of one already acknowledged
+        restorer.acked(e.payload);
+        void invoke("duo_log", { line: `return ${e.payload} acknowledged by the bubble` }).catch(() => {});
       }));
       cleanups.push(await win.listen<string>("chatbox-restored", (e) => { restorer.acked(e.payload); void invoke("duo_log", { line: `return ${e.payload} acknowledged by the box` }).catch(() => {}); }));
       cleanups.push(await win.listen<{ g: number; ok: boolean }>("duo-entry-focused", (e) => focusWaiters.get(e.payload.g)?.(e.payload.ok)));
