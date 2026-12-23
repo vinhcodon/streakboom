@@ -1,6 +1,6 @@
 # ADR-0179: A command that sends Paws in is the whole message, and a leading @paws is never a command
 
-- **Status:** (added to by ADR-0181, 2026-12-01: several leading mentions) (added to by ADR-0180, 2026-12-01: how the table is read) accepted on 2026-12-01 for the duo experiment. It authorises the change inside T2c; no merge, release, key use or art. Amends ADR-0177 (point 8) and ADR-0178 on the send-in commands for Paws as a chat member.
+- **Status:** (amended on 2026-12-23 by Vinh: the wordings that read as coming in are removed, see "Amendment 2026-12-23") (added to by ADR-0181, 2026-12-01: several leading mentions) (added to by ADR-0180, 2026-12-01: how the table is read) accepted on 2026-12-01 for the duo experiment. It authorises the change inside T2c; no merge, release, key use or art. Amends ADR-0177 (point 8) and ADR-0178 on the send-in commands for Paws as a chat member.
 - **Date:** 2026-12-01
 - **Decided by:** Vinh (author): three multiple-choice questions, each answered with the recommended option. Recorded by Claude (the app session).
 
@@ -21,6 +21,18 @@ For Paws as a chat member, with the experiment:
 2. **A negative, a question or a longer sentence is an ordinary message.** This is a result of point 1; no list of negating words is kept.
 3. **A message that starts with `@paws` is a mention, never a command.** With Paws not in the group it is an invitation and the words go into the group; with Paws in it is an ordinary message to Paws. The send queue and the page give it the same meaning.
 4. **Peak's commands are not changed in T2c.** The same fall-through exists for Peak ("đừng cất Peak" sends Peak in) and is recorded as a finding to take up on its own.
+
+## Amendment 2026-12-23 (Vinh)
+
+Under ADR-0200 "Paws vào" is the row shown when Paws arrives, so a person who typed it would send Paws home. English and Japanese had the same reversal. Vinh approved removing them in all three languages ("Duyệt cả bốn", 2026-12-23, choice B of C4's copy, relayed by the coordinator). Rule: **a wording that reads as coming in, entering or coming back never sends Paws home.**
+
+| | Stays | Removed (an ordinary message) |
+|---|---|---|
+| VI | "Paws về", "Paws về nhà", "cất Paws", "Paws nghỉ", "Paws đi ngủ" | "Paws vào" |
+| EN | "send / put / take / tuck Paws away", "tuck Paws", "Paws go away" | "Paws go in", "Paws go back in", "send / bring / put / take / tuck Paws in", "bring Paws away" |
+| JA | "Pawsしまって", "Paws引っ込んで", "Pawsお休み" | "Paws入って", "Paws戻って" |
+
+The particles, the written forms, points 2 and 3 and ADR-0180 are unchanged (ADR-0180 point 2 now reads as the four "away" pairs that remain). The copy is `docs/plans/invite-paws-copy.md` section 1a on the duo line (`claude/invite-copy`). Not verified: nothing is built; no Japanese reader has checked the wordings.
 
 ## Why
 A person who talks about sending Paws away, or says not to, should not see Paws leave and the message disappear. One shape for the call and the send-in is easy to say and to test.
