@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { DeferredPress, ENTRY_DEADLINE_MS, Entries, onDeferredEvent, Membership, Restorer, RestoreInbox, BoxMirror, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
 import { SendQueue } from "./send-queue.ts";
 
@@ -898,4 +899,60 @@ test("T3b2: the pages are wired to it (the draft mirrored outside composition, t
   const bubble = read("../routes/bubble/+page.svelte");
   assert.match(bubble, /returns\.apply\(draft, item\.id, item\.text\)/);
   assert.doesNotMatch(bubble.slice(bubble.indexOf("returns.apply"), bubble.indexOf("function send()")), /send\(|\.focus\(/, "a return sends nothing and takes no focus");
+});
+
+// Codex on #29 (2026-12-23): a box lost while an entry is held. The page's own endEntry and boxLost run as written, with the real Entries, entryTurn,
+// Membership, SendQueue, Restorer and BoxMirror.
+function pageLoss(env: Record<string, unknown>) {
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const fn = (name: string) => { const a = src.indexOf(`  function ${name}(`); assert.ok(a > 0, name); return src.slice(a, src.indexOf("\n  }\n", a) + 4); };
+  const body = stripTypeScriptTypes(fn("endEntry") + fn("boxLost"));
+  return new Function("env", `with (env) { ${body}; return boxLost; }`)(env) as (how: string) => void;
+}
+
+test("a box lost during a held entry, in every order of the earlier return's apply, mirror and acknowledgement: each text exactly once, in the bubble", async () => {
+  const stages = ["join held", "focus held"] as const;
+  const earlier = ["not applied", "applied, not mirrored", "applied and mirrored", "acked before", "ack after"] as const;
+  let cases = 0;
+  for (const stage of stages) for (const how of ["destroyed", "reloaded"] as const) for (const r1 of earlier) for (const typed of ["", "half typed"]) {
+    const name = `${stage} / ${how} / ${r1} / draft "${typed}"`;
+    const prog = program();
+    if (stage === "join held") prog.memberMode = "hold"; else prog.focusMode = "hold";
+    const base = pageSide(prog);
+    let solo: { id: string; text: string }[] = [];
+    const sent: string[] = [];
+    const restorer = new Restorer(async (id) => { sent.push(id); }, (l) => (solo = l));
+    const mirror = new BoxMirror(), boxInbox = new RestoreInbox();
+    mirror.ready("p1");
+    restorer.give(["alpha"]);
+    let draft = typed;
+    if (r1 !== "not applied") draft = boxInbox.apply(draft, "r1", "alpha").draft;
+    if (r1 === "applied, not mirrored") mirror.draft("p1", typed, []); else mirror.draft("p1", draft, boxInbox.ids());
+    if (r1 === "acked before") restorer.acked("r1", "box");
+    const entries = new Entries();
+    const sq = new SendQueue(async () => { await new Promise<void>(() => {}); }, async () => {});
+    sq.send("@Paws hello", 0); sq.send("B", 0);
+    const page: EntryPage = { ...base.page, takeWaiting: () => sq.takeAll(), giveBack: (t) => void restorer.give(t), setGen: (g) => { restorer.boxUsed(); prog.setGen(g); } };
+    const done = entryTurn(entries, "@Paws hello", prog.host(), page);
+    await ticks();
+    assert.ok(entries.pending(), `${name}: the entry is held`);
+    const boxLost = pageLoss({
+      entries, restorer, boxMirror: mirror, sendQueue: sq, deferred: { closed: () => {} }, sendGate: { end: () => {} }, invoke: async () => {},
+      boxComposing: false, compositionWaiters: [], soloReturns: [],
+    });
+    if (how === "destroyed") { mirror.destroyed(); boxLost(how); } else { assert.ok(mirror.ready("p2")); boxLost(how); }
+    if (r1 === "ack after" && mirror.isCurrent("p1")) restorer.acked("r1", "box");
+    if (stage === "join held") { prog.releaseMember(); await ticks(); while (prog.heldMemberCount()) { prog.releaseMember(); await ticks(); } }
+    else while (prog.heldFocusCount()) { prog.releaseFocus(); await ticks(); }
+    await done;
+    const bubble = new RestoreInbox();
+    let got = "";
+    for (let n = 0; n < 2; n++) for (const i of solo) got = bubble.apply(got, i.id, i.text).draft;
+    const lines = got.split("\n");
+    for (const t of ["alpha", "@Paws hello", "B", ...(typed ? [typed] : [])]) assert.equal(lines.filter((l) => l === t).length, 1, `${name}: "${t}" in ${JSON.stringify(lines)}`);
+    assert.equal(lines.length, typed ? 4 : 3, `${name}: ${JSON.stringify(lines)}`);
+    assert.equal(prog.member, false, `${name}: Paws is not a member`);
+    cases++;
+  }
+  assert.equal(cases, 40);
 });
