@@ -340,31 +340,77 @@ export async function enterVisitResult(t: EntryToken, h: EntryHost, deadlineMs =
  *  sent again with the same id when the box is ready. The whole text goes back, also beyond the field's 300 characters (ADR-0167 decision 1): returning is
  *  not sending. Held in process memory only. */
 export class Restorer {
-  private pending = new Map<string, string>();
+  private pending = new Map<string, { text: string; solo: boolean }>();
   private n = 0;
+  private boxGone = false;
   private send: (id: string, text: string) => Promise<unknown>;
-  constructor(send: (id: string, text: string) => Promise<unknown>) { this.send = send; }
+  private soloChanged: (list: { id: string; text: string }[]) => void;
+  constructor(send: (id: string, text: string) => Promise<unknown>, soloChanged: (list: { id: string; text: string }[]) => void = () => {}) {
+    this.send = send;
+    this.soloChanged = soloChanged;
+  }
 
   /** Give back these texts in order, as one return (line breaks between them). Nothing for an empty list. Returns its id. */
   give(texts: readonly string[]): string | null {
     const parts = texts.filter((t) => t.length > 0);
     if (parts.length === 0) return null;
     const id = `r${++this.n}`;
-    this.pending.set(id, parts.join(String.fromCharCode(10)));
-    this.deliver(id);
+    this.pending.set(id, { text: parts.join(String.fromCharCode(10)), solo: this.boxGone });
+    if (this.boxGone) this.soloChanged(this.solo());
+    else this.deliver(id);
     return id;
   }
-  /** The box acknowledged this return. */
-  acked(id: string) { this.pending.delete(id); }
-  /** The box is ready again (made or reloaded): every return not yet acknowledged is sent again, with its own id. */
+  /** The input it went to (the box or Peak's bubble) acknowledged this return. */
+  acked(id: string) {
+    const was = this.pending.get(id);
+    this.pending.delete(id);
+    if (was?.solo) this.soloChanged(this.solo());
+  }
+  /** The box is ready again (made or reloaded): every box return not yet acknowledged is sent again, with its own id. */
   retry() { for (const id of this.pending.keys()) this.deliver(id); }
+  /** T3b2 (row 30a, ADR-0186 decision 3): the box is lost or was reloaded. Every return it has not acknowledged goes to Peak's solo input instead, then `unsent`
+   *  (what waited to be sent, then the draft) as one more return; later returns of the ended visit go there too, until the box is in use again. */
+  loseBox(unsent: readonly string[]) {
+    this.boxGone = true;
+    for (const p of this.pending.values()) p.solo = true;
+    this.give(unsent);
+    this.soloChanged(this.solo());
+  }
+  /** A new entry or an action from a box: returns go to the box again (those already for the solo input stay there). */
+  boxUsed() { this.boxGone = false; }
+  /** The returns for Peak's solo input that it has not acknowledged, oldest first: they travel with its chat view until it has (row 30c). */
+  solo(): { id: string; text: string }[] { return [...this.pending].filter(([, p]) => p.solo).map(([id, p]) => ({ id, text: p.text })); }
   /** What is not acknowledged yet, oldest first (for the tests and the log). */
-  waiting(): { id: string; text: string }[] { return [...this.pending].map(([id, text]) => ({ id, text })); }
+  waiting(): { id: string; text: string }[] { return [...this.pending].map(([id, p]) => ({ id, text: p.text })); }
 
   private deliver(id: string) {
-    const text = this.pending.get(id);
-    if (text === undefined) return;
-    this.send(id, text).catch(() => { /* kept: retried when the box is ready */ });
+    const p = this.pending.get(id);
+    if (p === undefined || p.solo) return;
+    this.send(id, p.text).catch(() => { /* kept: retried when the box is ready */ });
+  }
+}
+
+/** T3b2 (row 30a): what the pet page keeps of the box so that a loss does not lose the unsent text: the draft each box page last reported, kept in memory only.
+ *  A second page that says it is ready is a reload. A word being composed is not reported, so it cannot be saved (ADR-0167 decision 2). */
+export class BoxMirror {
+  private current: string | null = null;
+  private drafts = new Map<string, string>();
+  private lost = "";
+  draft(page: string, text: string) { this.drafts.set(page, text); }
+  /** True when this is a reload: another page was ready before and its window was not reported destroyed. */
+  ready(page: string): boolean {
+    const reloaded = this.current !== null && this.current !== page;
+    if (reloaded) this.keep();
+    this.current = page;
+    return reloaded;
+  }
+  destroyed() { this.keep(); this.current = null; }
+  /** The draft of the lost page, taken once. */
+  take(): string { const t = this.lost; this.lost = ""; return t; }
+  private keep() {
+    if (this.current === null) return;
+    this.lost = this.drafts.get(this.current) ?? "";
+    this.drafts.delete(this.current);
   }
 }
 

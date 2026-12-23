@@ -21,6 +21,9 @@
   let input = $state<HTMLTextAreaElement | null>(null);
   let recallIdx = -1; // arrow up and down: where in the messages sent before (-1: not browsing)
   let slashSel = $state(0);
+  const pageId = Math.random().toString(36).slice(2); // T3b2: tells the pet page a reload from the same page
+  // T3b2 (row 30a): the unsent draft is kept by the pet page too (memory only, never logged), so that a lost or reloaded box does not lose it; not while a word is composed
+  $effect(() => { const d = draft; if (!composing) void emitTo("main", "chatbox-draft", { page: pageId, draft: d }).catch(() => {}); });
   const restores = new RestoreInbox(); // T2a (note 2): a return of unsent text is applied once per id and acknowledged
   let composing = $state(false); // a word is being composed by a typing program (Telex, VNI, a Japanese IME): the field is left alone until it is done
   let settledDraft = $state(""); // the draft as the list of commands sees it: it does not move while a word is composed (ADR-0147)
@@ -201,7 +204,7 @@
       engaged = await invoke<boolean>("chatbox_mode").catch(() => false);
       void invoke("chatbox_pin", { on: pinned });
       offs.push(await listen("chatbox-open", () => { void refreshPresence(); setTimeout(() => input?.focus(), 30); void takePrefill(); }));
-      await emitTo("main", "chatbox-ready", {}).catch(() => {});
+      await emitTo("main", "chatbox-ready", { page: pageId }).catch(() => {});
     })();
     // the box is shown before this page has loaded the first time, so the event of opening can be missed: take the focus when the page is ready and whenever the window gets it
     const focusInput = () => input?.focus();

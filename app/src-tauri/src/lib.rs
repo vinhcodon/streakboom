@@ -2214,6 +2214,7 @@ pub fn run() {
             duo_keys::duo_keys_reset,
             duo::chatbox_hide,
             duo::duo_box_drop,
+            duo::chatbox_lost,
             duo::chatbox_pin,
             duo::chatbox_hold,
             duo::chatbox_end,

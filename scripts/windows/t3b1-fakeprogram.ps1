@@ -56,7 +56,7 @@ function BubbleHide {
   $g = ++$script:bubbleGen
   if ($Fault -ne "nodestroy") { Later ($DestroySec * 1000) { param($g) if ($script:bubbleGen -eq $g -and $script:bubble -and -not $script:bubble.IsVisible) { $script:bubble.Close(); $script:bubble = $null } } $g }
 }
-function OpenInput { $b = BubbleWin; $script:bubbleGen++; $script:bubbleField.Text = ""; $script:bubbleField.IsEnabled = $true; $script:hold = $false; $script:reveal = $null; $script:bubbleLine.Text = ""; $b.Show(); $S.panel = "chat"; SetFront (Hwnd $b) }
+function OpenInput { $b = BubbleWin; $given = $script:returned; $script:returned = ""; $script:bubbleGen++; $script:bubbleField.Text = ""; $script:bubbleField.IsEnabled = $true; $script:hold = $false; $script:reveal = $null; $script:bubbleLine.Text = ""; $b.Show(); $S.panel = "chat"; if ($given -and $Fault -ne "lostdraft") { $script:bubbleField.Text = $given }; SetFront (Hwnd $b) }
 function PeakShow([bool]$on) { if ($on) { $peak.Show() } else { $peak.Hide(); BubbleHide } }
 
 function Press([string]$p) {
@@ -97,6 +97,13 @@ function Handle([string]$c) {
   elseif ($c -like "type:*") { Submit $c.Substring(5) }
   elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat" }
   elseif ($c -eq "pawsleave") { Log "paws left the chat"; if ($Fault -eq "fades") { $box.Hide(); Log "box fade begins" } }
+  elseif ($c -like "draft:*") { $boxField.Text = $c.Substring(6) }
+  elseif ($c -eq "boxdestroy" -or $c -eq "boxreload") {
+    Log "${c}: yes"; $script:returned = $boxField.Text; $boxField.Text = ""
+    if ($Fault -ne "noend") { $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "visit ended with the chat: paws is no longer a member" }
+  }
+  elseif ($c -eq "boxclose") { $box.Hide(); $S.visit = $false }
+  elseif ($c -eq "pinbox" -or $c -eq "unpinbox" -or $c -like "say:paws:*") { }
   elseif ($c -eq "bubblegap") { $script:gap = $true }
   elseif ($c -like "say:peak:*" -and $script:gap) {
     $script:gap = $false
