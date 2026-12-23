@@ -84,18 +84,34 @@ test("Codex on #29: a close that never got compositionend leaves no old composit
   };
   env.returnsHeld = new HeldReturns((id, text) => { env.draft = inbox.apply(env.draft as string, id, text).draft; acks.push(id); });
   (env.returnsHeld as InstanceType<typeof HeldReturns>).arrive(true, "r1", "alpha");
+  env.boxGen = 0;
   const api = new Function("env", `with (env) { ${code}; return { resetAtClose, onKey, onFocus }; }`)(env);
   const enter = () => api.onKey({ key: "Enter", isComposing: false, keyCode: 13, shiftKey: false, preventDefault: () => {} });
   api.onFocus(); // an ordinary blur and refocus keeps the composition
   assert.equal(env.composing, true);
   assert.equal(env.draft, "typed ti");
-  api.resetAtClose(); // the close; no compositionend ever comes
-  api.resetAtClose();
+  api.resetAtClose(1); // the close; no compositionend ever comes
+  api.resetAtClose(1);
   api.onFocus();
   assert.deepEqual(reports, [true, false, false], "the old flag is not reported again");
   assert.equal(env.draft, "typed \nalpha", "the settled draft and the return, never the candidate");
   assert.deepEqual(acks, ["r1"]);
   enter();
   assert.deepEqual(sent, ["typed \nalpha"]);
-  assert.ok(page.includes('listen("chatbox-reset", resetAtClose)'));
+  assert.ok(page.includes('listen<number>("chatbox-reset", (e) => resetAtClose(e.payload))'));
+});
+
+test("Codex on #29: the reset of a close a reopening beat, arriving late, clears nothing", () => {
+  const page = readFileSync(new URL("../routes/chatbox/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const a = page.indexOf("  function resetAtClose(");
+  const code = stripTypeScriptTypes(page.slice(a, page.indexOf("\n  }\n", a) + 4));
+  const shown = /listen<number>\("chatbox-shown", \(e\) => \{ (boxGen = e\.payload;) \}\)/.exec(page);
+  const env: Record<string, unknown> = { boxGen: 0, composing: true, draft: "old ti", settledDraft: "old ", reportComposition: () => {}, returnsHeld: { settled: () => {} } };
+  const api = new Function("env", `with (env) { ${code}; return { resetAtClose }; }`)(env);
+  if (shown) env.boxGen = 5; // reopened: the box's newer generation
+  api.resetAtClose(4);
+  assert.deepEqual([env.composing, env.draft], [true, "old ti"], "the newer composition stays");
+  assert.ok(shown, "the page learns the generation of each showing");
+  api.resetAtClose(5);
+  assert.deepEqual([env.composing, env.draft], [false, "old "]);
 });

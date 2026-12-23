@@ -82,7 +82,7 @@ function Press([string]$p) {
     "ShowPeak" { if ($Fault -ne "noshow") { PeakShow $true } }
     "TogglePeak" { PeakShow (-not $pv) }
     "FocusBox" { $box.Show(); SetFront (Hwnd $box) }
-    "BoxTray" { if (-not (Test-Path (Join-Path $Data "pet.json"))) { Later 2000 { (BubbleWin).Show() } }; $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "box session ends"; Log "visit ended with the chat: paws is no longer a member" }
+    "BoxTray" { if (-not (Test-Path (Join-Path $Data "pet.json"))) { Later 2000 { if ($Fault -ne "othercard") { Log "panel open tour" }; (BubbleWin).Show() } }; $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "box session ends"; Log "visit ended with the chat: paws is no longer a member" }
   }
 }
 
@@ -95,7 +95,7 @@ function Handle([string]$c) {
     Later 1200 { Log "box hold false" }
   }
   elseif ($c -like "type:*") { Submit $c.Substring(5) }
-  elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat"; if ($Fault -eq "tourcard") { Later 4000 { (BubbleWin).Show() } } }
+  elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat"; if ($Fault -eq "tourcard") { Later 2000 { Log "panel open consent"; (BubbleWin).Show() }; Later 3000 { BubbleHide } } }
   elseif ($c -eq "pawsleave") { Log "paws left the chat"; if ($Fault -eq "fades") { $box.Hide(); Log "box fade begins" } }
   elseif ($c -like "draft:*") { $boxField.Text = $c.Substring(6) }
   elseif ($c -eq "boxdestroy" -or $c -eq "boxreload") {
@@ -188,4 +188,5 @@ Log "fake program started"
 Log "env DUO=$env:STREAKBOOM_DUO FAKE=$env:STREAKBOOM_DUO_FAKE PAWS=$env:STREAKBOOM_PAWS_CHAT"
 $app = New-Object System.Windows.Application
 $app.ShutdownMode = "OnExplicitShutdown"
+Log "panel log on"
 [void]$app.Run()

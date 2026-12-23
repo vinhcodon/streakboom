@@ -439,8 +439,9 @@
   /** The first-run tour by its timer: it waits until the box is closed. */
   function tourByItself() {
     if (data.tour.done) return;
-    if (!mayOpenByItself()) return void setTimeout(tourByItself, 20_000);
-    startTour();
+    if (mayOpenByItself()) startTour();
+    // with the group chat it stays due until it really opened or was done elsewhere (Quiet or another card can stop it)
+    if (panel !== "tour" && pawsMode === "chat") setTimeout(tourByItself, 20_000);
   }
   /** A tour or consent card open when an invitation starts is put away, not lost: it comes back after the box is closed, without counting another ask. */
   function shelveCard() {
@@ -3896,6 +3897,9 @@
       if (already) {
         data = markStartupDone(data);
         scheduleSave();
+      } else if (!mayOpenByItself()) { // an invitation began while that was read: nothing is asked or counted
+        proactiveTimer = setTimeout(() => fireProactive(), 2 * MIN);
+        return;
       } else {
         data = recordStartupAsk(data, t);
         openPanel("choice");

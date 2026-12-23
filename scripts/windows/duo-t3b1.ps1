@@ -469,17 +469,18 @@ try {
 
   if ($list -contains "firstcards") {
     Note "CASE" "firstcards: a first install, the invite at once; no card opens over the box, and a card comes after the box is closed"
+    if (-not (WaitLine $runStart '^panel log on$' 5000)) { VoidErr "firstcards: the program writes no panel lines: nothing can be said about cards" }
     $t = Cmd "pawsinvite"
     if (-not (WaitLine $t 'paws joined the chat' 10000)) { VoidErr "firstcards: Paws did not join" }
     if (-not (WaitShown $BOX $true 8000)) { VoidErr "firstcards: the box did not show" }
     Start-Sleep -Seconds $(if ($Dry) { 6 } else { 30 }) # past the tour's 4 s, the consent's 12 s and its first retry
-    Check (-not (Shown $BUBBLE)) "firstcards: no card over the box"
-    $t = Cmd "pawsleave"
-    if (-not (WaitLine $t 'paws left the chat' 5000)) { VoidErr "firstcards: Paws did not leave" }
+    $t2 = Cmd "pawsleave"
+    if (-not (WaitLine $t2 'paws left the chat' 5000)) { VoidErr "firstcards: Paws did not leave" }
     Start-Sleep -Seconds 1
-    $t = Cmd "press:tray"
-    Check ([bool](WaitLine $t 'box session ends' 3000)) "firstcards: the box is closed"
-    Check (WaitShown $BUBBLE $true 30000) "firstcards: a card comes after the box is closed"
+    $t2 = Cmd "press:tray"
+    Check ([bool](WaitLine $t2 'box session ends' 3000)) "firstcards: the box is closed"
+    Check (@(LinesAfter $t '^panel open ' | Where-Object { $_.ms -lt $t2 }).Count -eq 0) "firstcards: no card opens during the box session"
+    Check ([bool](WaitLine $t2 '^panel open (tour|consent)$' 30000)) "firstcards: a deferred card opens after the close"
   }
 
   if ($list -contains "dblclick") {
