@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { pawsLines, pickOther } from "./paws-lines.ts";
+import { pickLine } from "./invite.ts";
+import { UI } from "./ui.ts";
 
 const PAGE = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const slice = PAGE.slice(PAGE.indexOf("  async function invitePaws("));
@@ -17,7 +18,7 @@ async function run(call: "invite" | "home", source: string, w: World = {}) {
     pawsMode: "chat", pawsOutNow: !!w.pawsOut, peakOutNow: w.peakOut ?? true, boxStays: !!w.boxStays, quiet: !!w.quiet, away: false, pose: w.dozing ? "sleep" : "idle",
     panel: w.panel ?? null, bubbleDraft: w.draft ?? "", lang: "vi", saidLast: "",
     entries: { busy: () => false, takeHeld: () => true }, restorer: { give: (t: string[]) => ev.push(`carry ${t.join()}`) }, talk: { tucked: () => {} },
-    pawsLines, sayOne: (l: string[]) => pickOther(l, "", () => 0), isDozing: (p: string) => p === "sleep",
+    ui: UI.vi, introducePaws: async () => ev.push("introduce once"), sayOne: (l: string[]) => pickLine(l, null, () => 0), isDozing: (p: string) => p === "sleep",
     refreshPawsOut: async () => {}, closePanel: () => ev.push("close panel"), pause: async () => {}, addNote: (t: string) => ev.push(`row ${t}`),
     scripted: async (pet: string, line: string) => ev.push(`say ${pet} ${line}`), sayAs: async (pet: string, line: string) => ev.push(`bubble ${pet} ${line}`),
     enterChatVisit: async (words: string) => { ev.push(`entry "${words}"`); return { outcome: w.outcome ?? "committed", g: 1 }; },
@@ -31,7 +32,7 @@ async function run(call: "invite" | "home", source: string, w: World = {}) {
 test("an invitation from the bubble: Peak's line, the typed text carried, the entry, the row, then Paws's line", async () => {
   const { result, ev } = await run("invite", "tray", { panel: "chat", draft: "đang gõ dở" });
   assert.equal(result, "entered");
-  assert.deepEqual(ev, ["carry đang gõ dở", "close panel", "bubble peak Được. Mình nhích sang một tí.", "close panel", 'entry ""', "row Paws vào", "say paws Chào bạn. Xin phép đứng cạnh Peak."]);
+  assert.deepEqual(ev, ["carry đang gõ dở", "close panel", "bubble peak Được. Mình nhích sang một tí.", "close panel", 'entry ""', "row Paws vào", "say paws Chào bạn. Xin phép đứng cạnh Peak.", "introduce once"]);
 });
 
 test("Peak says no line when hidden, asleep or in Quiet; in Quiet Paws says none either", async () => {
@@ -69,4 +70,9 @@ test("Paws goes home: tucked, its pending lines dropped, the row, its line; the 
   const none = await run("home", "typed", {});
   assert.equal(none.result, "notIn");
   assert.deepEqual(none.ev, ["say peak Paws có ở đây đâu."]);
+});
+
+test("the leaving row and Paws's last line exist in all three languages, and no row says \"Paws ra\"", () => {
+  for (const l of ["en", "vi", "ja"] as const) assert.ok(UI[l].pawsRowOut && UI[l].pawsBye.length >= 2, l);
+  assert.equal(UI.vi.pawsRowOut, "Paws về");
 });

@@ -20,7 +20,7 @@
   import { SendQueue } from "$lib/send-queue";
   import { Deliveries, SoloGate, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, viewIsCurrent, fakeSoloReply, type Placement, type SoloStage } from "$lib/delivery";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
-  import { pawsLines, pickOther } from "$lib/paws-lines";
+  import { introducePawsOnce, pickLine as pickPaws } from "$lib/invite";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
   import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, BoxMirror, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
   import type { BoxAction, BoxView } from "$lib/chatbox";
@@ -233,7 +233,7 @@
   // the tray icon's menu is built in Rust: tell it the words in the language that is chosen now (and again when it changes)
   $effect(() => {
     const u = ui;
-    invoke("set_tray_labels", { labels: [u.trayShow, u.traySettings, u.trayQuiet, u.trayQuit] }).catch(() => {});
+    invoke("set_tray_labels", { labels: [u.trayShow, u.traySettings, u.trayQuiet, u.trayQuit, u.trayInvitePaws, u.traySendPawsHome] }).catch(() => {}); // C3 wiring for C2 (ADR-0200 2a): the Paws item's two texts
   });
   const canChat = $derived(hasKey && !brainBad);
   /** The picker on the first card of the tour: each language in its own name, so that anyone can find theirs (ADR-0065). */
@@ -2487,8 +2487,8 @@
   let boxStays = false;
   let bubbleDraft = "";
   let boxNotes: { id: number; who: "note"; text: string; at: number }[] = [];
-  let saidLast = "";
-  const sayOne = (list: readonly string[]) => (saidLast = pickOther(list, saidLast));
+  let saidLast: string | null = null;
+  const sayOne = (list: readonly string[]) => (saidLast = pickPaws(list, saidLast));
   function addNote(text: string) { boxNotes = [...boxNotes, { id: -(boxNotes.length + 1), who: "note", text, at: Date.now() }]; syncLog(); }
   /** A scripted line of a pet in the talk; shown as every line is (the box's row when the box shows, else the bubble). No model, no key. */
   async function scripted(pet: PetId, line: string) {
@@ -2496,13 +2496,17 @@
     syncLog();
     await sayAs(pet, line);
   }
+  /** ADR-0200 decision 2c: Peak introduces Paws once, the first time it joins; in Quiet it stays due. */
+  const introducePaws = () => introducePawsOnce({
+    memory: () => mem, save: async (m) => { mem = m; await save(); }, quiet: () => quiet,
+    peakSays: (text) => scripted("peak", text), hint: (text) => addNote(text), u: ui,
+  });
   /** The one entry of an invitation (ADR-0200 decision 1): the tray and the typed phrase both come here. `words`: what the person typed, or null. */
   async function invitePaws(source: "tray" | "typed", words: string | null): Promise<"entered" | "already" | "failed"> {
     if (pawsMode !== "chat" || entries.busy()) return "failed";
     await refreshPawsOut();
-    const t = pawsLines(lang);
     if (pawsOutNow) {
-      if (source === "tray" && !quiet) await scripted("peak", sayOne(t.already));
+      if (source === "tray" && !quiet) await scripted("peak", sayOne(ui.pawsAlready));
       return "already";
     }
     const wasOpen = boxStays;
@@ -2511,28 +2515,28 @@
     // the swap, rough timing (rule 8: nothing of the motion is fixed until the author has looked): Peak's line, then the box. No line when Peak is hidden,
     // asleep or away, or in Quiet (copy section 4)
     if (!quiet && !away && peakOutNow && !isDozing(pose)) {
-      if (wasOpen) await scripted("peak", sayOne(t.accept));
-      else { closePanel(); await sayAs("peak", sayOne(t.accept)); await pause(1200); }
+      if (wasOpen) await scripted("peak", sayOne(ui.pawsAccept));
+      else { closePanel(); await sayAs("peak", sayOne(ui.pawsAccept)); await pause(1200); }
     }
     closePanel();
     const entry = await enterChatVisit(words ?? "");
     await refreshPawsOut();
-    if (entry.outcome === "committed-quiet") { addNote(t.cameIn); return "entered"; }
+    if (entry.outcome === "committed-quiet") { addNote(ui.pawsRowIn); await introducePaws(); return "entered"; }
     if (entry.outcome !== "committed" || !entries.takeHeld(entry.g)) {
       if (!wasOpen && entry.outcome !== "committed") void invoke("duo_box_drop").catch(() => {}); // a failed invitation leaves no box behind
       return "failed";
     }
-    addNote(t.cameIn);
-    await scripted("paws", sayOne(t.hello));
+    addNote(ui.pawsRowIn);
+    await scripted("paws", sayOne(ui.pawsFirst));
+    await introducePaws();
     return "entered";
   }
   /** Paws goes home (ADR-0200 decisions 3 and 5): from the tray, a typed send-in or the box's command. The box stays. */
   async function sendPawsHome(source: "tray" | "typed" | "box"): Promise<"left" | "notIn" | "failed"> {
     if (pawsMode !== "chat") return "failed";
     await refreshPawsOut();
-    const t = pawsLines(lang);
     if (!pawsOutNow && !entries.busy()) {
-      if (source !== "tray" && !quiet) await scripted("peak", t.notHere);
+      if (source !== "tray" && !quiet) await scripted("peak", ui.pawsNotIn);
       return "notIn";
     }
     const ok = await tuckPaws(endEntry, membership);
@@ -2541,8 +2545,8 @@
     talk.tucked("paws");
     dropPetLines("paws"); // a reply of Paws's still pending is dropped; Peak's finishes in the box
     await refreshPawsOut();
-    addNote(t.wentHome);
-    if (!quiet) await scripted("paws", sayOne(t.bye));
+    addNote(ui.pawsRowOut);
+    if (!quiet) await scripted("paws", sayOne(ui.pawsBye));
     return "left";
   }
   let boxComposing = false; // the box says when a word is being composed (an input method)
@@ -2836,12 +2840,12 @@
     if (!duoOn) return false;
     const brain = (canChat || duoFake) && !noBrain; // without a brain a mention still calls the pet, and Paws greets in its own authored words (issue 15, AC4; #17)
     // without a brain: a mention still invites, and a message for Paws when it is a member gets an honest offline line (#17); anything else goes the old way
-    if (!brain && summons(text, outNow()).length === 0 && !(outNow().paws && addressees(text, outNow()).includes("paws"))) return false;
+    if (!brain && summons(text, outNow(), pawsMode === "chat").length === 0 && !(outNow().paws && addressees(text, outNow()).includes("paws"))) return false;
     await refreshPawsOut();
     const called: PetId[] = [];
     // an @ mention at the start calls a pet that is in out first (ADR-0157), as `/call` does; the message then goes to it. If the call changes nothing (busy), the message goes as before, to whoever is out
     let callFailed = false;
-    for (const p of summons(text, outNow())) {
+    for (const p of summons(text, outNow(), pawsMode === "chat")) {
       if (p === "paws" && pawsMode === "chat") {
         // T2a: the invitation enters through the entry; nothing is requested before it commits (note 1), and a refused entry is terminal
         const entry = await enterChatVisit(text);
@@ -3414,10 +3418,10 @@
       await refreshPawsOut();
       const out = outNow();
       // with both pets in only a local command goes on; anything else is not sent (ADR-0145)
-      if (!out.peak && !out.paws && !isDuoCommand(text, pawsMode === "chat") && !parseCallMe(text) && summons(text, out).length === 0) return; // an @ mention calls the pet out (ADR-0157); the commands as ADR-0177 reads them
+      if (!out.peak && !out.paws && !isDuoCommand(text, pawsMode === "chat") && !parseCallMe(text) && summons(text, out, pawsMode === "chat").length === 0) return; // an @ mention calls the pet out (ADR-0157); the commands as ADR-0177 reads them
       const rel = out.peak && out.paws ? parseRelay(text) : null;
       const eff = { ...out }; // a mention calls the pet out first (ADR-0157): the turn is filed for the pet that will answer, not for whoever is out now
-      for (const p of summons(text, out)) eff[p] = true;
+      for (const p of summons(text, out, pawsMode === "chat")) eff[p] = true;
       talk.notePerson(text, rel ? [rel.via, rel.target] : addressees(text, eff).length > 0 ? addressees(text, eff) : ["peak"]);
       syncLog();
     }

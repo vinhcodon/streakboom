@@ -89,3 +89,21 @@ test("an @ mention at the start calls the pets that are in out, and nothing else
   assert.deepEqual(summons("what does @Paws think", pawsIn), [], "a mention in the middle calls nobody");
   assert.deepEqual(summons("@Pawsy hi", pawsIn), []);
 });
+
+// ---------------------------------------------------------------- ADR-0200 decisions 1 and 2: the invite package (pure parts)
+import { trayPawsCommand, trayPawsLabel, introductionDue, duoCommandFor as cmdFor } from "./duo-command.ts";
+
+test("ADR-0200 2a: the tray item gives the same command as the typed call and the typed send-in, by Paws's presence", () => {
+  assert.deepEqual(trayPawsCommand(false), cmdFor("gọi Paws", true), "invite = the typed call");
+  assert.deepEqual(trayPawsCommand(true), cmdFor("Paws về đi", true), "send home = the typed send-in");
+  const u = { trayInvitePaws: "INVITE", traySendPawsHome: "HOME" };
+  assert.equal(trayPawsLabel(false, u), "INVITE");
+  assert.equal(trayPawsLabel(true, u), "HOME");
+});
+
+test("ADR-0200 2c: the introduction is due once, on a join, not in Quiet, and not after it was said", () => {
+  assert.equal(introductionDue({ pawsIntroduced: false }, true, false), true);
+  assert.equal(introductionDue({ pawsIntroduced: true }, true, false), false, "once");
+  assert.equal(introductionDue({ pawsIntroduced: false }, false, false), false, "only when Paws joins");
+  assert.equal(introductionDue({ pawsIntroduced: false }, true, true), false, "Quiet: not said, and still due later");
+});

@@ -18,17 +18,17 @@ const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise<v
 
 /** [message, invited at f54a856, invites now] */
 const TABLE: [string, boolean, boolean][] = [
-  ["@paws", true, true], ["@Paws hi", true, true], ["  @PAWS hello", true, true], ["@ paws", false, false], ["@paws, what's up", true, true],
-  ["hi @paws", false, false], ["＠Ｐａｗｓ", false, true], ["@paws_fan", false, false],
+  ["@paws", true, false], ["@Paws hi", true, false], ["  @PAWS hello", true, false], ["@ paws", false, false], ["@paws, what's up", true, false],
+  ["hi @paws", false, false], ["＠Ｐａｗｓ", false, false], ["@paws_fan", false, false],
   ["gọi Paws", true, true], ["Gọi Paws ra", true, true], ["goi paws", false, true], ["gọi paws đi", true, true], ["gọi Paws vào đây", false, true],
-  ["đừng gọi Paws", true, false], ["không gọi Paws đâu", true, false], ["gọi Peak và Paws", false, false], ["Paws ơi ra đây", true, false], ["mời Paws", true, false],
+  ["đừng gọi Paws", true, false], ["không gọi Paws đâu", true, false], ["gọi Peak và Paws", false, false], ["Paws ơi ra đây", true, false], ["mời Paws", true, true],
   ["call Paws", true, true], ["Call paws out", true, true], ["don't call Paws", true, false], ["never call paws", true, false], ["bring Paws", true, false],
   ["I'll call Paws later", true, false], ["paws come here", true, false], ["I like paws", false, false],
   ["Pawsを呼んで", true, true], ["Ｐａｗｓを呼んで", false, true], ["パウズを呼んで", false, true], ["Pawsを呼ばないで", true, false], ["Pawsは呼ばなくていい", true, false],
   ["Paws出てきて", true, false], ["send Paws in", false, false], ["Paws vào đi", false, false], ["gọi Paws ra chơi với mình nhé hôm nay trời đẹp quá", false, false],
 ];
 
-test("ADR-0177: the 35 cases read before T2c, as they invite now (Paws not in the group)", () => {
+test("ADR-0177 and ADR-0200 decisions 1 and 2b: the 35 cases read before T2c, as they invite now (Paws not in the group; @paws no longer invites, \"mời Paws\" does)", () => {
   assert.equal(TABLE.length, 35);
   for (const [m, , now] of TABLE) assert.equal(isInvitation(m, solo), now, m);
 });
@@ -47,7 +47,7 @@ test("ADR-0177 point 4: the typed call is the whole message, with the listed par
   assert.ok(typedCall("Pawsを呼んで"));
   for (const p of CALL_PARTICLES.ja) assert.ok(typedCall(`Pawsを呼んで${p}`), `Pawsを呼んで${p}`);
   assert.ok(typedCall("Paws を 呼んで"), "spaces around を");
-  for (const not of ["gọi Paws ra chơi", "gọi Paws giúp mình", "call Paws and Peak", "call Paws later", "call Paws?", "gọi Paws?", "Pawsを呼んで、遊ぼう", "call", "Paws", "gọiPaws"])
+  for (const not of ["gọi Paws ra chơi", "Paws ơi", "hi Paws", "call Paws and Peak", "call Paws later", "call Paws?", "gọi Paws?", "Pawsを呼んで、遊ぼう", "call", "Paws", "gọiPaws"])
     assert.equal(typedCall(not), false, not);
 });
 
@@ -70,14 +70,19 @@ test("ADR-0165 and ADR-0177: @paws only at the start; negatives and mentions are
 // ---------------------------------------------------------------- what is not changed: Peak's commands, sending in, the older Paws modes
 
 test("caution (1): Peak's commands, sending a pet in and the older Paws modes are read as before; only calling Paws out is narrowed", () => {
-  for (const m of ["gọi Peak ra", "call Peak out", "Peakを呼んで", "Peak vào đi", "send Peak in", "Paws vào đi", "send Paws in", "Paws戻って"]) {
+  for (const m of ["gọi Peak ra", "call Peak out", "Peakを呼んで", "Peak vào đi", "send Peak in", "Paws về đi", "send Paws away", "Pawsしまって"]) {
     assert.ok(parseDuoCommand(m) !== null, m);
     assert.equal(isDuoCommand(m, true), true, `${m} is still a command with Paws in the chat`);
+  }
+  // C4's copy section 1a (Vinh, 2026-12-23): a wording that reads as coming in no longer sends Paws home in the chat mode; the older modes are unchanged
+  for (const m of ["Paws vào đi", "send Paws in", "Paws戻って", "Paws入って"]) {
+    assert.ok(parseDuoCommand(m) !== null, `${m}: the older Paws modes`);
+    assert.equal(isDuoCommand(m, true), false, `${m}: an ordinary message with Paws as a chat member`);
   }
   // ADR-0179: a send-in that is not one of the listed wordings is said with Paws as a chat member, and is unchanged for the older modes
   assert.equal(isDuoCommand("Pawsを戻して", true), false);
   assert.equal(isDuoCommand("Pawsを戻して", false), true);
-  for (const m of ["mời Paws", "bring Paws", "Paws ơi ra đây", "paws come here", "Paws出てきて"]) {
+  for (const m of ["bring Paws", "Paws ơi ra đây", "paws come here", "Paws出てきて"]) {
     assert.equal(isDuoCommand(m, true), false, `${m}: an ordinary message with Paws as a chat member`);
     assert.equal(isDuoCommand(m, false), true, `${m}: unchanged for the older Paws modes`);
   }
@@ -103,7 +108,7 @@ test("ADR-0167 decision 3 and ADR-0177 point 7: with Paws in the group, a bare @
 // ---------------------------------------------------------------- the queue: the hold of ADR-0176 follows the narrowed rule
 
 test("ADR-0176 with ADR-0177: a typed call in any settled form waits for Peak's line like an invitation; a negative or a wider wording goes as a plain message", async () => {
-  for (const [m, held] of [["goi paws", true], ["Ｐａｗｓを呼んで", true], ["@パウズ hi", true], ["đừng gọi Paws", false], ["mời Paws", false], ["I'll call Paws later", false]] as const) {
+  for (const [m, held] of [["goi paws", true], ["Ｐａｗｓを呼んで", true], ["@パウズ hi", false], ["đừng gọi Paws", false], ["mời Paws", true], ["I'll call Paws later", false]] as const) {
     let reading = true;
     let release: () => void = () => {};
     const sent: string[] = [];
@@ -142,12 +147,12 @@ async function route(text: string, pawsIn: boolean) {
 }
 
 test("the page's own routing (tryDuoFromChat as written): who enters, what is an ordinary message, and what is unchanged", async () => {
-  for (const m of ["goi paws", "gọi Paws ra nhé", "Ｐａｗｓを呼んで", "パウズを呼んで", "call Paws please", "gọi Paws vào đây"]) {
+  for (const m of ["goi paws", "gọi Paws ra nhé", "Ｐａｗｓを呼んで", "パウズを呼んで", "call Paws please", "gọi Paws vào đây", "mời Paws"]) {
     const r = await route(m, false);
     assert.equal(r.handled, true, m);
     assert.ok(r.ev.includes(`ENTRY ${m}`), `${m} enters (${r.ev.join(" | ")})`);
   }
-  for (const m of ["mời Paws", "đừng gọi Paws", "don't call Paws", "bring Paws", "Pawsを呼ばないで"]) {
+  for (const m of ["Paws ơi", "đừng gọi Paws", "don't call Paws", "bring Paws", "Pawsを呼ばないで"]) {
     const r = await route(m, false);
     assert.equal(r.handled, false, `${m} is an ordinary message`);
     assert.ok(!r.ev.some((e) => e.startsWith("ENTRY") || e.startsWith("duo_command")), m);
@@ -162,13 +167,13 @@ test("the page's own routing (tryDuoFromChat as written): who enters, what is an
     assert.equal(into.handled, false, `ADR-0178: ${m} with Paws in the group is an ordinary message`);
     assert.deepEqual(into.ev, [], `${m}: Paws is not sent in and nothing else happens`);
   }
-  for (const m of ["Paws vào đi", "send Paws in", "Paws戻って"]) {
+  for (const m of ["Paws về đi", "send Paws home", "Pawsしまって"]) {
     const r = await route(m, true);
-    assert.ok(r.handled && r.ev.includes("TUCK paws"), `${m}: sending Paws in is unchanged`);
+    assert.ok(r.handled && r.ev.includes("TUCK paws"), `${m}: sending Paws home (C4's copy section 1a)`);
   }
   const peak = await route("gọi Peak ra", false);
   assert.ok(peak.handled && peak.ev.includes("duo_command peak out"), "Peak's command is unchanged");
-  const tuck = await route("Paws vào đi", true);
+  const tuck = await route("Paws về đi", true);
   assert.ok(tuck.handled && tuck.ev.includes("TUCK paws"), "sending Paws in is unchanged");
 });
 
@@ -182,30 +187,30 @@ async function outcome(text: string, pawsIn: boolean): Promise<string> {
   if (r.ev.some((e) => e.startsWith("ENTRY"))) return "ENTRY";
   if (r.ev.some((e) => e.startsWith("duo_command peak"))) return "PEAK";
   assert.equal(r.handled, false, `${text}: handled with no effect (${r.ev.join(" | ")})`);
-  return summons(text, { peak: true, paws: pawsIn }).includes("paws") ? "MENTION" : "SAID";
+  return summons(text, { peak: true, paws: pawsIn }, true).includes("paws") ? "MENTION" : "SAID"; // ADR-0200: never MENTION now
 }
 /** [message, at f659444 with Paws not in, and in; now with Paws not in, and in]; the 50 wordings of the review, then 8 more */
 const SEND_IN_TABLE: [string, string, string, string, string][] = [
-  ["Paws vào đi", "TUCK", "TUCK", "TUCK", "TUCK"],
-  ["Paws vào", "TUCK", "TUCK", "TUCK", "TUCK"],
-  ["paws vao di", "SAID", "SAID", "TUCK", "TUCK"],
+  ["Paws vào đi", "TUCK", "TUCK", "SAID", "SAID"],
+  ["Paws vào", "TUCK", "TUCK", "SAID", "SAID"],
+  ["paws vao di", "SAID", "SAID", "SAID", "SAID"],
   ["cất Paws đi", "TUCK", "TUCK", "TUCK", "TUCK"],
   ["Paws đi ngủ đi", "SAID", "SAID", "TUCK", "TUCK"],
   ["Paws nghỉ đi", "TUCK", "TUCK", "TUCK", "TUCK"],
   ["Paws về nhà đi", "SAID", "SAID", "TUCK", "TUCK"],
   ["Paws về đi", "TUCK", "TUCK", "TUCK", "TUCK"],
-  ["Paws go in", "TUCK", "TUCK", "TUCK", "TUCK"],
-  ["Paws go back in", "TUCK", "TUCK", "TUCK", "TUCK"],
-  ["send Paws in", "TUCK", "TUCK", "TUCK", "TUCK"],
-  ["bring Paws in", "TUCK", "TUCK", "TUCK", "TUCK"],
+  ["Paws go in", "TUCK", "TUCK", "SAID", "SAID"],
+  ["Paws go back in", "TUCK", "TUCK", "SAID", "SAID"],
+  ["send Paws in", "TUCK", "TUCK", "SAID", "SAID"],
+  ["bring Paws in", "TUCK", "TUCK", "SAID", "SAID"],
   ["put Paws away", "TUCK", "TUCK", "TUCK", "TUCK"],
-  ["tuck Paws in", "TUCK", "TUCK", "TUCK", "TUCK"],
+  ["tuck Paws in", "TUCK", "TUCK", "SAID", "SAID"],
   ["Paws go away", "TUCK", "TUCK", "TUCK", "TUCK"],
   ["take Paws away", "TUCK", "TUCK", "TUCK", "TUCK"],
-  ["Paws戻って", "TUCK", "TUCK", "TUCK", "TUCK"],
+  ["Paws戻って", "TUCK", "TUCK", "SAID", "SAID"],
   ["Pawsしまって", "TUCK", "TUCK", "TUCK", "TUCK"],
   ["Paws引っ込んで", "TUCK", "TUCK", "TUCK", "TUCK"],
-  ["Paws入って", "TUCK", "TUCK", "TUCK", "TUCK"],
+  ["Paws入って", "TUCK", "TUCK", "SAID", "SAID"],
   ["Pawsお休み", "TUCK", "TUCK", "TUCK", "TUCK"],
   ["đừng cho Paws vào", "TUCK", "TUCK", "SAID", "SAID"],
   ["Paws đừng vào", "TUCK", "TUCK", "SAID", "SAID"],
@@ -227,26 +232,35 @@ const SEND_IN_TABLE: [string, string, string, string, string][] = [
   ["tôi sẽ gọi Paws vào đây sau", "TUCK", "TUCK", "SAID", "SAID"],
   ["gọi Paws vào đây?", "TUCK", "TUCK", "SAID", "SAID"],
   ["bring Paws in here", "TUCK", "TUCK", "SAID", "SAID"],
-  ["call Paws in", "SAID", "SAID", "SAID", "SAID"],
+  ["call Paws in", "SAID", "SAID", "ENTRY", "SAID"],
   ["don't call Paws in", "SAID", "SAID", "SAID", "SAID"],
-  ["@paws vào đây", "TUCK", "TUCK", "MENTION", "SAID"],
-  ["@paws vào đi", "TUCK", "TUCK", "MENTION", "SAID"],
-  ["@paws go in", "TUCK", "TUCK", "MENTION", "SAID"],
-  ["@paws vào nhà chơi nha", "TUCK", "TUCK", "MENTION", "SAID"],
+  ["@paws vào đây", "TUCK", "TUCK", "SAID", "SAID"],
+  ["@paws vào đi", "TUCK", "TUCK", "SAID", "SAID"],
+  ["@paws go in", "TUCK", "TUCK", "SAID", "SAID"],
+  ["@paws vào nhà chơi nha", "TUCK", "TUCK", "SAID", "SAID"],
   ["Paws ơi vào đây chơi", "TUCK", "TUCK", "SAID", "SAID"],
   ["Peak vào đi", "PEAK", "PEAK", "PEAK", "PEAK"],
   ["đừng cất Peak", "PEAK", "PEAK", "PEAK", "PEAK"],
   ["Peak go in", "PEAK", "PEAK", "PEAK", "PEAK"],
   ["Paws vào đây", "TUCK", "TUCK", "SAID", "SAID"],
   ["Pawsを戻して", "TUCK", "TUCK", "SAID", "SAID"],
-  ["Ｐａｗｓ　ｖａｏ　ｄｉ", "SAID", "SAID", "TUCK", "TUCK"],
-  ["パウズ戻ってね", "SAID", "SAID", "TUCK", "TUCK"],
+  ["Ｐａｗｓ　ｖａｏ　ｄｉ", "SAID", "SAID", "SAID", "SAID"],
+  ["パウズ戻ってね", "SAID", "SAID", "SAID", "SAID"],
   ["Paws vào đi, Peak ở lại", "SAID", "SAID", "SAID", "SAID"],
   ["please send Paws in", "TUCK", "TUCK", "SAID", "SAID"],
   ["Paws vào đi?", "TUCK", "TUCK", "SAID", "SAID"],
+  // C4's copy section 1a (Vinh, 2026-12-23): the four home-going wordings, and what must not match
+  ["Paws go home", "SAID", "SAID", "TUCK", "TUCK"],
+  ["send Paws home please", "SAID", "SAID", "TUCK", "TUCK"],
+  ["see Paws out", "SAID", "SAID", "TUCK", "TUCK"],
+  ["Paws帰ってね", "SAID", "SAID", "TUCK", "TUCK"],
+  ["Paws go home?", "SAID", "SAID", "SAID", "SAID"],
+  ["Paws went home", "SAID", "SAID", "SAID", "SAID"],
+  ["don't send Paws home", "SAID", "SAID", "SAID", "SAID"],
+  ["Pawsを帰して", "SAID", "SAID", "SAID", "SAID"],
 ];
 
-test("ADR-0179: the page's own routing of 58 wordings, before (f659444) and now, with Paws not in the group and in", async () => {
+test("ADR-0179 and C4's copy section 1a: the page's own routing of 66 wordings, before (f659444) and now, with Paws not in the group and in", async () => {
   for (const [m, , , absent, present] of SEND_IN_TABLE) {
     assert.equal(await outcome(m, false), absent, `${m}, Paws not in the group`);
     assert.equal(await outcome(m, true), present, `${m}, Paws in the group`);
@@ -255,7 +269,7 @@ test("ADR-0179: the page's own routing of 58 wordings, before (f659444) and now,
   for (const m of ["đừng gọi Paws vào đây", "không gọi Paws vào đây", "tôi sẽ gọi Paws vào đây sau", "gọi Paws vào đây?"]) {
     for (const pawsIn of [false, true]) assert.equal(await outcome(m, pawsIn), "SAID", `${m} (${pawsIn})`);
   }
-  assert.equal(await outcome("@paws vào đây", false), "MENTION", "an invitation: the mention enters");
+  assert.equal(await outcome("@paws vào đây", false), "SAID", "ADR-0200 decision 1: a leading @paws no longer invites; it is said");
   assert.equal(await outcome("@paws vào đây", true), "SAID", "with Paws in: an ordinary message to Paws");
   assert.deepEqual(addressees("@paws vào đây", group), ["paws"]);
 });
@@ -274,7 +288,7 @@ test("ADR-0179 point 3: one meaning in the queue, the filters and the page; an i
 /** The send filter as written in a page, run with the real functions: with both pets in, only what passes goes on */
 function sendFilter(file: string): (text: string) => boolean {
   const src = readFileSync(new URL(file, import.meta.url), "utf8");
-  const m = /if \(!(out|anyOut)[^\n]*?(!isDuoCommand\(text, pawsMode === "chat"\) && !parseCallMe\(text\) && summons\(text, (out|presence)\)\.length === 0)\) return;/.exec(src);
+  const m = /if \(!(out|anyOut)[^\n]*?(!isDuoCommand\(text, pawsMode === "chat"\) && !parseCallMe\(text\) && summons\(text, (out|presence), pawsMode === "chat"\)\.length === 0)\) return;/.exec(src);
   assert.ok(m, `${file}: the send filter found`);
   const cond = new Function("isDuoCommand", "parseCallMe", "summons", "text", "pawsMode", "out", "presence", `return ${m[2]};`);
   const none = { peak: false, paws: false };
@@ -284,16 +298,18 @@ function sendFilter(file: string): (text: string) => boolean {
 test("ADR-0179: both send filters (the page and the chat box), with both pets in: a send-in, a call and a leading @paws go on; a negative, a question or a sentence does not act", () => {
   for (const file of ["../routes/+page.svelte", "../routes/chatbox/+page.svelte"]) {
     const passes = sendFilter(file);
-    for (const m of ["Paws vào đi", "send Paws in", "Paws戻って", "gọi Paws", "@paws vào đây", "@paws go in", "Peak vào đi", "đừng cất Peak"]) assert.equal(passes(m), true, `${file}: ${m}`);
+    for (const m of ["Paws về đi", "send Paws home", "Pawsしまって", "gọi Paws", "Peak vào đi", "đừng cất Peak"]) assert.equal(passes(m), true, `${file}: ${m}`);
+    for (const m of ["@paws vào đây", "@paws go in"]) assert.equal(passes(m), false, `${file}: ${m}: ADR-0200 decision 1, a leading @paws calls nobody, so with no pet out nothing goes`);
     for (const m of ["đừng gọi Paws vào đây", "không gọi Paws vào đây", "tôi sẽ gọi Paws vào đây sau", "gọi Paws vào đây?", "đừng cho Paws vào", "don't send Paws in",
-      "should Paws go in?", "Paws戻らないで", "Paws vào đây", "Paws vào đi, Peak ở lại"]) assert.equal(passes(m), false, `${file}: ${m} is not acted on`);
+      "should Paws go in?", "Paws戻らないで", "Paws vào đây", "Paws vào đi, Peak ở lại", "Paws vào đi", "send Paws in", "Paws戻って"]) assert.equal(passes(m), false, `${file}: ${m} is not acted on`);
   }
 });
 
 test("ADR-0179 point 1: each send-in wording with each particle and in the typed call's written forms; anything more is said", () => {
-  const vi = ["Paws vào", "cất Paws", "Paws nghỉ", "Paws về", "Paws về nhà", "Paws đi ngủ", "paws vao", "cat paws", "paws nghi", "paws ve", "paws ve nha", "paws di ngu"];
-  const en = ["Paws go in", "Paws go back in", "Paws go away", "tuck Paws", ...["send", "bring", "put", "take", "tuck"].flatMap((v) => [`${v} Paws in`, `${v} Paws away`])];
-  const ja = ["Paws戻って", "Pawsしまって", "Paws引っ込んで", "Paws入って", "Pawsお休み", "Paws 戻って"];
+  // C4's copy section 1a (Vinh, 2026-12-23): the final table
+  const vi = ["cất Paws", "Paws nghỉ", "Paws về", "Paws về nhà", "Paws đi ngủ", "cat paws", "paws nghi", "paws ve", "paws ve nha", "paws di ngu"];
+  const en = ["Paws go away", "Paws go home", "send Paws home", "see Paws out", "tuck Paws", ...["send", "put", "take", "tuck"].map((v) => `${v} Paws away`)];
+  const ja = ["Pawsしまって", "Paws引っ込んで", "Pawsお休み", "Paws帰って", "Paws 帰って", "Paws しまって"];
   for (const [ws, ps, sep] of [[vi, SEND_IN_PARTICLES.vi, " "], [en, SEND_IN_PARTICLES.en, " "], [ja, SEND_IN_PARTICLES.ja, ""]] as const) {
     for (const w of ws) {
       assert.equal(sendsPawsIn(w), true, w);
@@ -305,9 +321,17 @@ test("ADR-0179 point 1: each send-in wording with each particle and in the typed
       assert.equal(duoCommandFor(w, true)?.act, "in", w);
     }
   }
-  for (const m of ["Ｐａｗｓ　ｖàｏ　đｉ", "パウズ戻ってね", "ＰＡＷＳ ＧＯ ＩＮ", "Paws vào đi nhé"]) assert.equal(sendsPawsIn(m), true, m);
+  for (const m of ["Ｐａｗｓ　ｖề　đｉ", "パウズ帰ってね", "ＰＡＷＳ ＧＯ ＨＯＭＥ", "Paws về đi nhé", "Paws go home now", "send Paws home please", "Paws帰ってよ"]) assert.equal(sendsPawsIn(m), true, m);
   for (const m of ["Paws vào đây", "Paws vào đi chơi", "Paws vào đi, Peak ở lại", "đừng cho Paws vào", "please send Paws in", "send Paws back in", "Pawsを戻して",
-    "Pawsをしまって", "Paws戻ってください", "Paws vào Peak"]) assert.equal(sendsPawsIn(m), false, `${m} is said`);
+    "Pawsをしまって", "Paws戻ってください", "Paws vào Peak",
+    // the wordings that go (they read as coming in), and the copy's must-not-match list for the home-going ones
+    "Paws vào", "paws vao di", "Paws go in", "Paws go back in", "send Paws in", "bring Paws in", "put Paws in", "take Paws in", "tuck Paws in", "bring Paws away",
+    "Paws入って", "Paws戻って", "パウズ戻ってね", "is Paws going home?", "Paws go home?", "Paws帰った？", "Paws帰るの？", "don't send Paws home", "no need to see Paws out",
+    "Paws帰らないで", "Paws went home", "Pawsが帰ったよ", "Paws is going home", "send Paws home and tell me a joke", "Paws帰って、それから…", "@Paws go home", "Pawsを帰して",
+    "please send Paws home"]) {
+    assert.equal(sendsPawsIn(m), false, `${m} is said`);
+    assert.notEqual(duoCommandFor(m, true)?.target, "paws", `${m}: no command for Paws`);
+  }
   // Peak's commands and the older Paws modes are not read through this rule
   assert.deepEqual(duoCommandFor("đừng cất Peak", true), { target: "peak", act: "in" }, "Peak's fall-through is kept (ADR-0179 point 4, a finding)");
   assert.deepEqual(duoCommandFor("đừng cho Paws vào", false), { target: "paws", act: "in" }, "the older Paws modes are unchanged");
@@ -352,11 +376,12 @@ test("ADR-0179 point 3: a message that starts with @Paws in any accepted form is
   for (const lead of ["", "  ", "　"]) for (const at of ["@", "＠"]) for (const name of names) for (const after of ["", ",", ":", "!"]) for (const body of MENTION_BODIES) {
     const m = `${lead}${at}${name}${after}${body ? " " + body : ""}`;
     assert.equal(duoCommandFor(m, true), null, `${m}: not a command`);
-    for (const f of filters) assert.equal(f(m), true, `${m}: the filter lets the mention go on with no pet out`);
+    for (const f of filters) assert.equal(f(m), false, `${m}: ADR-0200, the mention calls nobody: with no pet out the filter lets nothing go`);
     const a = await routers.absent(m);
     assert.ok(!a.handled && a.ev.length === 0, `${m}, Paws not in the group: the page acts on nothing (${a.ev.join(" ")})`);
-    assert.deepEqual(summons(m, solo), ["paws"], `${m}: the mention enters`);
-    assert.equal(isInvitation(m, solo), true, `${m}: the queue holds it as an invitation`);
+    assert.deepEqual(summons(m, solo, true), [], `${m}: ADR-0200 decision 1, the mention calls nobody out`);
+    assert.deepEqual(summons(m, solo), ["paws"], `${m}: the older Paws modes still read it as a call`);
+    assert.equal(isInvitation(m, solo), false, `${m}: not an invitation (ADR-0200)`);
     const p = await routers.present(m);
     assert.ok(!p.handled && p.ev.length === 0, `${m}, Paws in the group: the page acts on nothing (${p.ev.join(" ")})`);
     assert.equal(isInvitation(m, group), false, `${m}: no invitation with Paws in the group`);
@@ -391,12 +416,12 @@ test("ADR-0181 point 1: a run of two leading mentions that includes Paws, in eve
     const run = first ? `${paws}${sep}${second}` : `${second}${sep}${paws}`;
     const m = `${run}${body ? " " + body : ""}`;
     assert.equal(duoCommandFor(m, true), null, `${m}: not a command`);
-    for (const f of filters) assert.equal(f(m), true, `${m}: the filter lets it go on with no pet out`);
+    for (const f of filters) assert.equal(f(m), !!peak, `${m}: with no pet out the filter lets it go only when the run names Peak too (ADR-0200: @paws calls nobody)`);
     for (const pawsIn of [false, true]) {
       const r = await (pawsIn ? routers.present : routers.absent)(m);
       assert.ok(!r.handled && r.ev.length === 0, `${m} (Paws in: ${pawsIn}): the page acts on nothing (${r.ev.join(" ")})`);
       const out = { peak: true, paws: pawsIn };
-      assert.equal(isInvitation(m, out), !pawsIn, `${m} (Paws in: ${pawsIn}): an invitation exactly while Paws is not in the group`);
+      assert.equal(isInvitation(m, out), false, `${m} (Paws in: ${pawsIn}): never an invitation (ADR-0200 decision 1)`);
     }
     assert.ok(summons(m, { peak: false, paws: false }).includes("paws"), `${m}: the run names Paws`);
     n++;
@@ -451,9 +476,15 @@ test("ADR-0177 point 3 and ADR-0185: the help line's words, exactly, in every la
   assert.equal(BOX_UI.vi.say, "Nói gì đó đi…");
   assert.equal(BOX_UI.ja.say, "なにか話しかけてね…");
   for (const l of ["en", "vi", "ja"] as const) assert.ok(!("sayInvite" in BOX_UI[l]), `${l}: no invitation hint in the field (ADR-0185)`);
-  assert.equal(UI.en.shortcutInvite, "To bring Paws into the chat, start a message with @Paws or type “call Paws”.");
-  assert.equal(UI.vi.shortcutInvite, "Để rủ Paws vào trò chuyện, bắt đầu tin nhắn bằng @Paws hoặc gõ “gọi Paws”.");
-  assert.equal(UI.ja.shortcutInvite, "Pawsをチャットに呼ぶには、メッセージを@Pawsで始めるか「Pawsを呼んで」と入力してね。");
+  // ADR-0200 and C4's copy section 8: no `@` to invite; `@` to address someone inside the box
+  assert.equal(UI.en.shortcutInvite, "To invite Paws into the chat, type “call Paws” or choose “Invite Paws in” from the tray menu. In the chat box, @Paws speaks to Paws alone.");
+  assert.equal(UI.vi.shortcutInvite, "Để mời Paws vào trò chuyện, gõ “gọi Paws” hoặc chọn “Mời Paws vào” trong menu khay. Trong khung trò chuyện, @Paws là để nói riêng với Paws.");
+  assert.equal(UI.ja.shortcutInvite, "Pawsをチャットに呼ぶには「Pawsを呼んで」と入力するか、トレイメニューの「Pawsを呼ぶ」を選んでね。チャットボックスでは、@PawsでPawsだけに話しかけられるよ。");
+  for (const l of ["en", "vi", "ja"] as const) {
+    assert.ok(UI[l].shortcutInvite.includes(UI[l].trayInvitePaws), `${l}: the help line names the tray item by its own words`);
+    assert.ok(UI[l].pawsIntroHint.includes(UI[l].trayInvitePaws), `${l}: the introduction's hint names the tray item by its own words`);
+    assert.ok(typedCall(UI[l].pawsIntroHint.match(/[“「]([^”」]+)[”」]/)![1]), `${l}: the phrase the hint teaches is a typed call`);
+  }
 });
 
 test("ADR-0185 and ADR-0177 point 2: the box's empty field shows the plain line whether Paws is in the group or not; the Shortcuts card, shown with the experiment only, has the line", () => {

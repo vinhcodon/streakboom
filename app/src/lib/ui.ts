@@ -163,6 +163,21 @@ export interface UiStrings {
   traySettings: string;
   trayQuiet: string;
   trayQuit: string;
+  /** ADR-0200 decision 2a: the tray's Paws item, shown with the experiment only; one item whose words follow Paws's presence. The Vietnamese words are the
+   *  author's; the copy is C4's (`docs/plans/invite-paws-copy.md` section 2). */
+  trayInvitePaws: string;
+  traySendPawsHome: string;
+  /** The invite package's lines (C4's copy, sections 4, 5 and 7). [P] Peak in character, [S] system text, [W] Paws in character. */
+  pawsAccept: string[]; // [P] Peak's line in the bubble when an invitation is accepted, one at random, never the same twice in a row
+  pawsRowIn: string; // [S] the row when Paws arrives
+  pawsFirst: string[]; // [W] Paws's first line, one at random (not in Quiet)
+  pawsAlready: string[]; // [P] the tray's invite (or another route to the one path) while Paws is in
+  pawsNotIn: string; // [P] a typed send-away while Paws is not in
+  pawsRowOut: string; // [S] the row when Paws leaves while the box stays (C4's copy section 6)
+  pawsBye: string[]; // [W] Paws's last line, one at random (not in Quiet)
+  pawsInviteFailed: string; // [S] the invitation cannot happen; plain, never a joke, never blames the person
+  pawsIntro: string; // [P] Peak's one introduction of Paws, the first time Paws joins (ADR-0200 decision 2c)
+  pawsIntroHint: string; // [S] the hint after it
   /** "If you need help now" (spec 12 section 4): a static card, no numbers, no country. */
   helpTitle: string;
   helpText: string;
@@ -277,7 +292,7 @@ export const UI: Record<Lang, UiStrings> = {
     memCallMe: "Call me",
     shortcutsTitle: "Shortcuts",
     shortcutsIntro: "One shortcut works from any program while Streakboom runs: it opens the chat box. Streakboom learns only that this combination was pressed, never any other key. Press the keys to change it; Esc cancels.",
-    shortcutInvite: "To bring Paws into the chat, start a message with @Paws or type “call Paws”.",
+    shortcutInvite: "To invite Paws into the chat, type “call Paws” or choose “Invite Paws in” from the tray menu. In the chat box, @Paws speaks to Paws alone.",
     shortcutBox: "Open the chat box",
     shortcutPress: "Press the keys…",
     shortcutReset: "Back to the defaults",
@@ -413,6 +428,18 @@ export const UI: Record<Lang, UiStrings> = {
     traySettings: "Settings…",
     trayQuiet: "Quiet mode",
     trayQuit: "Quit",
+    trayInvitePaws: "Invite Paws in",
+    traySendPawsHome: "See Paws out",
+    pawsAccept: ["Fine. I'll shift over a little.", "All right. There's room. I can share.", "Called. It'll come trotting any second."],
+    pawsRowIn: "Paws came in",
+    pawsFirst: ["Hello. May I stand beside Peak?", "I'm here. I'll stand to attention in a corner.", "Paws, present. I'll take this spot, if I may."],
+    pawsAlready: ["It's already here. Right next to me.", "Paws is standing right there."],
+    pawsNotIn: "Paws isn't here.",
+    pawsRowOut: "Paws went home",
+    pawsBye: ["My shift is over. Goodbye, and goodbye, Peak.", "If you'll excuse me, I'll go home. Backing out the door."],
+    pawsInviteFailed: "Paws can't be invited right now.",
+    pawsIntro: "I have a dog. Its name is Paws. It only drops by when it's invited.",
+    pawsIntroHint: "Type “call Paws”, or choose “Invite Paws in” from the tray menu.",
     helpTitle: "If you need help now",
     helpText: "Peak is a small program, not a helper in a crisis. If you are in danger or thinking of harming yourself, please contact your local emergency number or a person you trust now. A directory of crisis lines by country: findahelpline.com",
     brainAdult: "The brain providers' terms require the key holder to be an adult (18+).",
@@ -535,7 +562,7 @@ export const UI: Record<Lang, UiStrings> = {
     memCallMe: "Hãy gọi tôi là",
     shortcutsTitle: "Phím tắt",
     shortcutsIntro: "Một phím tắt hoạt động từ mọi chương trình khi Streakboom đang chạy: nó mở hộp chat. Streakboom chỉ biết tổ hợp này vừa được bấm, không biết phím nào khác. Nhấn tổ hợp mới để đổi; Esc để hủy.",
-    shortcutInvite: "Để rủ Paws vào trò chuyện, bắt đầu tin nhắn bằng @Paws hoặc gõ “gọi Paws”.",
+    shortcutInvite: "Để mời Paws vào trò chuyện, gõ “gọi Paws” hoặc chọn “Mời Paws vào” trong menu khay. Trong khung trò chuyện, @Paws là để nói riêng với Paws.",
     shortcutBox: "Mở hộp chat",
     shortcutPress: "Nhấn tổ hợp phím…",
     shortcutReset: "Về mặc định",
@@ -671,6 +698,18 @@ export const UI: Record<Lang, UiStrings> = {
     traySettings: "Cài đặt…",
     trayQuiet: "Chế độ yên lặng",
     trayQuit: "Thoát",
+    trayInvitePaws: "Mời Paws vào", // the author's words (ADR-0200 decision 2a)
+    traySendPawsHome: "Tiễn Paws về",
+    pawsAccept: ["Được. Mình nhích sang một tí.", "Ừ. Chỗ này rộng, chia được.", "Gọi rồi. Nó sắp lạch bạch tới."],
+    pawsRowIn: "Paws vào",
+    pawsFirst: ["Chào bạn. Xin phép đứng cạnh Peak.", "Tôi tới rồi. Tôi đứng nghiêm một góc.", "Paws có mặt. Chỗ này để tôi đứng nhé."],
+    pawsAlready: ["Nó ở đây rồi. Ngay cạnh mình.", "Paws đang đứng kia mà."],
+    pawsNotIn: "Paws có ở đây đâu.",
+    pawsRowOut: "Paws về",
+    pawsBye: ["Hết ca của tôi. Chào bạn, chào Peak.", "Tôi xin phép về. Tôi lùi ra cửa."],
+    pawsInviteFailed: "Lúc này không mời Paws vào được.",
+    pawsIntro: "Mình có một con chó, tên Paws. Nó chỉ ghé khi được mời.",
+    pawsIntroHint: "Gõ “gọi Paws” hoặc chọn “Mời Paws vào” trong menu khay.",
     helpTitle: "Nếu bạn cần giúp ngay",
     helpText: "Peak chỉ là một chương trình nhỏ, không giúp được khi bạn gặp khủng hoảng. Nếu bạn đang gặp nguy hiểm hoặc nghĩ đến việc tự làm hại mình, hãy gọi ngay số khẩn cấp ở nơi bạn sống hoặc liên lạc với một người bạn tin tưởng. Danh bạ đường dây hỗ trợ theo quốc gia: findahelpline.com",
     brainAdult: "Điều khoản của các nhà cung cấp bộ não yêu cầu người giữ khóa là người lớn (18+).",
@@ -793,7 +832,7 @@ export const UI: Record<Lang, UiStrings> = {
     memCallMe: "わたしの呼び方",
     shortcutsTitle: "ショートカット",
     shortcutsIntro: "Streakboomの実行中は、どのプログラムからでも使えるショートカットが1つあります。チャットボックスを開きます。Streakboomが知るのはこの組み合わせが押されたことだけで、ほかのキーは一切見ません。変えるにはキーを押してください。Escで取り消し。",
-    shortcutInvite: "Pawsをチャットに呼ぶには、メッセージを@Pawsで始めるか「Pawsを呼んで」と入力してね。",
+    shortcutInvite: "Pawsをチャットに呼ぶには「Pawsを呼んで」と入力するか、トレイメニューの「Pawsを呼ぶ」を選んでね。チャットボックスでは、@PawsでPawsだけに話しかけられるよ。",
     shortcutBox: "チャットボックスを開く",
     shortcutPress: "キーを押してください…",
     shortcutReset: "初期設定に戻す",
@@ -929,6 +968,18 @@ export const UI: Record<Lang, UiStrings> = {
     traySettings: "設定…",
     trayQuiet: "静かモード",
     trayQuit: "終了",
+    trayInvitePaws: "Pawsを呼ぶ", // no native reader has checked the Japanese (C4's copy)
+    traySendPawsHome: "Pawsを見送る",
+    pawsAccept: ["いいよ。ちょっと詰めてあげる。", "うん。ここは広いし、分けてあげる。", "呼んだよ。もうすぐトコトコ来る。"],
+    pawsRowIn: "Pawsが来たよ",
+    pawsFirst: ["こんにちは。Peakのとなりに立たせてね。", "来たよ。すみっこで気をつけしてるね。", "Paws、到着。ここに立ってもいい？"],
+    pawsAlready: ["もういるよ。わたしのすぐとなり。", "Pawsならそこにいるよ。"],
+    pawsNotIn: "Pawsはいないよ。",
+    pawsRowOut: "Pawsが帰ったよ",
+    pawsBye: ["わたしの番はおしまい。またね、Peakも。", "そろそろ帰るね。後ろ向きで出ていくね。"],
+    pawsInviteFailed: "今はPawsを呼べないよ。",
+    pawsIntro: "わたしには犬がいる。名前はPaws。呼ばれたときだけ遊びに来るよ。",
+    pawsIntroHint: "「Pawsを呼んで」と入力するか、トレイメニューの「Pawsを呼ぶ」を選んでね。",
     helpTitle: "いますぐ助けが必要なとき",
     helpText: "Peakは小さなプログラムで、危機のときの助けにはなれません。危険を感じているとき、自分を傷つけたい気持ちがあるときは、いますぐお住まいの地域の緊急番号か、信頼できる人に連絡してください。国ごとの相談窓口の一覧：findahelpline.com",
     brainAdult: "脳のプロバイダーの利用規約では、キーの持ち主が成人（18歳以上）であることが必要です。",

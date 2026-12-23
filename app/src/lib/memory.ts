@@ -41,6 +41,9 @@ export interface Memory {
   keptDays: KeptDay[];
   seat: number | null; // Peak's usual place along the floor, 0 (left) to 1 (right), taught by "sit here"; null = the default (ADR-0117)
   keptCheck: string; // the date key of the last time Peak looked at the kept days ("" = never)
+  // ADR-0200 decision 2c: Peak has said its one introduction of Paws (the first time Paws joined). Added for the invite package; an older build ignores it
+  // and keeps the rest, and one that writes the file back drops it, so Peak may introduce Paws once more after a Stable build saved the file (ADR-0090).
+  pawsIntroduced: boolean;
 }
 
 export const defaultMemory = (): Memory => ({
@@ -59,6 +62,7 @@ export const defaultMemory = (): Memory => ({
   said: {},
   aiLearn: true,
   aiNotice: false,
+  pawsIntroduced: false,
   sinceExtract: 0,
   facts: [],
   keptDays: [],
@@ -117,6 +121,7 @@ function parseRaw(json: string | null | undefined): Memory {
         : [],
       aiLearn: o.aiLearn !== false,
       aiNotice: o.aiNotice === true,
+      pawsIntroduced: o.pawsIntroduced === true,
       sinceExtract: num(o.sinceExtract, 0, 999),
       facts: Array.isArray(o.facts)
         ? o.facts
@@ -231,10 +236,10 @@ export const cooled = (m: Memory, kind: string, now: number, ms: number): boolea
 /** Forget what was learned from use; keeps the names and the on/off switch. */
 export function forgetHabits(m: Memory): Memory {
   const d = defaultMemory();
-  return { ...d, learn: m.learn, petName: m.petName, callMe: m.callMe, asks: m.asks, aiLearn: m.aiLearn, aiNotice: m.aiNotice, facts: m.facts, keptDays: m.keptDays, keptCheck: m.keptCheck, seat: m.seat }; // the days the person told Peak are not a habit
+  return { ...d, learn: m.learn, petName: m.petName, callMe: m.callMe, asks: m.asks, aiLearn: m.aiLearn, aiNotice: m.aiNotice, pawsIntroduced: m.pawsIntroduced, facts: m.facts, keptDays: m.keptDays, keptCheck: m.keptCheck, seat: m.seat }; // the days the person told Peak are not a habit
 }
 /** Forget everything, names included; keeps only the on/off switch. */
-export const forgetAll = (m: Memory): Memory => ({ ...defaultMemory(), learn: m.learn, aiLearn: m.aiLearn, aiNotice: m.aiNotice });
+export const forgetAll = (m: Memory): Memory => ({ ...defaultMemory(), learn: m.learn, aiLearn: m.aiLearn, aiNotice: m.aiNotice, pawsIntroduced: m.pawsIntroduced }); // a one-time note, like aiNotice: forgetting does not make Peak introduce Paws again
 
 // ------------------------------------------------------------------- AI facts
 /** Counts one more chat message; true when it is time to look for facts. */

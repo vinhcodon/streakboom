@@ -176,7 +176,15 @@ fn monitors(app: &AppHandle) -> Vec<Mon> {
 
 fn scale(app: &AppHandle) -> f64 { app.primary_monitor().ok().flatten().map(|m| m.scale_factor()).unwrap_or(1.0) }
 
-fn save(d: &Duo, s: &DuoState) { let _ = write_state(&d.path, s); }
+fn save(d: &Duo, s: &DuoState) { let _ = write_state(&d.path, s); presence_changed(); }
+
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+/// The tray's Paws item follows Paws's presence (ADR-0200 decision 2a). Told from its own thread: `save` is called with the state locked, setting a menu text
+/// waits for the main thread, and the menu handler on the main thread takes that lock.
+fn presence_changed() {
+    let Some(app) = APP.get().cloned() else { return };
+    std::thread::spawn(move || { if chat_member() { let now = paws_in(&app); crate::tray_paws_changed(&app, now); } });
+}
 
 /// The state written to disk (a temporary file, then a rename), with the truth of it: an error if serialising, writing or renaming failed.
 fn write_state(path: &std::path::Path, s: &DuoState) -> std::io::Result<()> {
@@ -225,6 +233,8 @@ pub fn init(app: &AppHandle) {
         save(&d, &s);
     } else if paws_out { paws_in_thread(app.clone(), true); }
     crate::duo_keys::init(app);
+    let _ = APP.set(app.clone());
+    presence_changed(); // at start
     spawn_dev_commands(app.clone(), dir);
     let a = app.clone();
     std::thread::spawn(move || loop { std::thread::sleep(Duration::from_secs(3)); sync_windows(&a); });
