@@ -1953,8 +1953,11 @@
   }
 
   // ---------------------------------------------------------------- panels
+  /** Which card is open, for measuring runs (T5): a line in duo-log in the duospike build only; nothing in Stable or Preview. */
+  const panelLog = (line: string) => void invoke("test_log", { line }).catch(() => {});
   function openPanel(p: Exclude<Panel, null>) {
     if (away) return;
+    panelLog(`panel open ${p}`);
     if (pose === "walk") stopWalking();
     panel = p;
     resetMenuTimer();
@@ -1962,6 +1965,7 @@
   function closePanel() {
     soloGiveBack = undefined; // a stale give-back must not be put into a bubble opened later
     if (panel === "chat" && duoOn) void invoke("duo_bubble_to", { pet: "peak", ms: 0 }).catch(() => {}); // the bubble goes back to Peak
+    if (panel !== null) panelLog("panel closed");
     panel = null;
     clearTimeout(menuTimer);
     clearTimeout(slowTimer);
@@ -4172,6 +4176,7 @@
       cleanups.push(await win.listen<SettingsPatch>("settings-patch", (e) => onSettingsPatch(e.payload)));
       cleanups.push(await win.listen<BrainChange>("brain-changed", (e) => onBrainChanged(e.payload)));
 
+      panelLog("panel log on");
       const prefs = await invoke<{ quiet: boolean }>("get_prefs");
       quiet = prefs.quiet;
 

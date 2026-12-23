@@ -1090,6 +1090,12 @@ fn provider_blocked(app: &AppHandle, command: &str) -> Result<(), AiError> {
     Err(AiError::new(Kind::Network, "test build: no provider"))
 }
 
+/// A line for a measuring run: written in the duospike build only, with the experiment on or off.
+#[tauri::command]
+fn test_log(app: AppHandle, line: String) {
+    if app.config().identifier == "com.streakboom.duospike" { duo::log(&app, &line); }
+}
+
 /// One request to the active provider, with failover to another model when the model is unknown,
 /// overloaded or timing out. A bad key or a rate limit is never failed over.
 fn run_generate(state: &AppState, key: &str, system: &str, turns: &[Turn]) -> Result<String, AiError> {
@@ -2356,6 +2362,7 @@ pub fn run() {
             brain_set_provider,
             brain_chat,
             brain_remember,
+            test_log,
             brain_forget,
             open_key_page
         ])
