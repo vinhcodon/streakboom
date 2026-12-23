@@ -127,7 +127,7 @@ export function summarisePhases(intervals) {
       const v = ok.map((x) => x[key]).filter((x) => x !== "" && Number.isFinite(x));
       return v.length ? { n: v.length, median: round(median(v), 1), min: round(Math.min(...v), 1), max: round(Math.max(...v), 1) } : { n: 0, median: "", min: "", max: "" };
     };
-    const row = { phase, launches: new Set(all.map((x) => x.launch)).size, intervals: all.length, valid: ok.length, churn_intervals: ok.filter((x) => x.churn).length, card_intervals: all.filter((x) => x.card).length };
+    const row = { phase, launches: new Set(all.map((x) => x.launch)).size, intervals: all.length, valid: ok.length, churn_intervals: ok.filter((x) => x.churn).length, card_intervals: all.filter((x) => x.card).length, remark_intervals: ok.filter((x) => x.remark).length };
     for (const key of ["cpu_stable_pct", "cpu_lastseen_pct", "cpu_job_pct", "private_mb_mean", "ws_mb_mean", "machine_other_pct"]) {
       const st = stat(key);
       row[`${key}_n`] = st.n; row[`${key}_median`] = st.median; row[`${key}_min`] = st.min; row[`${key}_max`] = st.max;
@@ -218,6 +218,18 @@ export function markCards(intervals, spans) {
   });
 }
 
+/**
+ * The pet's own unprompted remarks ("<ms> proactive <trigger>"): only a T5 launch is long enough to get one (10-15 min after the start), so the
+ * arms differ there (C1, 2026-12-24). An interval that contains one is marked (`remark`), not rejected; phases are reported with and without them.
+ */
+export function markRemarks(intervals, logLines) {
+  const at = logLines.map((l) => { const m = /^(\d+) proactive (\S+)/.exec(l.trim()); return m ? { t: Number(m[1]), what: m[2] } : null; }).filter(Boolean);
+  return intervals.map((iv) => {
+    const hit = Number.isFinite(iv.t0_ms) && Number.isFinite(iv.t1_ms) ? at.filter((r) => r.t >= iv.t0_ms && r.t <= iv.t1_ms) : [];
+    return { ...iv, remark: [...new Set(hit.map((r) => r.what))].join("+") };
+  });
+}
+
 function pct(cpuS, wallS) { return wallS > 0 ? (cpuS / wallS) * 100 : NaN; }
 function sum(a) { return a.reduce((x, y) => x + (Number.isFinite(y) ? y : 0), 0); }
 function mean(a) { return a.length ? sum(a) / a.length : NaN; }
@@ -234,10 +246,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   let intervals = groupIntervals(parseCsv(read("samples.csv"))).map((iv) => summariseInterval(iv, opts));
   if (existsSync(join(dir, "duo-log.txt"))) {
     const starts = existsSync(join(dir, "events.csv")) ? parseCsv(read("events.csv")).filter((e) => e.kind === "launched").map((e) => num(e.t_ms)) : [];
-    intervals = markCards(intervals, cardSpans(read("duo-log.txt").split("\n"), starts));
+    const log = read("duo-log.txt").split("\n");
+    intervals = markRemarks(markCards(intervals, cardSpans(log, starts)), log);
   }
   writeFileSync(join(dir, "intervals.csv"), toCsv(intervals));
   writeFileSync(join(dir, "phases.csv"), toCsv(summarisePhases(intervals)));
+  writeFileSync(join(dir, "phases-no-remark.csv"), toCsv(summarisePhases(intervals.filter((x) => !x.remark)))); // the same, without the intervals with a remark
   writeFileSync(join(dir, "trend.csv"), toCsv(trend(intervals)));
   if (existsSync(join(dir, "events.csv")) && existsSync(join(dir, "duo-log.txt"))) {
     const lat = latency(parseCsv(read("events.csv")), read("duo-log.txt").split("\n"));

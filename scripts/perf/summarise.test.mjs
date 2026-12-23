@@ -1,7 +1,7 @@
 // node --test "scripts/perf/*.test.mjs"   (CI runs it). Made-up samples only; see summarise.mjs for the method.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardSpans, groupIntervals, latency, markCards, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
+import { cardSpans, groupIntervals, latency, markCards, markRemarks, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
 
 const MB = 1048576;
 /** Builds raw rows: procs is { "pid@start": [cpu_s at each sample] } (null where the process is absent). */
@@ -168,4 +168,17 @@ test("an interval with a card open at any moment is rejected and names the card;
   const ph = summarisePhases(m);
   assert.equal(ph[0].card_intervals, 3);
   assert.equal(ph[0].valid, 1);
+});
+
+test("an interval with an unprompted remark is marked, not rejected, and the phases can be read without it", () => {
+  const ivs = [
+    { phase: "a", t0_ms: 0, t1_ms: 1000, valid: true, cpu_job_pct: 1 },
+    { phase: "a", t0_ms: 1000, t1_ms: 2000, valid: true, cpu_job_pct: 9 },
+    { phase: "a", valid: false },
+  ];
+  const m = markRemarks(ivs, ["1500 proactive idle", "1600 line peak say to=person hi", "5000 proactive morning"]);
+  assert.deepEqual(m.map((x) => [x.valid, x.remark]), [[true, ""], [true, "idle"], [false, ""]]);
+  assert.equal(summarisePhases(m)[0].remark_intervals, 1);
+  assert.equal(summarisePhases(m)[0].cpu_job_pct_median, 5);
+  assert.equal(summarisePhases(m.filter((x) => !x.remark))[0].cpu_job_pct_median, 1);
 });
