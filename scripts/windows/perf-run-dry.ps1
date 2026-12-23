@@ -40,14 +40,14 @@ $ph = if (Test-Path (Join-Path $f.root "phases.csv")) { Import-Csv (Join-Path $f
 $ev = if (Test-Path (Join-Path $f.root "events.csv")) { @(Get-Content (Join-Path $f.root "events.csv")) } else { @() }
 Check (@($ev | Where-Object { $_ -match '^b1\.1,env,.*STREAKBOOM_TEST_NO_BRAIN=1' }).Count -eq 1) "pass: the baseline launch (no DUO_FAKE) runs with STREAKBOOM_TEST_NO_BRAIN=1 (C2: no provider is contacted)"
 Check (@($ev | Where-Object { $_ -match '^b2\.1,env,.*STREAKBOOM_DUO_FAKE=1' -and $_ -notmatch 'NO_BRAIN' }).Count -eq 1) "pass: the T5 launch has DUO_FAKE=1, which blocks already, and no extra variable"
-$want = @("b1/0_baseline_idle", "b2/1_solo_idle", "b2/2_visit_idle", "b2/3_visit_talk", "b2/4_after_dismiss", "b2/5a_repeat_visit", "b2/5b_repeat_after", "b2/6_teardown")
+$want = @("b1/0_baseline_idle", "b2/1_solo_idle", "b2/2_visit_idle", "b2/3_visit_talk", "b2/4_box_open_paws_gone", "b2/5_after_close", "b2/6a_repeat_visit", "b2/6b_repeat_paws_gone", "b2/6c_repeat_after_close", "b2/7_teardown")
 foreach ($w in $want) { Check ([bool]($ph | Where-Object { $_.phase -eq $w -and [int]$_.valid -ge 1 })) "pass: phase $w has valid intervals" }
 $ev = if (Test-Path (Join-Path $f.root "events.csv")) { Import-Csv (Join-Path $f.root "events.csv") } else { @() }
-Check (@($ev | Where-Object { $_.kind -eq "expected" }).Count -eq 12) "pass: 12 Paws moves confirmed by the program's own line (6 in, 6 out): $(@($ev | Where-Object { $_.kind -eq 'expected' }).Count)"
-Check (@($ev | Where-Object { $_.kind -eq "received" -and $_.cmd -like "type:*" -and $_.cmd -notlike "type:@paws*" }).Count -ge 10) "pass: the scripted talk lines were taken by the program"
+Check (@($ev | Where-Object { $_.kind -eq "expected" }).Count -eq 18) "pass: 18 moves confirmed by the program's own line (6 invitations, 6 Paws home, 6 closes): $(@($ev | Where-Object { $_.kind -eq 'expected' }).Count)"
+Check (@($ev | Where-Object { $_.kind -eq "received" -and $_.cmd -like "type:*" }).Count -ge 10) "pass: the scripted talk lines were taken by the program"
 Check (@($ev | Where-Object { $_.kind -in @("timeout", "missing", "void") }).Count -eq 0) "pass: no timeout, no missing line, no VOID"
 $tr = if (Test-Path (Join-Path $f.root "trend.csv")) { Import-Csv (Join-Path $f.root "trend.csv") } else { @() }
-Check ([bool]($tr | Where-Object { $_.phase -eq "b2/5b_repeat_after" -and [int]$_.intervals -eq 5 })) "pass: trend.csv has the five repeated visits"
+Check ([bool]($tr | Where-Object { $_.phase -eq "b2/6c_repeat_after_close" -and [int]$_.intervals -eq 5 })) "pass: trend.csv has the five repeated visits"
 $smp = Import-Csv (Join-Path $f.root "samples.csv")
 Check (@($smp | Where-Object { $_.in_job -eq "0" }).Count -eq 0) "pass: every sampled process of the fake program is in the job"
 Check (@($smp | Select-Object -ExpandProperty job_cpu_s -Unique).Count -gt 2) "pass: the job's CPU counter moves"

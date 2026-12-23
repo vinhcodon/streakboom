@@ -102,7 +102,7 @@ function Handle([string]$c) {
     Log "${c}: yes"; $script:returned = $boxField.Text; $boxField.Text = ""
     if ($Fault -ne "noend") { $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "visit ended with the chat: paws is no longer a member" }
   }
-  elseif ($c -eq "boxclose") { $box.Hide(); $S.visit = $false }
+  elseif ($c -eq "boxclose") { $was = $box.IsVisible; $box.Hide(); $S.visit = $false; if ($was) { Log "box session ends" } } # as the app's end_box_session (C3 for T5: its expect)
   elseif ($c -eq "pinbox" -or $c -eq "unpinbox" -or $c -like "say:paws:*") { }
   elseif ($c -eq "bubblegap") { $script:gap = $true }
   elseif ($c -like "say:peak:*" -and $script:gap) {

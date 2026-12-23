@@ -20,7 +20,7 @@ export const COST = { startS: 6, stopS: 6, commandS: 1.5, intervalOverheadS: 1, 
 export const PAD = 1.15;
 
 /** Commands that move Paws in or out of the room (they need an `expect`). */
-export const VISIT_COMMANDS = [/^type:@paws\b/i, /^press:tray$/, /^cmd:paws:(in|out)$/, /^boxclose$/, /^call$/];
+export const VISIT_COMMANDS = [/^type:@paws\b/i, /^type:call paws$/i, /^press:tray$/, /^cmd:paws:(in|out)$/, /^boxclose$/, /^call$/, /^pawsinvite$/, /^pawsleave$/];
 
 const normCmd = (c) => (typeof c === "string" ? { cmd: c, expect: "", timeoutMs: 0 } : { cmd: c.cmd, expect: c.expect ?? "", timeoutMs: c.timeoutMs ?? 10000 });
 

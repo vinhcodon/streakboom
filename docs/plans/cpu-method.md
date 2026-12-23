@@ -47,8 +47,8 @@ Each segment is one booked slot with its own lease, at most 85 minutes (ADR-0192
 
 | # | Segment | Command (`-Plan`) | Minutes | Lease | Needed? |
 |---|---|---|---|---|---|
-| 1 | A/B: baseline x3, T5 x3, baseline x3 | `baseline-solo.json=3,t5-duo.json=3,baseline-solo.json=3` | 60 | 63 of 90 | **yes**: this is T5 |
-| 2 | Twenty visits in a row x2 | `t5-repeats.json=2` | 60 | 63 of 90 | only if segment 1's `trend.csv` shows private memory rising over its five visits in at least two of the three launches by more than the spread of `6_teardown` |
+| 1 | A/B: baseline x3, T5 x3, baseline x3 | `baseline-solo.json=3,t5-duo.json=3,baseline-solo.json=3` | 65 | 68 of 90 | **yes**: this is T5 |
+| 2 | Twenty visits in a row x2 | `t5-repeats.json=2` | 66 | 69 of 90 | only if segment 1's `trend.csv` shows private memory rising over its five visits in at least two of the three launches by more than the spread of `7_teardown` |
 
 How a segment is run:
 1. The coordinator books the slot and the holder creates the lease. No release builds or heavy tests run on the laptop meanwhile (ADR-0190).
@@ -60,11 +60,14 @@ How a segment is run:
 One T5 launch (`t5-duo.json`) has these phases, in order. Sampling is every 1 s, in intervals of 15 s.
 - 30 s warm-up, so the start is not measured.
 - `1_solo_idle`: 4 intervals.
-- `2_visit_idle`: Paws invited, then 10 s and 4 intervals.
+- `2_visit_idle`: Paws invited by the tray's path (`pawsinvite`, expect `paws joined the chat`), then 10 s and 4 intervals.
 - `3_visit_talk`: 4 intervals, with three canned messages in each.
-- `4_after_dismiss`: Paws sent home by the tray press, then 25 s (past the box's 20 s fade) and 4 intervals.
-- `5_repeated_visits`: five cycles. Each cycle is a visit (8 s, 1 interval with one message), then sent home (25 s, 1 interval).
-- `6_teardown`: 60 s more after the last visit, then 4 intervals.
+- `4_box_open_paws_gone`: Paws sent home by the tray's path (`pawsleave`, expect `paws left the chat`); the box stays open as Peak's chat (ADR-0200), a state of its own. 10 s, then 4 intervals.
+- `5_after_close`: the person's close (`boxclose`, expect `box session ends`), then 10 s and 4 intervals of solo idle.
+- `6_repeated_visits`: five whole cycles. Each is an invitation (8 s, 1 interval with one message), Paws home with the box open (5 s, 1 interval), then the close (10 s, 1 interval).
+- `7_teardown`: 60 s more after the last visit, then 4 intervals.
+
+The developer commands and their log lines are C2's, read in `duo.rs` and the pet page on `claude/t4-integration@c342179`: `pawsinvite` and `pawsleave` are what the tray's two items call, and `boxclose` is the box's own close. The stand-in program logs `box session ends` on `boxclose` as the app does. Recheck all three on the final T4 pin before a live segment.
 
 A launch is about 13.3 minutes and a baseline launch about 1.8. Why these numbers:
 - **Launches.** Three launches per block are the fewest that give a spread. Independent starts differ more than intervals within one start.
@@ -78,7 +81,7 @@ A launch is about 13.3 minutes and a baseline launch about 1.8. Why these number
 
 **No provider is contacted.** Every launch that does not set `STREAKBOOM_DUO_FAKE=1` runs with `STREAKBOOM_TEST_NO_BRAIN=1`. Only a duospike build with C2's guard (`a1868eb` on) honours it; a build without it, main included, would ignore the variable and could call a provider with the stored key. So before a live start, `lib/provider-guard.ps1` reads each build and refuses one that does not carry both `STREAKBOOM_TEST_NO_BRAIN` and `provider blocked: `. After the run, the copied `duo-log.txt` is scanned: a request line (`brain peak provider=` or `brain paws provider=`) makes the run an error (exit 3), and `runner.txt` gives the number of requests and of refusals. Each launch's `STREAKBOOM_*` variables are written to `events.csv` as an `env` event.
 
-**The invite package.** If T5 is run on the invite build of ADR-0200, `@paws` no longer invites. The enter command becomes `type:call Paws` (the typed call). Its `expect` stays `^entry g=\d+: committed`, which the duo engineer confirms. The tray press still ends a visit until decision 3 (the box stays) is built. After that, the after-dismiss phase must also close the box, and the scenario changes.
+**The T4 build.** T5 runs on the T4 build (ADR-0200: `@paws` no longer invites, and the box stays after Paws leaves), so the scenario uses the tray's paths above rather than a typed invitation and a tray press.
 
 **Timing.** In the dry run at full speed (no time scale, the stand-in program), one baseline launch and one T5 launch took 14.2 minutes (849 s, exit 0, 34 of 34 intervals valid). The planner gave 16.1 minutes unpadded and 19 padded, so it overestimates on the stand-in. The real program, with WebView2 and a heavier sampling query, has not been timed.
 

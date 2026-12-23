@@ -20,21 +20,19 @@ test("every scenario file is valid and says which build it measures", () => {
   }
 });
 
-test("the T5 scenario covers solo idle, a visit, after the visit, repeated visits and teardown, and every Paws move is checked", () => {
+test("the T5 scenario on the T4 build: a visit is invite, talk, Paws home with the box open, the close, then solo idle; five whole visits; every move checked", () => {
   const s = load("t5-duo.json");
   const st = steps(s);
   const phases = [...new Set(st.filter((x) => x.kind === "interval").map((x) => x.phase))];
-  assert.deepEqual(phases, ["1_solo_idle", "2_visit_idle", "3_visit_talk", "4_after_dismiss", "5a_repeat_visit", "5b_repeat_after", "6_teardown"]);
+  assert.deepEqual(phases, ["1_solo_idle", "2_visit_idle", "3_visit_talk", "4_box_open_paws_gone", "5_after_close", "6a_repeat_visit", "6b_repeat_paws_gone", "6c_repeat_after_close", "7_teardown"]);
   const cmds = st.filter((x) => x.kind === "cmd");
-  assert.equal(cmds.filter((c) => c.cmd === "type:@paws hi").length, 6, "one visit, then five");
-  assert.equal(cmds.filter((c) => c.cmd === "press:tray").length, 6, "each visit is ended");
-  assert.ok(cmds.every((c) => c.expect), "every command that moves Paws waits for the program's own line");
-  // the visits alternate: never two invitations or two tray presses in a row (a tray press outside a visit would hide Peak)
-  const seq = cmds.map((c) => (c.cmd === "press:tray" ? "out" : "in"));
-  for (let i = 1; i < seq.length; i++) assert.notEqual(seq[i], seq[i - 1], `command ${i}`);
-  // after each dismissal the settle is past the box's 20 s fade
-  st.forEach((x, i) => { if (x.kind === "cmd" && x.cmd === "press:tray") assert.ok(st[i + 1].kind === "wait" && st[i + 1].sec > 20); });
-  assert.deepEqual(st.filter((x) => x.phase === "5b_repeat_after").map((x) => x.label), ["1.1", "2.1", "3.1", "4.1", "5.1"]);
+  for (const c of ["pawsinvite", "pawsleave", "boxclose"]) assert.equal(cmds.filter((x) => x.cmd === c).length, 6, `${c}: one visit, then five`);
+  assert.ok(cmds.every((c) => c.expect), "every command that moves Paws or the box waits for the program's own line");
+  // each visit is the same cycle, in order: never a leave without an invitation, never a close before Paws has gone home
+  const seq = cmds.map((c) => c.cmd).join(" ");
+  assert.equal(seq, Array(6).fill("pawsinvite pawsleave boxclose").join(" "));
+  assert.deepEqual(st.filter((x) => x.phase === "6c_repeat_after_close").map((x) => x.label), ["1.1", "2.1", "3.1", "4.1", "5.1"]);
+  assert.equal(load("t5-repeats.json").phases[1].phases.map((p) => p.commands[0].cmd).join(" "), "pawsinvite pawsleave boxclose", "the optional segment repeats the same visit");
 });
 
 test("validate names the problems", () => {
