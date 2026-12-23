@@ -116,7 +116,7 @@ function Handle([string]$c) {
     Log "bubblegap: done: replacement handle 2, a new window: yes"; Later 4000 { BubbleHide }
   }
   elseif ($c -like "say:peak:*") {
-    if ($S.panel -ne "chat") { $b = BubbleWin; $script:bubbleGen++; $script:bubbleLine.Text = $c.Substring(9); $b.Show(); if ($Fault -eq "stealfront") { SetFront (Hwnd $b) }; Later 1500 { BubbleHide } }
+    if ($S.panel -ne "chat") { $b = BubbleWin; $g = ++$script:bubbleGen; $script:bubbleLine.Text = $c.Substring(9); $b.Show(); if ($Fault -eq "stealfront") { SetFront (Hwnd $b) }; Later 1500 { param($g) if ($script:bubbleGen -eq $g) { BubbleHide } } $g }
   }
   elseif ($c -like "boxleave:*") { SetFront ([long]$c.Substring(9)) }
   elseif ($c -eq "peakpose:sleep") { $S.pose = "sleep" }
