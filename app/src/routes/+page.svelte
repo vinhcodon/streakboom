@@ -2475,6 +2475,7 @@
   /** T3b2 (row 30a, ADR-0186 decision 3): the box was destroyed or reloaded. The entry in progress ends, and every unsent text goes to Peak's bubble input,
    *  shown the next time it opens; no focus is taken and nothing is sent. The native side ends the visit once. */
   function boxLost(how: "destroyed" | "reloaded") {
+    cancelInvitation(); // as on an explicit close: an invitation that has not started its entry must not open a box again
     endEntry(`the box was ${how}`);
     const waiting = entries.busy() ? [] : sendQueue.takeAll(); // during an entry the entry gives its own text back
     const lost = boxMirror.take();

@@ -107,6 +107,7 @@
   let givenBack = ""; // the text put back so far, so a later one goes after it
   $effect(() => {
     const g = view.kind === "chat" ? view.giveBack : undefined;
+    if (composingField) return; // a word being composed is not written over: this runs again when it settles
     const got = applyGiveBack(lastGiveBack, draft, givenBack, g);
     if (got) { lastGiveBack = got.last; givenBack = got.given; draft = got.draft; reportTyping(); }
   });
@@ -126,7 +127,7 @@
   const returns = new RestoreInbox();
   $effect(() => {
     const list = view.kind === "chat" ? view.returned : undefined;
-    if (!list) return;
+    if (!list || composingField) return; // held, and not acknowledged, until the composition settles
     untrack(() => {
       for (const item of list) {
         const got = returns.apply(draft, item.id, item.text);

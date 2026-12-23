@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { DeferredPress, ENTRY_DEADLINE_MS, Entries, onDeferredEvent, Membership, Restorer, RestoreInbox, BoxMirror, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
+import { DeferredPress, ENTRY_DEADLINE_MS, Entries, onDeferredEvent, Membership, Restorer, RestoreInbox, HeldReturns, BoxMirror, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
 import { SendQueue } from "./send-queue.ts";
 
 // T2a of ADR-0167 (issue 23), with the return of comment 7235779508. The page's whole continuation is entryTurn, its host is nativeEntryHost and its
@@ -468,7 +468,7 @@ test("the page and Rust: both invitation paths re-check the committed visit afte
   assert.ok(src.includes('await invoke<string>("duo_membership", { out })'));
   assert.ok(rust.includes("let done = ENTRY.guarded(g, false, || match app.get_webview_window(BOX_LABEL) {"), "the show worker checks the generation under the gate's lock at the effect");
   assert.ok(rust.includes("if let Err(e) = persist(s) { s.pets.paws = before; return Err(e.to_string()); }"));
-  assert.ok(box.includes("restores.apply(draft, e.payload.id, e.payload.text)") && box.includes("reportComposition(true)") && box.includes('invoke("chatbox_composition", { active })'));
+  assert.ok(box.includes("returnsHeld.arrive(composing, e.payload.id, e.payload.text)") && box.includes("reportComposition(true)") && box.includes('invoke("chatbox_composition", { active })'));
   assert.ok(/listen(?:<\{ page: string \}>)?\("chatbox-ready"[\s\S]{0,600}if \(boxComposing\) \{ boxComposing = false;/.test(src));
 });
 
@@ -928,7 +928,7 @@ test("T3b2: the pages are wired to it (the draft mirrored outside composition, t
 function pageLoss(env: Record<string, unknown>) {
   const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const fn = (name: string) => { const a = src.indexOf(`  function ${name}(`); assert.ok(a > 0, name); return src.slice(a, src.indexOf("\n  }\n", a) + 4); };
-  const body = stripTypeScriptTypes(fn("endEntry") + fn("boxLost"));
+  const body = stripTypeScriptTypes("const cancelInvitation = () => {};\n" + fn("endEntry") + fn("boxLost"));
   return new Function("env", `with (env) { ${body}; return boxLost; }`)(env) as (how: string) => void;
 }
 
@@ -977,4 +977,77 @@ test("a box lost during a held entry, in every order of the earlier return's app
     cases++;
   }
   assert.equal(cases, 40);
+});
+
+test("Codex on #29: a return during a composition waits; after the composition it is in the field once, and a candidate is never mirrored", () => {
+  for (const end of ["composition ends", "box destroyed", "box reloaded"] as const) {
+    let solo: { id: string; text: string }[] = [];
+    const r = new Restorer(async () => {}, (l) => (solo = l));
+    const mirror = new BoxMirror(), inbox = new RestoreInbox();
+    mirror.ready("p1");
+    mirror.draft("p1", "typed ", []); // the last settled draft; the candidate "ti" is in the field and not reported
+    let field = "typed ti", composing = true;
+    const mirrored: string[] = ["typed "];
+    const held = new HeldReturns((id, text) => {
+      field = inbox.apply(field, id, text).draft;
+      mirrored.push(field);
+      mirror.draft("p1", field, inbox.ids());
+      r.acked(id, "box");
+    });
+    r.give(["alpha"]);
+    held.arrive(composing, "r1", "alpha");
+    held.arrive(composing, "r1", "alpha"); // a retry
+    assert.deepEqual(mirrored, ["typed "], end);
+    assert.equal(r.waiting().length, 1, "not acknowledged while composing");
+    if (end === "composition ends") {
+      composing = false; field = "typed tí"; held.settled(); held.settled();
+      assert.equal(field, "typed tí\nalpha");
+      assert.deepEqual(mirrored, ["typed ", "typed tí\nalpha"]);
+      assert.equal(r.waiting().length, 0);
+    } else {
+      if (end === "box destroyed") mirror.destroyed(); else assert.ok(mirror.ready("p2"));
+      const lost = mirror.take();
+      r.loseBox([lost.draft], lost.applied);
+      const got = solo.map((x) => x.text);
+      assert.deepEqual(got, ["alpha", "typed "], end);
+      assert.ok(!got.join().includes("ti"), "no candidate");
+    }
+  }
+  const page = readFileSync(new URL("../routes/chatbox/+page.svelte", import.meta.url), "utf8");
+  assert.ok(page.includes('returnsHeld.arrive(composing, e.payload.id, e.payload.text)'));
+  assert.match(page, /oncompositionend=\{\(\) => \{ composing = false;[^\n]*returnsHeld\.settled\(\);/);
+  const bubble = readFileSync(new URL("../routes/bubble/+page.svelte", import.meta.url), "utf8");
+  assert.ok(bubble.includes("if (!list || composingField) return;"), "the bubble holds a return too");
+  assert.match(bubble, /view\.giveBack : undefined;\r?\n    if \(composingField\) return;/);
+});
+
+test("Codex on #29: a box lost during the entry, the native effect held and released late: nothing shows or takes the keyboard, the texts go back once", async () => {
+  for (const stage of ["join held", "show held in Quiet", "focus held"] as const) {
+    const prog = program();
+    if (stage === "join held") prog.memberMode = "hold";
+    else if (stage === "focus held") prog.focusMode = "hold";
+    else prog.setQuiet(true);
+    const base = pageSide(prog);
+    let solo: { id: string; text: string }[] = [];
+    const restorer = new Restorer(async () => {}, (l) => (solo = l));
+    const entries = new Entries();
+    const sq = new SendQueue(async () => { await new Promise<void>(() => {}); }, async () => {});
+    sq.send("@Paws hello", 0); sq.send("B", 0); sq.send("C", 0);
+    const page: EntryPage = { ...base.page, takeWaiting: () => sq.takeAll(), giveBack: (t) => void restorer.give(t), setGen: (g) => { restorer.boxUsed(); prog.setGen(g); } };
+    const done = entryTurn(entries, "@Paws hello", prog.host(), page);
+    await ticks();
+    pageLoss({
+      entries, restorer, boxMirror: new BoxMirror(), sendQueue: sq, deferred: { closed: () => {} }, sendGate: { end: () => {} }, invoke: async (cmd: string, a?: { g: number }) => { if (cmd === "duo_entry_gen") prog.setGen(a!.g); },
+      boxComposing: false, compositionWaiters: [], soloReturns: [],
+    })("destroyed");
+    while (prog.heldMemberCount()) { prog.releaseMember(); await ticks(); }
+    while (prog.heldFocusCount()) { prog.releaseFocus(); await ticks(); }
+    prog.runShows(); // the late show thread
+    await prog.advance(6000);
+    await done;
+    assert.equal(prog.boxVisible, false, stage);
+    assert.equal(prog.focused, false, stage);
+    assert.equal(prog.member, false, stage);
+    assert.deepEqual(solo.map((x) => x.text).join("\n").split("\n"), ["@Paws hello", "B", "C"], stage);
+  }
 });

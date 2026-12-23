@@ -429,6 +429,19 @@ export class BoxMirror {
   }
 }
 
+/** A return that arrives while a word is being composed waits until the composition settles: applied then, once, and only then acknowledged, so the field that
+ *  travels with the acknowledgement never holds an unconfirmed candidate (Codex on #29, 2026-12-23). A loss before that leaves it pending: it goes to the bubble. */
+export class HeldReturns {
+  private q: { id: string; text: string }[] = [];
+  private apply: (id: string, text: string) => void;
+  constructor(apply: (id: string, text: string) => void) { this.apply = apply; }
+  arrive(composing: boolean, id: string, text: string) {
+    if (!composing) this.apply(id, text);
+    else if (!this.q.some((r) => r.id === id)) this.q.push({ id, text });
+  }
+  settled() { for (const r of this.q.splice(0)) this.apply(r.id, r.text); }
+}
+
 /** The box's side of a return: an id is applied once (a second delivery of the same id changes nothing); the text is appended to the draft whole. */
 export class RestoreInbox {
   private seen = new Set<string>();
