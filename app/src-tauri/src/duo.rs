@@ -1811,3 +1811,14 @@ pub fn duo_presence(app: AppHandle) -> serde_json::Value {
     let s = d.state.lock().unwrap();
     serde_json::json!({ "peak": s.pets.peak.out, "paws": s.pets.paws.out })
 }
+
+// ---------------------------------------------------------------- STUB (C3, invite package): C2 owns these three and replaces this block whole.
+// The signatures are C2's contract of 2026-12-23 (safe from the tray's menu handler on the main thread, return at once). The stubs only log, so the tray
+// item can be built and checked before C2's implementation lands; drop this block when it does.
+/// STUB (C3): C2's one entry path, from the tray.
+pub fn paws_invite(app: &AppHandle) { log(app, "STUB paws_invite (C3): C2's entry path is not wired yet"); }
+/// STUB (C3): C2's one leave path, from the tray.
+pub fn paws_leave(app: &AppHandle) { log(app, "STUB paws_leave (C3): C2's leave path is not wired yet"); }
+/// STUB (C3): whether Paws is in the room now.
+pub fn paws_in(app: &AppHandle) -> bool { app.try_state::<Duo>().map(|d| d.state.lock().unwrap().pets.paws.out).unwrap_or(false) }
+// ---------------------------------------------------------------- end of STUB (C3)

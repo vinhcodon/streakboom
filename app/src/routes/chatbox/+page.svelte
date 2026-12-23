@@ -74,7 +74,7 @@
     const text = draft.trim();
     if (!text) return;
     // with both pets in only a local command goes ("call Paws out", "call me ..."): anything else stays in the field and the placeholder says why
-    if (!anyOut && !isDuoCommand(text, pawsMode === "chat") && !parseCallMe(text) && summons(text, presence).length === 0) return; // an @ mention calls the pet out (ADR-0157); the commands as ADR-0177 reads them
+    if (!anyOut && !isDuoCommand(text, pawsMode === "chat") && !parseCallMe(text) && summons(text, presence, pawsMode === "chat").length === 0) return; // an @ mention calls the pet out (ADR-0157); the commands as ADR-0177 reads them
     act({ type: "send", text, mid: newMid(), at: Date.now() });
     draft = "";
     settledDraft = "";
@@ -137,7 +137,7 @@
     if (pawsMode !== "chat") return [] as ("peak" | "paws")[];
     const d = settledDraft.startsWith("/") ? "" : settledDraft;
     const eff = { ...presence };
-    for (const p of summons(d, presence)) eff[p] = true; // an @ that invites makes the pet a member before the message goes
+    for (const p of summons(d, presence, pawsMode === "chat")) eff[p] = true; // an @ that invites makes the pet a member before the message goes
     return addressees(d, eff);
   });
   // the members are who is really in the chat (the saved state), never someone the draft only names: a pet the draft would invite shows apart, as "+ Paws" (#17, Codex's return)

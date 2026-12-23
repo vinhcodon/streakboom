@@ -232,7 +232,7 @@
   // the tray icon's menu is built in Rust: tell it the words in the language that is chosen now (and again when it changes)
   $effect(() => {
     const u = ui;
-    invoke("set_tray_labels", { labels: [u.trayShow, u.traySettings, u.trayQuiet, u.trayQuit] }).catch(() => {});
+    invoke("set_tray_labels", { labels: [u.trayShow, u.traySettings, u.trayQuiet, u.trayQuit, u.trayInvitePaws, u.traySendPawsHome] }).catch(() => {}); // C3 wiring for C2 (ADR-0200 2a): the Paws item's two texts
   });
   const canChat = $derived(hasKey && !brainBad);
   /** The picker on the first card of the tour: each language in its own name, so that anyone can find theirs (ADR-0065). */
@@ -2763,12 +2763,12 @@
     if (!duoOn) return false;
     const brain = (canChat || duoFake) && !noBrain; // without a brain a mention still calls the pet, and Paws greets in its own authored words (issue 15, AC4; #17)
     // without a brain: a mention still invites, and a message for Paws when it is a member gets an honest offline line (#17); anything else goes the old way
-    if (!brain && summons(text, outNow()).length === 0 && !(outNow().paws && addressees(text, outNow()).includes("paws"))) return false;
+    if (!brain && summons(text, outNow(), pawsMode === "chat").length === 0 && !(outNow().paws && addressees(text, outNow()).includes("paws"))) return false;
     await refreshPawsOut();
     const called: PetId[] = [];
     // an @ mention at the start calls a pet that is in out first (ADR-0157), as `/call` does; the message then goes to it. If the call changes nothing (busy), the message goes as before, to whoever is out
     let callFailed = false;
-    for (const p of summons(text, outNow())) {
+    for (const p of summons(text, outNow(), pawsMode === "chat")) {
       if (p === "paws" && pawsMode === "chat") {
         // T2a: the invitation enters through the entry; nothing is requested before it commits (note 1), and a refused entry is terminal
         const entry = await enterChatVisit(text);
@@ -3341,10 +3341,10 @@
       await refreshPawsOut();
       const out = outNow();
       // with both pets in only a local command goes on; anything else is not sent (ADR-0145)
-      if (!out.peak && !out.paws && !isDuoCommand(text, pawsMode === "chat") && !parseCallMe(text) && summons(text, out).length === 0) return; // an @ mention calls the pet out (ADR-0157); the commands as ADR-0177 reads them
+      if (!out.peak && !out.paws && !isDuoCommand(text, pawsMode === "chat") && !parseCallMe(text) && summons(text, out, pawsMode === "chat").length === 0) return; // an @ mention calls the pet out (ADR-0157); the commands as ADR-0177 reads them
       const rel = out.peak && out.paws ? parseRelay(text) : null;
       const eff = { ...out }; // a mention calls the pet out first (ADR-0157): the turn is filed for the pet that will answer, not for whoever is out now
-      for (const p of summons(text, out)) eff[p] = true;
+      for (const p of summons(text, out, pawsMode === "chat")) eff[p] = true;
       talk.notePerson(text, rel ? [rel.via, rel.target] : addressees(text, eff).length > 0 ? addressees(text, eff) : ["peak"]);
       syncLog();
     }
