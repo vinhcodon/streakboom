@@ -270,6 +270,8 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
                 "traysingle" => tray_single(&app), // the tray clicks without the mouse (the real tray is for the person to try)
                 "traydouble" => tray_double(&app),
                 "cancel" => scene_cleanup(&app),
+                "pawsinvite" => paws_invite(&app), // what the tray's items call (ADR-0200)
+                "pawsleave" => paws_leave(&app),
                 "bubblegap" => crate::bubble_gap_aid(&app), // test aid (V-249): a bubble_ensure inside the moment of the destroy
                 // a message typed to the pets without the box: `type:<text>` (the page routes it like the chat box does)
                 l if l.starts_with("type:") => { let _ = app.emit_to("main", "duo-type", l[5..].to_string()); }
@@ -816,11 +818,11 @@ fn portrait_open(app: &AppHandle) {
 
 /// The chat went away (the person hid it, or it faded): the visit is over. Paws is sent in and its frame fades with the box (r1, AC7), so the next ordinary
 /// message is Peak's alone. Nothing without the portrait flag.
-fn portrait_dismiss(app: &AppHandle) {
-    if !visit_mode() { return; }
-    let Some(d) = app.try_state::<Duo>() else { return };
+fn portrait_dismiss(app: &AppHandle) -> bool {
+    if !visit_mode() { return false; }
+    let Some(d) = app.try_state::<Duo>() else { return false };
     let tucked = { let mut s = d.state.lock().unwrap(); let ok = s.tuck(Id::Paws, now_ms(), None); if ok { save(&d, &s); } ok };
-    if !tucked { return; }
+    if !tucked { return false; }
     log(app, "visit ended with the chat: paws is no longer a member");
     let _ = app.emit_to("main", "duo-tucked", "paws");
     let _ = app.emit_to("main", "duo-visit-ended", ()); // the talk of the visit is dropped: a reply, a retry or a timer of it cannot reach a later visit (#17)
@@ -832,6 +834,7 @@ fn portrait_dismiss(app: &AppHandle) {
         paws_go_in(&app);
         if mine { d.busy.store(false, Ordering::SeqCst); }
     });
+    true
 }
 
 // ------------------------------------------------------------------ scenes (step 3)
@@ -1100,6 +1103,18 @@ mod tests {
         let mut none = DuoState::default(); none.pets.peak.out = false;
         assert!(!none.call(Id::Peak, Id::Paws), "a pet that is not out cannot call");
     }
+    /// ADR-0200: a close ends the box session and the talk, also when Paws had left before; the press routing reads the session, not Paws alone.
+    #[test]
+    fn the_box_session_outlives_paws_and_ends_with_the_close() {
+        let src = include_str!("duo.rs").replace("\r\n", "\n");
+        for f in ["fn hide_box_soft(", "pub fn chatbox_end("] {
+            let body = &src[src.find(f).unwrap()..];
+            assert!(body[..body.find("\n}\n").unwrap()].contains("end_box_session("), "{f}");
+        }
+        assert!(src.contains(concat!("chat_member() && (BOX_OPEN.load(Ordering::SeqCst) || ", "paws_in(app))")));
+        assert!(src.contains(concat!("tick(matters || ", "chat_member(), ")), "no fade in a chat visit");
+    }
+
     #[test]
     fn the_entrance_is_flush_with_the_edge_and_falls_back_to_a_present_monitor() {
         let e = Entrance { monitor: Some("m2".into()), edge: Edge::Right, along: 0.0 };
@@ -1151,6 +1166,33 @@ static BOX_SHOWN_AT: AtomicU64 = AtomicU64::new(0);
 static BOX_BLUR_HID_AT: AtomicU64 = AtomicU64::new(0);
 static TRAY_GEN: AtomicU64 = AtomicU64::new(0);
 
+/// ADR-0200: a box session is open from the first show of a visit until the person closes the box (or it is lost); Paws may have left meanwhile.
+static BOX_OPEN: AtomicBool = AtomicBool::new(false);
+fn box_session(app: &AppHandle, open: bool) -> bool {
+    let was = BOX_OPEN.swap(open, Ordering::SeqCst);
+    if was != open { let _ = app.emit_to("main", "duo-box-session", open); log(app, &format!("box session {}", if open { "begins" } else { "ends" })); }
+    was
+}
+/// The person closed the box: the session ends and Paws, if still in, goes with it. The talk's end is told to the page once.
+fn end_box_session(app: &AppHandle) {
+    let was = box_session(app, false);
+    let tucked = portrait_dismiss(app);
+    if was && !tucked && chat_member() { let _ = app.emit_to("main", "duo-visit-ended", ()); }
+}
+
+/// ADR-0200 decision 2, the two calls of the tray (C3): they return at once; the pet page does the work and owns the lines.
+pub fn paws_invite(app: &AppHandle) { if chat_member() { let _ = app.emit_to("main", "duo-paws-invite", ()); } }
+pub fn paws_leave(app: &AppHandle) { if chat_member() { let _ = app.emit_to("main", "duo-paws-leave", ()); } }
+pub fn paws_in(app: &AppHandle) -> bool { chat_member() && app.try_state::<Duo>().is_some_and(|d| d.state.lock().unwrap().pets.paws.out) }
+
+/// An invitation that failed leaves no box behind (the page asks only when the box was not open before it).
+#[tauri::command]
+pub fn duo_box_drop(app: AppHandle) {
+    if !chat_member() || paws_in(&app) { return; }
+    box_session(&app, false);
+    if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box(&w); }
+}
+
 /// A single click on the tray (with the flag): after the wait, if no second click came, the box is shown or hidden.
 pub fn tray_single(app: &AppHandle) {
     dismiss_tray_flyout();
@@ -1201,6 +1243,7 @@ fn emit_fade(app: &AppHandle, permille: u64) {
 }
 
 fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
+    if chat_member() { box_session(app, true); }
     HIDE_GEN.fetch_add(1, Ordering::SeqCst); // a fade on the way out is called off
     fade_reset(); emit_fade(app, 1000);
     let (x, y) = box_position(app);
@@ -1215,6 +1258,7 @@ fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
 
 /// Engaged: solid, takes clicks and the keyboard (the tray, the shortcut and a double click on a pet open it).
 fn show_box(app: &AppHandle, win: &tauri::WebviewWindow) {
+    if chat_member() { box_session(app, true); }
     HIDE_GEN.fetch_add(1, Ordering::SeqCst); // a fade on the way out is called off
     fade_reset(); emit_fade(app, 1000);
     let (x, y) = box_position(app);
@@ -1427,7 +1471,7 @@ pub fn chatbox_toggle(app: &AppHandle) { box_toggle(app, false); }
 
 /// Paws is a member of the chat now (the chat-member mode with Paws out): a visit is open.
 fn visit_open(app: &AppHandle) -> bool {
-    chat_member() && app.try_state::<Duo>().is_some_and(|d| d.state.lock().unwrap().pets.paws.out)
+    chat_member() && (BOX_OPEN.load(Ordering::SeqCst) || paws_in(app)) // ADR-0200: the box is the chat's surface while it is open, with or without Paws
 }
 
 /// T3b1 (issue 28): a press with the group chat, routed by `press::route` and done here. Logged with its route (no text, no title).
@@ -1542,7 +1586,7 @@ fn spawn_hover(app: AppHandle) {
             if LAST_MATTERS.swap(matters, Ordering::SeqCst) != matters { log(&app, &format!("box matters={matters} inside={inside} keyboard={} draft_empty={} pinned={} cursor=({px},{py}) box=({},{} {}x{})", has_keyboard(&win), BOX_DRAFT_EMPTY.load(Ordering::SeqCst), BOX_PINNED.load(Ordering::SeqCst), pos.x, pos.y, size.width, size.height)); }
             // T3a: the clock decides (`fade.rs`); at a completed fade the pet page, which owns the pending work and the visit, is asked, and only its answer for that
             // completion ends the visit (`chatbox_end`): activity, a show or held work meanwhile voids the question (rows 16 to 19)
-            let t = FADE.lock().unwrap().tick(matters, crate::fade::HOLD_ACTS_ON_FADE, now);
+            let t = FADE.lock().unwrap().tick(matters || chat_member(), crate::fade::HOLD_ACTS_ON_FADE, now);
             // the evidence of the live check (T3a): when the fade begins and when it is called off, from the change of the opacity the page is told
             let whole = t.permille >= 1000;
             if WAS_WHOLE.swap(whole, Ordering::SeqCst) != whole { log(&app, if whole { "box fade called off" } else { "box fade begins" }); }
@@ -1615,7 +1659,7 @@ fn hide_box_soft(app: &AppHandle, win: &tauri::WebviewWindow) {
     BOX_ENGAGED.store(false, Ordering::SeqCst);
     let _ = win.set_ignore_cursor_events(true);
     emit_fade(app, 0);
-    portrait_dismiss(app); // the portrait fades with the chat (issue 15)
+    end_box_session(app); // the portrait fades with the chat (issue 15); ADR-0200: a close ends the box session, also when Paws had left before
     let (app, win) = (app.clone(), win.clone());
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(320));
@@ -1798,7 +1842,7 @@ pub fn chatbox_end(app: AppHandle, round: u64) {
     let Some(win) = app.get_webview_window(BOX_LABEL) else { return };
     ENTRY.set_now(0);
     let _ = app.emit_to("main", "chatbox-closed", ());
-    portrait_dismiss(&app);
+    end_box_session(&app);
     hide_box(&win);
     emit_fade(&app, 1000);
     log(&app, &format!("box faded away (completion {round})"));

@@ -143,13 +143,10 @@
   // the members are who is really in the chat (the saved state), never someone the draft only names: a pet the draft would invite shows apart, as "+ Paws" (#17, Codex's return)
   const members = $derived((["peak", "paws"] as const).filter((p) => presence[p]));
   const invited = $derived((["peak", "paws"] as const).filter((p) => !presence[p] && nextTo.includes(p)));
-  let joinedNote = $state(""); // "Paws joined": once, when it joins
   let wasPaws = false;
   let joinedT: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     const now = presence.paws;
-    if (pawsMode === "chat" && now && !wasPaws) { joinedNote = t.joined.replace("{name}", "Paws"); clearTimeout(joinedT); joinedT = setTimeout(() => (joinedNote = ""), 6000); }
-    if (!now) joinedNote = "";
     wasPaws = now;
   });
   /** A double click on a pet opened the box: the pet is waiting in Rust (the page may not have existed when it was clicked). */
@@ -226,7 +223,9 @@
     <div class="col scroll" bind:this={scroller}>
       {#each shown as it (it.kind === "group" ? it.lines[0].id : 0)}
         {#if it.kind === "group"}
-          {#if it.who === "person"}
+          {#if it.who === "note"}
+            {#each it.lines as l (l.id)}<div class="arow note-row"><div class="pill note" role="status">{nfc(l.text)}</div></div>{/each}
+          {:else if it.who === "person"}
             <div class="arow">
               <div class="alines">
                 {#each it.lines as l (l.id)}<div class="pill me" class:waiting={l.waiting}>{nfc(l.text)}{#if l.waiting}<span class="wait">{t.waiting}</span>{/if}</div>{/each}
@@ -263,7 +262,6 @@
         {/if}
 {#if pawsMode === "chat" && (members.length > 0 || invited.length > 0)}
           <div class="members" role="group" aria-label="{t.members}: {members.map((p) => NAME[p]).join(', ')}">
-            {#if joinedNote}<span class="note" role="status">{joinedNote}</span>{/if}
             <span class="faces">{#each members as p (p)}<span class="av face {p}" class:dim={!nextTo.includes(p)} title={NAME[p]}><img src={p === "paws" ? "/paws/paws-front.svg" : "/peak-avatar.png"} alt="" /></span>{/each}{#each invited as p (p)}<span class="av face invite {p}" title="+ {NAME[p]}"><img src={p === "paws" ? "/paws/paws-front.svg" : "/peak-avatar.png"} alt="" /></span>{/each}</span>
             <span class="to" aria-live="polite">{#if nextTo.length > 0}{t.nextTo} {nextTo.map((p) => (invited.includes(p) ? "+ " : "") + NAME[p]).join(" · ")}{/if}</span>
           </div>
@@ -298,6 +296,8 @@
   .pill.me.waiting { opacity: 0.7; } /* #19: sent while an answer is in flight; handled after it */
   .pill .wait { display: block; font-size: 10.5px; opacity: 0.75; margin-top: 1px; }
   .pill.pet { background: var(--soft); color: var(--ink); } /* solid: the text behind never shows through */
+  .arow.note-row { justify-content: center; }
+  .pill.note { background: var(--soft); color: var(--ink); opacity: 0.75; font-size: 0.85em; }
   @keyframes rise { from { transform: translateY(10px); opacity: 0; } }
   .pill.resting { color: var(--muted); font-size: 12px; }
   /* a round avatar: the circle clips (overflow), the picture sits a little larger inside it; no transform on a rounded image, which cut the right side of Paws */

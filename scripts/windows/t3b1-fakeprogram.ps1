@@ -82,7 +82,7 @@ function Press([string]$p) {
     "ShowPeak" { if ($Fault -ne "noshow") { PeakShow $true } }
     "TogglePeak" { PeakShow (-not $pv) }
     "FocusBox" { $box.Show(); SetFront (Hwnd $box) }
-    "BoxTray" { $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "visit ended with the chat: paws is no longer a member" }
+    "BoxTray" { $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "box session ends"; Log "visit ended with the chat: paws is no longer a member" }
   }
 }
 
@@ -95,6 +95,8 @@ function Handle([string]$c) {
     Later 1200 { Log "box hold false" }
   }
   elseif ($c -like "type:*") { Submit $c.Substring(5) }
+  elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat" }
+  elseif ($c -eq "pawsleave") { Log "paws left the chat"; if ($Fault -eq "fades") { $box.Hide(); Log "box fade begins" } }
   elseif ($c -eq "bubblegap") {
     if ($script:bubble) { $script:bubble.Close(); $script:bubble = $null }
     if ($Fault -ne "nogapfix") { [void](Hwnd (BubbleWin)) }
@@ -111,6 +113,7 @@ function Handle([string]$c) {
 # the solo bubble's send: one at a time; a held or long reply as the real program's canned branch (lib/delivery.ts fakeSoloReply)
 $script:hold = $false; $script:given = @(); $script:reveal = $null; $script:revealAt = 0
 function Submit([string]$t) {
+  if ($S.visit) { Log "call peak solo"; Log "line peak say to=person Fine, as usual."; return }
   if ($script:hold) {
     Log "solo: a second message while the first is being handled is not taken"
     $script:given += $t

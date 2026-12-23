@@ -1,7 +1,7 @@
 // The chat box of the person (ADR-0142): what the main page sends it, and how the turns are laid out like a common chat application.
 // Pure logic: the page only draws what `groupTurns` returns.
 
-export type BoxWho = "person" | "peak" | "paws";
+export type BoxWho = "person" | "peak" | "paws" | "note"; // note: a system row of the talk ("Paws vào", "Paws về"; ADR-0200)
 
 export interface BoxTurn { id: number; who: BoxWho; text: string; at: number; waiting?: boolean } // waiting: sent while an answer is in flight, handled after it (#19)
 export interface BoxView {

@@ -455,7 +455,8 @@ test("the page and Rust: both invitation paths re-check the committed visit afte
   const rust = readFileSync(new URL("../../src-tauri/src/duo.rs", import.meta.url), "utf8");
   assert.ok(src.includes("return entryTurn(entries, text, entryHost(text), {"));
   assert.ok(src.includes("return nativeEntryHost({"), "the page's host is the library's");
-  assert.equal((src.match(/const entry = await enterChatVisit\(text\);\s*await refreshPawsOut\(\);[\s\S]{0,260}if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) return true;/g) ?? []).length, 2);
+  assert.equal((src.match(/const entry = await enterChatVisit\(text\);\s*await refreshPawsOut\(\);[\s\S]{0,260}if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) return true;/g) ?? []).length, 1, "the mention path");
+  assert.match(src, /const entry = await enterChatVisit\(words \?\? ""\);\s*await refreshPawsOut\(\);[\s\S]{0,400}if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) \{/, "the one entry re-checks the same way");
   assert.ok(/function cancelTalk\(reason: "quiet" \| "touch" \| "clear" \| "visit-end"[^)]*\) \{\s*if \(reason === "clear" \|\| reason === "visit-end"\) endEntry\(reason\);/.test(src));
   assert.ok(src.includes('cancelTalk("clear");') && src.includes('cancelTalk("visit-end");') && src.includes('cancelTalk("quiet");') && src.includes('cancelTalk("touch");'));
   assert.ok(!/cancelTalk\(\);/.test(src), "every call names its reason");
@@ -680,8 +681,11 @@ test("3: Paws tucked by a command after the commit and before the words are sent
 test("the page wires these: both command tucks use tuckPaws; Quiet disarms and drops the held words; a composition disarms; the focus waits for the worker's report", () => {
   const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
   const rust = readFileSync(new URL("../../src-tauri/src/duo.rs", import.meta.url), "utf8");
-  assert.equal((src.match(/=== "paws" && (?:c|a)\.act === "in" && pawsMode === "chat" \? await tuckPaws\(endEntry, membership\)/g) ?? []).length, 2, "the typed and the slash-list tuck");
-  assert.equal((src.match(/if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) return true;/g) ?? []).length, 2);
+  assert.ok(src.includes("async function sendPawsHome("), "one leave for the typed send-in, the box command and the tray");
+  assert.ok(src.includes('if (c.target === "paws" && c.act === "in" && pawsMode === "chat") { closePanel(); if ((await sendPawsHome("typed")) === "left")'));
+  assert.ok(src.includes('await (a.act === "in" ? sendPawsHome("box") : invitePaws("typed", null))'));
+  assert.ok(src.includes("const ok = await tuckPaws(endEntry, membership);"), "Paws goes home through tuckPaws");
+  assert.equal((src.match(/if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) return true;/g) ?? []).length, 1);
   assert.ok(/cancelTalk\("quiet"\);\s*void invoke\("duo_entry_disarm"\)[\s\S]{0,300}if \(entries\.dropHeld\(\) !== null\) \{ restorer\.give\(sendQueue\.takeAll\(\)\);/.test(src));
   assert.ok(/boxComposing = e\.payload;\s*if \(boxComposing\) void invoke\("duo_entry_disarm"\)/.test(src));
   assert.ok(src.includes('cleanups.push(await win.listen<{ g: number; ok: boolean }>("duo-entry-focused", (e) => focusWaiters.get(e.payload.g)?.(e.payload.ok)));'));

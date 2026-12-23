@@ -20,6 +20,7 @@
   import { SendQueue } from "$lib/send-queue";
   import { Deliveries, SoloGate, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, viewIsCurrent, fakeSoloReply, type Placement, type SoloStage } from "$lib/delivery";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
+  import { pawsLines, pickOther } from "$lib/paws-lines";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
   import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
   import type { BoxAction, BoxView } from "$lib/chatbox";
@@ -2399,14 +2400,9 @@
     if (pawsMode === "chat" && typedCall(text)) {
       await refreshPawsOut();
       if (!pawsOutNow) {
-        // T2a: "call Paws" is an invitation too (ADR-0165 point 5): it enters through the entry
-        const entry = await enterChatVisit(text);
-        await refreshPawsOut();
-        // failed, closed or committed in Quiet: entryTurn has done all of it; and a clear, a close or the end of the visit during these awaits ends the
-        // committed visit before its words are sent (R3): nothing is requested
-        if (entry.outcome !== "committed" || !entries.takeHeld(entry.g)) return true; // the held words go once, and not after Quiet came meanwhile
-        lt("command_duo target=paws act=out ok=true (entry committed)");
-        closePanel(); enter("nod");
+        // ADR-0200 decision 1: the typed call goes through the one entry; no request is made for the call itself
+        const r = await invitePaws("typed", text);
+        if (r === "entered") enter("nod");
         return true;
       }
       // ADR-0177 point 7 and ADR-0178: with Paws in the group the typed call, "gọi Paws vào đây" included, is an ordinary message to Paws, and Paws stays
@@ -2416,9 +2412,9 @@
     // or a leading @paws is said (a mention invites in tryTalkFromChat), the same reading as the send filters and the queue. Peak's commands are unchanged
     const c = duoCommandFor(text, pawsMode === "chat");
     if (!c) return false;
-    // Paws sent in during an entry or a visit (T2a second return): the entry or the committed visit ends first, and the tuck goes through the Membership chain
-    const ok = c.target === "paws" && c.act === "in" && pawsMode === "chat" ? await tuckPaws(endEntry, membership)
-      : await invoke<boolean>("duo_command", { target: c.target, act: c.act }).catch(() => false);
+    // Paws sent home, also during an entry (T2a second return): the one leave ends the entry first and tucks through the Membership chain
+    if (c.target === "paws" && c.act === "in" && pawsMode === "chat") { closePanel(); if ((await sendPawsHome("typed")) === "left") enter("nod"); return true; }
+    const ok = await invoke<boolean>("duo_command", { target: c.target, act: c.act }).catch(() => false);
     lt(`command_duo target=${c.target} act=${c.act} ok=${ok}`);
     if (ok && c.act === "in") { talk.tucked(c.target); dropPetLines(c.target); if (c.target === "peak") soloWork.cancel(); }
     void refreshPawsOut();
@@ -2452,7 +2448,7 @@
   }
   let bubbleWho = $state<PetId | null>(null);
   let modelTyping = $state<PetId | null>(null); // the pet whose model call is running: the three dots of the chat box
-  let boxTurns = $state<{ id: number; who: "person" | PetId; text: string; at: number }[]>([]); // the whole talk, for the chat box (ADR-0142)
+  let boxTurns = $state<{ id: number; who: "person" | PetId | "note"; text: string; at: number }[]>([]); // the whole talk, for the chat box (ADR-0142)
   let talkLog = $state<{ who: "person" | PetId; text: string }[]>([]);
   // T2d (ADR-0167, rows 12-14 and 25): one counter and one cap of 120 a day with the experiment; every request is charged once before it is issued and saved
   // at once (a restart does not give it back); the canned replies of the developer channel go through the same gate and charge, only the provider is replaced
@@ -2475,6 +2471,68 @@
   const focusWaiters = new Map<number, (ok: boolean) => void>(); // row 6: the native worker's report of the focus it did (or not), by entry g
   const restorer = new Restorer((id, text) => emitTo("chatbox", "chatbox-restore", { id, text }));
   const entryWaitingIds = new Set<number>(); // the invitation's row shows as waiting until the entry commits (row 2)
+  // ADR-0200: the box stays after Paws leaves until the person closes it; the native side says when a box session begins and ends
+  let boxStays = false;
+  let bubbleDraft = "";
+  let boxNotes: { id: number; who: "note"; text: string; at: number }[] = [];
+  let saidLast = "";
+  const sayOne = (list: readonly string[]) => (saidLast = pickOther(list, saidLast));
+  function addNote(text: string) { boxNotes = [...boxNotes, { id: -(boxNotes.length + 1), who: "note", text, at: Date.now() }]; syncLog(); }
+  /** A scripted line of a pet in the talk; shown as every line is (the box's row when the box shows, else the bubble). No model, no key. */
+  async function scripted(pet: PetId, line: string) {
+    talk.room = addTurn(talk.room, { from: pet, to: ["person"], text: line, at: Date.now(), act: "say" }).room;
+    syncLog();
+    await sayAs(pet, line);
+  }
+  /** The one entry of an invitation (ADR-0200 decision 1): the tray and the typed phrase both come here. `words`: what the person typed, or null. */
+  async function invitePaws(source: "tray" | "typed", words: string | null): Promise<"entered" | "already" | "failed"> {
+    if (pawsMode !== "chat" || entries.busy()) return "failed";
+    await refreshPawsOut();
+    const t = pawsLines(lang);
+    if (pawsOutNow) {
+      if (source === "tray" && !quiet) await scripted("peak", sayOne(t.already));
+      return "already";
+    }
+    const wasOpen = boxStays;
+    if (panel === "chat" && bubbleDraft.trim()) restorer.give([bubbleDraft]); // what is being typed goes with the person into the box
+    bubbleDraft = "";
+    // the swap, rough timing (rule 8: nothing of the motion is fixed until the author has looked): Peak's line, then the box. No line when Peak is hidden,
+    // asleep or away, or in Quiet (copy section 4)
+    if (!quiet && !away && peakOutNow && !isDozing(pose)) {
+      if (wasOpen) await scripted("peak", sayOne(t.accept));
+      else { closePanel(); await sayAs("peak", sayOne(t.accept)); await pause(1200); }
+    }
+    closePanel();
+    const entry = await enterChatVisit(words ?? "");
+    await refreshPawsOut();
+    if (entry.outcome === "committed-quiet") { addNote(t.cameIn); return "entered"; }
+    if (entry.outcome !== "committed" || !entries.takeHeld(entry.g)) {
+      if (!wasOpen && entry.outcome !== "committed") void invoke("duo_box_drop").catch(() => {}); // a failed invitation leaves no box behind
+      return "failed";
+    }
+    addNote(t.cameIn);
+    await scripted("paws", sayOne(t.hello));
+    return "entered";
+  }
+  /** Paws goes home (ADR-0200 decisions 3 and 5): from the tray, a typed send-in or the box's command. The box stays. */
+  async function sendPawsHome(source: "tray" | "typed" | "box"): Promise<"left" | "notIn" | "failed"> {
+    if (pawsMode !== "chat") return "failed";
+    await refreshPawsOut();
+    const t = pawsLines(lang);
+    if (!pawsOutNow && !entries.busy()) {
+      if (source !== "tray" && !quiet) await scripted("peak", t.notHere);
+      return "notIn";
+    }
+    const ok = await tuckPaws(endEntry, membership);
+    lt(`command_duo target=paws act=in ok=${ok} from=${source}`);
+    if (!ok) return "failed";
+    talk.tucked("paws");
+    dropPetLines("paws"); // a reply of Paws's still pending is dropped; Peak's finishes in the box
+    await refreshPawsOut();
+    addNote(t.wentHome);
+    if (!quiet) await scripted("paws", sayOne(t.bye));
+    return "left";
+  }
   let boxComposing = false; // the box says when a word is being composed (an input method)
   let compositionWaiters: (() => void)[] = [];
   const deferred = new DeferredPress(); // a double click, the shortcut or a second start during an entry (row 28a): done after its outcome, only for that entry (R1 of #28)
@@ -2601,7 +2659,7 @@
     if (!force && s === lastBox) return;
     lastBox = s;
     // a message arrived: the ambient log shows it (no focus taken). T3b1: with the group chat only in a visit or an entry; in solo the talk is Peak's bubble
-    if (boxTurns.length > lastBoxTurns && boxAmbientNow(pawsMode, pawsOutNow, entries.busy())) void invoke("duo_box_ambient").catch(() => {});
+    if (boxTurns.length > lastBoxTurns && boxAmbientNow(pawsMode, pawsOutNow || boxStays, entries.busy())) void invoke("duo_box_ambient").catch(() => {});
     lastBoxTurns = boxTurns.length;
     void emitTo("chatbox", "chatbox-view", v).catch(() => {});
   }
@@ -2613,6 +2671,7 @@
       // "clear this chat": the talk is forgotten by the box and by the pets, and the lines waiting to be said are dropped
       cancelTalk("clear");
       talk.room = newRoom();
+      boxNotes = [];
       talk.lastSpoken = null;
       syncLog();
       return;
@@ -2620,8 +2679,8 @@
     if (a.type === "command") {
       // a command of the slash list: bring a pet out or send it in, on the device, no model (the same as "call Paws out" typed)
       void (async () => {
-        const ok = a.target === "paws" && a.act === "in" && pawsMode === "chat" ? await tuckPaws(endEntry, membership)
-          : await invoke<boolean>("duo_command", { target: a.target, act: a.act }).catch(() => false);
+        if (a.target === "paws" && pawsMode === "chat") { await (a.act === "in" ? sendPawsHome("box") : invitePaws("typed", null)); return; }
+        const ok = await invoke<boolean>("duo_command", { target: a.target, act: a.act }).catch(() => false);
         lt(`command_duo target=${a.target} act=${a.act} ok=${ok} from=box`);
         if (ok && a.act === "in") { talk.tucked(a.target); dropPetLines(a.target); if (a.target === "peak") soloWork.cancel(); }
         await refreshPawsOut();
@@ -2658,7 +2717,8 @@
   function syncLog() {
     const seen = shownSays(talk.room, presenter.hidden());
     talkLog = seen.slice(-6).map((t) => ({ who: t.from, text: t.text }));
-    boxTurns = [...seen.map((t) => ({ id: t.id, who: t.from, text: t.text, at: t.at, ...(entryWaitingIds.has(t.id) ? { waiting: true } : {}) })), ...sendQueue.waiting().map((q) => ({ id: q.id, who: "person" as const, text: q.text, at: q.at, waiting: true }))];
+    const rows = [...seen.map((t) => ({ id: t.id, who: t.from, text: t.text, at: t.at, ...(entryWaitingIds.has(t.id) ? { waiting: true } : {}) })), ...sendQueue.waiting().map((q) => ({ id: q.id, who: "person" as const, text: q.text, at: q.at, waiting: true }))];
+    boxTurns = boxNotes.length ? [...rows, ...boxNotes].sort((x, y) => x.at - y.at) : rows; // the system rows stand where they happened
     pendingWho = presenter.writer();
   }
   let pendingWho = $state<PetId | null>(null);
@@ -4009,6 +4069,10 @@
         legacy: (press) => { if (press === "second-start") void invoke("duo_second_start_resume").catch(() => {}); else void invoke("duo_focus_box").catch(() => {}); },
       })));
       cleanups.push(await win.listen<BoxAction>("chatbox-action", (e) => onBoxAction(e.payload)));
+      cleanups.push(await win.listen("duo-paws-invite", () => void invitePaws("tray", null))); // ADR-0200: the tray's item
+      cleanups.push(await win.listen("duo-paws-leave", () => void sendPawsHome("tray")));
+      cleanups.push(await win.listen<boolean>("duo-box-session", (e) => (boxStays = e.payload)));
+      cleanups.push(await win.listen<string>("bubble-draft", (e) => (bubbleDraft = e.payload)));
       cleanups.push(await win.listen<string>("duo-solo-input", (e) => soloInput(e.payload))); // T3b1: a press routed to Peak's solo input
       cleanups.push(await win.listen<string>("duo-type", (e) => void sendChat(e.payload))); // developer channel: a message typed without the box
       cleanups.push(await win.listen<PetId>("duo-tucked", (e) => { talk.tucked(e.payload); dropPetLines(e.payload); if (e.payload === "peak") soloWork.cancel(); if (e.payload === "paws") endEntry("Paws tucked in"); void refreshPawsOut(); }));

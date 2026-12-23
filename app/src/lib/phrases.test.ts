@@ -131,11 +131,12 @@ async function route(text: string, pawsIn: boolean) {
   const ev: string[] = [];
   const code = `let duoOn = true, pawsMode = "chat", pawsOutNow = ${pawsIn};` + pageRouting() + "; return tryDuoFromChat;";
   const fn = new Function("initDuo", "parseCallMe", "answerInput", "lt", "parseDuoCommand", "duoCommandFor", "typedCall", "refreshPawsOut", "enterChatVisit", "entries", "closePanel", "enter",
-    "tuckPaws", "endEntry", "membership", "invoke", "talk", "dropPetLines", "soloWork", code)(
+    "tuckPaws", "endEntry", "membership", "invoke", "talk", "dropPetLines", "soloWork", "invitePaws", "sendPawsHome", code)(
     async () => {}, () => null, () => {}, (l: string) => ev.push(`lt ${l}`), parseDuoCommand, duoCommandFor, typedCall, async () => {},
     async (t: string) => { ev.push(`ENTRY ${t}`); return { outcome: "committed", g: 1 }; }, { takeHeld: () => true }, () => {}, () => {},
     async () => { ev.push("TUCK paws"); return true; }, () => {}, {}, async (n: string, x: { target: string; act: string }) => { ev.push(`${n} ${x?.target} ${x?.act}`); return true; },
-    { tucked() {} }, () => {}, { cancel() {} });
+    { tucked() {} }, () => {}, { cancel() {} },
+    async (_source: string, words: string) => { ev.push(`ENTRY ${words}`); return "entered"; }, async () => { ev.push("TUCK paws"); return "left"; });
   const handled = await fn(text);
   return { handled, ev };
 }
@@ -319,11 +320,12 @@ function fastRouter(pawsIn: boolean) {
   let ev: string[] = [];
   const code = `let duoOn = true, pawsMode = "chat", pawsOutNow = ${pawsIn};` + pageRouting() + "; return tryDuoFromChat;";
   const fn = new Function("initDuo", "parseCallMe", "answerInput", "lt", "parseDuoCommand", "duoCommandFor", "typedCall", "refreshPawsOut", "enterChatVisit", "entries", "closePanel", "enter",
-    "tuckPaws", "endEntry", "membership", "invoke", "talk", "dropPetLines", "soloWork", code)(
+    "tuckPaws", "endEntry", "membership", "invoke", "talk", "dropPetLines", "soloWork", "invitePaws", "sendPawsHome", code)(
     async () => {}, () => null, () => {}, () => {}, parseDuoCommand, duoCommandFor, typedCall, async () => {},
     async () => { ev.push("ENTRY"); return { outcome: "committed", g: 1 }; }, { takeHeld: () => true }, () => {}, () => {},
     async () => { ev.push("TUCK"); return true; }, () => {}, {}, async (_n: string, x: { target: string; act: string }) => { ev.push(`${x.target}:${x.act}`); return true; },
-    { tucked() {} }, () => {}, { cancel() {} });
+    { tucked() {} }, () => {}, { cancel() {} },
+    async () => { ev.push("ENTRY"); return "entered"; }, async () => { ev.push("TUCK"); return "left"; });
   return async (text: string) => { ev = []; const handled = await fn(text); return { handled, ev }; };
 }
 const FULL = (c: string) => String.fromCharCode(c.charCodeAt(0) + 0xFEE0);

@@ -110,6 +110,9 @@
     if (got) { lastGiveBack = got.last; givenBack = got.given; draft = got.draft; reportTyping(); }
   });
 
+  // ADR-0200: the pet page keeps the text being typed (memory only), so that an invitation can carry it into the box
+  $effect(() => { const d = draft; if (view.kind === "chat") void emitTo("main", "bubble-draft", d).catch(() => {}); });
+
   function send() {
     const text = draft.trim();
     if (!text || !chatReady) return;

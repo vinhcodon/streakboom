@@ -117,7 +117,7 @@ test("the page wires it: the reporter runs on a timer with the page's own P, and
   const lib = readFileSync(new URL("../../src-tauri/src/lib.rs", import.meta.url), "utf8");
   assert.ok(lib.includes("duo::chatbox_hold,") && lib.includes("duo::chatbox_end,"));
   const duo = readFileSync(new URL("../../src-tauri/src/duo.rs", import.meta.url), "utf8");
-  assert.ok(duo.includes("FADE.lock().unwrap().tick(matters, crate::fade::HOLD_ACTS_ON_FADE, now)"), "the watcher runs the tested clock");
+  assert.ok(duo.includes("FADE.lock().unwrap().tick(matters || chat_member(), crate::fade::HOLD_ACTS_ON_FADE, now)"), "the watcher runs the tested clock; no fade in a chat visit (ADR-0200 decision 4)");
   assert.ok(!/hide_box\(&win\);[^\n]*box faded away"\); continue;/.test(duo), "the watcher no longer ends the visit by itself");
   // Codex's R1: the native handlers pass the guards the clock checks at once (fade.rs tests the clock itself)
   assert.ok(duo.includes("f.report(held, seq, crate::fade::HOLD_ACTS_ON_FADE)"), "a report taken is activity at once");

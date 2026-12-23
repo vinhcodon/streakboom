@@ -646,8 +646,9 @@ test("the page uses the helpers: the solo bubble takes no queue and no log, and 
 // ADR-0164 point 6: an invitation by @mention closes Peak's chat panel in the bubble, as the typed call does, so the bubble stays quiet while the box shows the talk
 test("the page closes Peak's chat panel when an invitation (typed call or @mention) brings Paws in", () => {
   const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  const typed = src.indexOf('lt("command_duo target=paws act=out ok=true (entry committed)");');
-  assert.ok(typed > 0 && src.slice(typed, typed + 120).includes("closePanel()"), "the typed call closes the panel once committed");
+  const one = src.slice(src.indexOf("async function invitePaws("), src.indexOf("async function sendPawsHome("));
+  assert.ok(one.indexOf("closePanel();\n    const entry = await enterChatVisit(") > 0, "the one entry closes the panel before the entry (the typed call and the tray go through it)");
+  assert.ok(src.includes('const r = await invitePaws("typed", text);'), "the typed call is that entry");
   const mention = src.indexOf('if (called.includes("paws") && pawsMode === "chat") closePanel();');
   assert.ok(mention > 0, "the mention path closes the panel when Paws was called in");
   const before = src.slice(Math.max(0, mention - 400), mention);

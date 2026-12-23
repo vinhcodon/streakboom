@@ -38,7 +38,7 @@ export const BOX_UI: Record<BoxLang, BoxStrings> = {
     emptyNoBrain: "No brain is connected. Commands such as “call Paws out” still work.",
     hintName: "Tell Peak and Paws what to call you: type", hintNameAfter: "and your name.",
     writing: "{name} is writing", locale: "en-GB",
-    slash: { outPaws: "Call Paws out", outPeak: "Call Peak out", inPaws: "Send Paws in", inPeak: "Send Peak in", pin: "Keep the box open", unpin: "Let the box fade away", clear: "Clear this chat", callMe: "Call me {name}" },
+    slash: { outPaws: "Call Paws out", outPeak: "Call Peak out", inPaws: "See Paws out", inPeak: "Send Peak in", pin: "Keep the box open", unpin: "Let the box fade away", clear: "Clear this chat", callMe: "Call me {name}" },
   },
   vi: {
     today: "Hôm nay", you: "Bạn", keepOpen: "Giữ hộp luôn mở", send: "Gửi", everyoneNote: "tất cả đang ở ngoài", restingNote: "sẽ ra", members: "Trong cuộc trò chuyện", nextTo: "gửi tới", joined: "{name} đã vào nhóm", waiting: "đang chờ", commands: "Lệnh",
@@ -48,7 +48,7 @@ export const BOX_UI: Record<BoxLang, BoxStrings> = {
     emptyNoBrain: "Chưa có bộ não nào. Các lệnh như “gọi Paws ra” vẫn dùng được.",
     hintName: "Cho Peak và Paws biết nên gọi bạn là gì: gõ", hintNameAfter: "rồi tên của bạn.",
     writing: "{name} đang viết", locale: "vi-VN",
-    slash: { outPaws: "Gọi Paws ra", outPeak: "Gọi Peak ra", inPaws: "Cho Paws vào", inPeak: "Cho Peak vào", pin: "Giữ hộp luôn mở", unpin: "Cho hộp tự mờ đi", clear: "Xóa cuộc trò chuyện này", callMe: "Hãy gọi tôi là {name}" },
+    slash: { outPaws: "Gọi Paws ra", outPeak: "Gọi Peak ra", inPaws: "Tiễn Paws về", inPeak: "Cho Peak vào", pin: "Giữ hộp luôn mở", unpin: "Cho hộp tự mờ đi", clear: "Xóa cuộc trò chuyện này", callMe: "Hãy gọi tôi là {name}" },
   },
   ja: {
     today: "今日", you: "あなた", keepOpen: "開いたままにする", send: "送信", everyoneNote: "外にいる全員", restingNote: "出てくる", members: "このチャットにいる", nextTo: "宛先", joined: "{name}が参加しました", waiting: "待機中", commands: "コマンド",
@@ -58,7 +58,7 @@ export const BOX_UI: Record<BoxLang, BoxStrings> = {
     emptyNoBrain: "ブレインが未接続です。「Pawsを呼んで」などのコマンドは使えます。",
     hintName: "PeakとPawsに呼び名を伝えるには、", hintNameAfter: "と名前を入力してね。",
     writing: "{name}が入力中", locale: "ja-JP",
-    slash: { outPaws: "Pawsを呼ぶ", outPeak: "Peakを呼ぶ", inPaws: "Pawsを戻す", inPeak: "Peakを戻す", pin: "ボックスを開いたままにする", unpin: "ボックスを自動で消えるようにする", clear: "このチャットを消す", callMe: "{name}と呼んで" },
+    slash: { outPaws: "Pawsを呼ぶ", outPeak: "Peakを呼ぶ", inPaws: "Pawsを見送る", inPeak: "Peakを戻す", pin: "ボックスを開いたままにする", unpin: "ボックスを自動で消えるようにする", clear: "このチャットを消す", callMe: "{name}と呼んで" },
   },
 };
 

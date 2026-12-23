@@ -40,6 +40,8 @@ Case "noreveal" 2 @("VOID\s+typing: inconclusive", "not counted: the reply was a
 Case "locked" 2 @("VOID\s+typing trial 2: the field is not editable", "not counted: the field did not become editable") @("-IdleFile", $idle, "-Fault", "locked", "-Cases", "typing", "-Trials", "1", "-MinValid", "1")
 Case "gap" 0 @("PASS\s+gap: the window is a new one", "PASS\s+gap: its field is editable") @("-IdleFile", $idle, "-Cases", "gap")
 Case "nogapfix" 1 @("FAIL\s+gap: the destroy finished and the ensure left a bubble window") @("-IdleFile", $idle, "-Fault", "nogapfix", "-Cases", "gap")
+Case "stays" 0 @("PASS\s+stays: no automatic fade", "PASS\s+stays: the bubble input opens") @("-IdleFile", $idle, "-Cases", "stays")
+Case "fades" 1 @("FAIL\s+stays: the box is still showing after Paws left") @("-IdleFile", $idle, "-Fault", "fades", "-Cases", "stays")
 Case "quick" 0 @("PASS\s+quick: both refused texts are back in the field, in order, once", "PASS\s+quick: only the later refused text comes back", "PASS\s+quick: two sends in all, no duplicate") @("-IdleFile", $idle, "-Cases", "quick")
 Case "lostgive" 1 @("FAIL\s+quick: both refused texts are back in the field") @("-IdleFile", $idle, "-Fault", "lostgive", "-Cases", "quick")
 # R2: no stimulus, a stimulus after the typing: inconclusive, never a pass (before: exit 0)

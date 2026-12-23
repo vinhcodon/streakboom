@@ -22,6 +22,7 @@
 #   typing      ADR-0187: typing into Peak's bubble field while a long canned reply is revealed above it, against the same reply already shown (-Trials pairs);
 #               the send and the busy period end before any key; a trial whose render was not seen between the first and last key is not counted, with its reason
 #   gap         (not in the default list; V-249) a bubble_ensure inside the destroy of the old window, by the test aid bubblegap
+#   stays       (not in the default list; ADR-0200) Paws leaves, the box stays: no fade, presses and Peak's answers stay in it, a close returns to the bubble
 #   quick       (not in the default list) the held reply: refused submits come back in order, once; after the restored draft is sent only the later one comes back
 # Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
 # precondition or stimulus was not there). Decided BEFORE the run (R2 of #28, Codex X1):
@@ -478,6 +479,40 @@ try {
       Check (Shown $BUBBLE) "ending: the bubble input shows"
       BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
     }
+  }
+
+  if ($list -contains "stays") {
+    Note "CASE" "stays (ADR-0200): Paws leaves and the box stays as Peak's chat past the old fade; presses focus it, Peak answers there; only a close brings the bubble back"
+    WaitIdle
+    $t = Cmd "pawsinvite"
+    if (-not (WaitLine $t 'paws joined the chat' 10000)) { VoidErr "stays: Paws did not join" }
+    if (-not (WaitShown $BOX $true 8000)) { VoidErr "stays: the box did not show" }
+    Start-Sleep -Seconds 6
+    $t = Cmd "pawsleave"
+    if (-not (WaitLine $t 'paws left the chat' 5000)) { VoidErr "stays: Paws did not leave" }
+    Check (Shown $BOX) "stays: the box is still showing after Paws left"
+    BoxLeave
+    Start-Sleep -Seconds $(if ($Dry) { 3 } else { 30 }) # past the 20 s and the 4 s of the old fade
+    Check ((Shown $BOX) -and @(LinesAfter $t 'box fade begins|box faded away').Count -eq 0) "stays: no automatic fade"
+    foreach ($p in @("double click", "shortcut")) {
+      BoxLeave
+      $t = Cmd "press:$p"
+      Check ((Route $t $p) -eq "FocusBox") "stays, ${p}: routed to the box"
+      Check (WaitFront (Win $BOX) 3000) "stays, ${p}: the box has the keyboard"
+      Check (-not (Shown $BUBBLE)) "stays, ${p}: no bubble input opens"
+    }
+    $t = Cmd "type:still there"
+    Check ([bool](WaitLine $t '^line peak say' 9000)) "stays: Peak answers"
+    Start-Sleep -Seconds 1
+    Check (-not (Shown $BUBBLE)) "stays: the bubble stays quiet"
+    $t = Cmd "press:tray"
+    Check (WaitShown $BOX $false 3000) "stays: a tray click closes the box"
+    Check ([bool](WaitLine $t 'box session ends' 3000)) "stays: the box session ends"
+    Start-Sleep -Seconds 1
+    $t = Cmd "press:double click"
+    Check ((Route $t "double click") -like "SoloInput*") "stays: after the close a press goes to Peak's bubble"
+    Check (WaitShown $BUBBLE $true 4000) "stays: the bubble input opens"
+    BubbleEsc
   }
 
   if ($list -contains "passive") {

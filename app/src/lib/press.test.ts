@@ -102,5 +102,5 @@ test("a press kept during an entry is routed after the outcome with the group ch
   // the deferred-open event that arrives after the entry settled is routed the same way
   assert.ok(slice('      cleanups.push(await win.listen<string>("duo-open-deferred"', "})));").includes('press: (press) => void invoke("duo_press", { press, settled: true })'));
   assert.ok(PAGE.includes('win.listen<string>("duo-solo-input", (e) => soloInput(e.payload))'));
-  assert.ok(PAGE.includes("boxAmbientNow(pawsMode, pawsOutNow, entries.busy())"));
+  assert.ok(PAGE.includes("boxAmbientNow(pawsMode, pawsOutNow || boxStays, entries.busy())"));
 });
