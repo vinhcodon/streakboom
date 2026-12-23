@@ -24,8 +24,8 @@ export type BubbleView =
       slow: string; // extra hint when the answer takes long ("" = none)
       log?: { who: "person" | "peak" | "paws"; text: string }[]; // the talk so far, a name for each speaker (duo prototype, ADR-0141)
       returned?: { id: string; text: string }[]; // T3b2: unsent text of a lost or reloaded chat box, sent until the bubble acknowledges its id
+      duo?: boolean; // Report settled chat drafts to the invitation flow only with the experiment on.
       giveBack?: { n: number; text: string }[]; // the messages the page refused (more than one can be sent before the busy view arrives), all of them, numbered in order: the bubble puts back each n once, so a superseded view cannot drop one
-      duo?: boolean; // the experiment is on: Enter confirms a word being composed before it sends (row 32, ADR-0175); absent with it off
     }
   | { kind: "ask"; text: string; yes: string; later: string }
   | { kind: "consent"; text: string; note: string; yes: string; no: string }

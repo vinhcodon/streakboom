@@ -11,7 +11,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { fromBubble, type BubbleView } from "$lib/bus";
   import { pauseAfter, speedFor, words } from "$lib/reveal";
-  import { bubbleEnterSends } from "$lib/compose-guard";
+  import { chatEnterSends, chatKeyBelongsToIme } from "$lib/compose-guard";
 
   type Side = "above" | "below" | "left" | "right";
 
@@ -178,6 +178,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if ((view.kind === "chat" || view.kind === "input") && chatKeyBelongsToIme(e)) return;
     if (e.key === "Escape") void fromBubble({ type: "close" });
     else alive();
   }
@@ -188,6 +189,7 @@
       const win = getCurrentWebviewWindow();
       cleanups.push(
         await win.listen<BubbleView>("bubble-view", (e) => {
+          if (e.payload.kind !== "chat") composingField = false;
           view = e.payload;
         })
       );
@@ -259,7 +261,7 @@
             maxlength="20"
             autocomplete="off"
             oninput={reportTyping}
-            onkeydown={(e) => e.key === "Enter" && submitInput()}
+            onkeydown={(e) => chatEnterSends(e) && submitInput()}
           />
         </div>
         <div class="row end">
@@ -307,7 +309,7 @@
             maxlength="300"
             autocomplete="off"
             oninput={onInput}
-            onkeydown={(e) => bubbleEnterSends(e, view.kind === "chat" && view.duo === true) && send()}
+            onkeydown={(e) => chatEnterSends(e) && send()}
             oncompositionstart={() => (composingField = true)}
             oncompositionend={() => (composingField = false)}
           />

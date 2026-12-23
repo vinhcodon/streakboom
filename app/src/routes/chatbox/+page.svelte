@@ -2,6 +2,7 @@
   // The chat box of the person (ADR-0142, prototype, behind the duo developer flag): the log of the talk with Peak and Paws and the place to write.
   // It owns nothing: the main page (Peak's) sends the turns and receives what is written; this page only draws them like a common chat application.
   import { onMount, tick } from "svelte";
+  import { chatEnterSends, chatKeyBelongsToIme } from "$lib/compose-guard";
   import { invoke } from "@tauri-apps/api/core";
   import { listen, emitTo } from "@tauri-apps/api/event";
   import { boxStrings, slashLabel } from "$lib/chatbox-ui";
@@ -103,8 +104,12 @@
     else act({ type: "command", act: it.act.kind, target: it.act.target });
     input?.focus();
   }
+  function reportComposition(active: boolean) {
+    if (pawsMode === "chat") void invoke("chatbox_composition", { active }).catch(() => {});
+    else void emitTo("main", "chatbox-composing", active).catch(() => {});
+  }
   function onKey(e: KeyboardEvent) {
-    if (e.isComposing) return; // a word still being composed (a typing mode) is not a key of the box
+    if (composing || chatKeyBelongsToIme(e)) return; // a word still being composed (a typing mode) is not a key of the box
     // the list of mentions, while it is open
     if (mentions.length > 0) {
       if (e.key === "ArrowDown") { e.preventDefault(); mentionSel = (mentionSel + 1) % mentions.length; return; }
@@ -119,7 +124,7 @@
       if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); runSlash(slash[slashSel]); return; }
       if (e.key === "Escape") { e.preventDefault(); slashOff = true; return; }
     }
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); return; } // Shift+Enter breaks the line
+    if (chatEnterSends(e) && !e.shiftKey) { e.preventDefault(); send(); return; } // Shift+Enter breaks the line
     if (e.key === "Escape") { e.preventDefault(); if (draft) { draft = ""; settledDraft = ""; recallIdx = -1; void tick().then(grow); } else void invoke("chatbox_hide"); return; }
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && (draft === "" || recallIdx !== -1)) {
       const r = recallStep(sent, recallIdx, e.key === "ArrowUp" ? -1 : 1);
@@ -208,12 +213,13 @@
     })();
     // the box is shown before this page has loaded the first time, so the event of opening can be missed: take the focus when the page is ready and whenever the window gets it
     const focusInput = () => input?.focus();
-    window.addEventListener("focus", focusInput);
+    const onFocus = () => { focusInput(); reportComposition(composing); };
+    window.addEventListener("focus", onFocus);
     setTimeout(focusInput, 60);
     setTimeout(() => void takePrefill(), 120);
     const poll = setInterval(refreshPresence, 2000);
     void refreshPresence();
-    return () => { clearInterval(poll);  window.removeEventListener("focus", focusInput); offs.forEach((f) => f()); };
+    return () => { clearInterval(poll);  window.removeEventListener("focus", onFocus); offs.forEach((f) => f()); };
   });
 </script>
 
@@ -270,7 +276,7 @@
           </div>
         {/if}
 <footer>
-        <textarea bind:this={input} bind:value={draft} rows="1" {placeholder} maxlength="300" autocomplete="off" oninput={() => { settledDraft = settled(settledDraft, draft, composing); caret = input?.selectionStart ?? draft.length; if (!composing) { slashOff = false; mentionOff = false; recallIdx = -1; grow(); } }} onkeyup={() => { caret = input?.selectionStart ?? caret; }} onclick={() => { caret = input?.selectionStart ?? caret; }} oncompositionstart={() => { composing = true; void emitTo("main", "chatbox-composing", true).catch(() => {}); }} oncompositionend={() => { composing = false; void emitTo("main", "chatbox-composing", false).catch(() => {}); settledDraft = draft; slashOff = false; recallIdx = -1; grow(); }} onkeydown={onKey} aria-label={placeholder}></textarea>
+        <textarea bind:this={input} bind:value={draft} rows="1" {placeholder} maxlength="300" autocomplete="off" oninput={() => { settledDraft = settled(settledDraft, draft, composing); caret = input?.selectionStart ?? draft.length; if (!composing) { slashOff = false; mentionOff = false; recallIdx = -1; grow(); } }} onkeyup={() => { caret = input?.selectionStart ?? caret; }} onclick={() => { caret = input?.selectionStart ?? caret; }} oncompositionstart={() => { composing = true; reportComposition(true); }} oncompositionend={() => { composing = false; reportComposition(false); settledDraft = draft; slashOff = false; recallIdx = -1; grow(); }} onkeydown={onKey} aria-label={placeholder}></textarea>
         <button class="send" aria-label={t.send} disabled={!draft.trim()} onclick={send}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l14-7-5 14-2-6-7-1z"/></svg>
         </button>

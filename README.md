@@ -84,6 +84,8 @@ cd src-tauri; cargo test   # the Rust core
 
 More in [`docs/development.md`](docs/development.md) (layout, windows, release builds) and [`docs/releasing.md`](docs/releasing.md).
 
+The unreleased V-228 fix keeps an IME confirmation Enter from submitting Peak's solo chat or short naming field. Windows Telex and Japanese trials are pending ([#30](https://github.com/vinhcodon/streakboom/issues/30)).
+
 ## Roadmap
 
 Released so far: **0.2** the naive pet, the key flow, memory, gestures, signed auto-update; **0.2.4 and 0.2.5** focus-safety and hops; **0.3.0** Japanese (beta) and Groq; **0.3.1 and 0.3.2** reactions, perching and climbing on windows, calmer behaviour; **0.4.0** aligned with the research in [`docs/foundation/`](docs/foundation/README.md) (your absence costs nothing, no streak, for adults, safety rules in chat); **0.4.1** one Peak at a time and a tray menu in your language; **0.4.2** the open-source licenses travel with the program, built in public CI; **0.6.0** the groundwork for how releases are built and updated; **0.8.0 and 0.8.1** you can send Peak away by a typed command (it walks to the edge and leaves for 20 minutes), and Peak stays still and quiet in full-screen programs; **0.10.0** you can ask Peak to step aside, a dismissal in the middle of a chat is taken as a joke, and the time of day is right in the model's own lines.

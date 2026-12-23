@@ -11,7 +11,6 @@ import { SendQueue } from "./send-queue.ts";
 import { addressees, isInvitation, summons } from "./duo-command.ts";
 import { RestoreInbox, Restorer } from "./entry.ts";
 import { addTurn, heard, newRoom } from "./conversation.ts";
-import { bubbleEnterSends } from "./compose-guard.ts";
 import { UI } from "./ui.ts";
 
 const flush = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise<void>((r) => setTimeout(r, 0)); };
@@ -370,17 +369,6 @@ test("row 7 and ADR-0167 decision 3: with Paws in the group, a repeated bare @pa
   assert.equal(isInvitation("send Paws in", solo), false);
 });
 
-// ---------------------------------------------------------------- row 32: the bubble's chat input
-
-test("row 32: with the experiment, Enter in the bubble's chat input confirms a composed word first; with it off, Enter sends as on main", () => {
-  assert.equal(bubbleEnterSends({ key: "Enter", isComposing: false }, true), true);
-  assert.equal(bubbleEnterSends({ key: "Enter", isComposing: true }, true), false, "the Enter that confirms a word does not send");
-  assert.equal(bubbleEnterSends({ key: "Enter", isComposing: true }, false), true, "experiment off unchanged");
-  assert.equal(bubbleEnterSends({ key: "Enter", isComposing: false }, false), true);
-  assert.equal(bubbleEnterSends({ key: "a", isComposing: false }, true), false);
-  assert.equal(bubbleEnterSends({ key: "a", isComposing: true }, false), false);
-});
-
 // ---------------------------------------------------------------- the page uses these boundaries (source checks)
 
 test("the page and the bubble use these boundaries", () => {
@@ -398,9 +386,10 @@ test("the page and the bubble use these boundaries", () => {
   assert.ok(src.includes("await pause(readBeat(l.text));"), "the group's lines use the same read beat");
   assert.ok(/chatbox-closed[\s\S]{0,700}if \(duoOn && !entries\.busy\(\)\) \{\s*const back = sendQueue\.takeFrom\(\(t\) => isInvitation\(t, outNow\(\)\)\);/.test(src), "row 4 on a close, outside an entry");
   assert.ok(/else if \(!entries\.busy\(\)\) \{[\s\S]{0,400}const back = sendQueue\.keepOnly\(\(t\) => isInvitation\(t, out\)\);/.test(src), "row 5 on Quiet, outside an entry");
-  assert.ok(src.includes("...(duoOn ? { duo: true } : {}),"), "the bubble is told of the experiment only when it is on");
-  assert.ok(bubble.includes('onkeydown={(e) => bubbleEnterSends(e, view.kind === "chat" && view.duo === true) && send()}'), "the bubble's chat input uses the guard");
-  assert.ok(bubble.includes('onkeydown={(e) => e.key === "Enter" && submitInput()}'), "the input question is not changed (it creates no mid and is not asked with the experiment)");
+  assert.ok(bubble.includes('onkeydown={(e) => chatEnterSends(e) && send()}'), "the solo chat input uses the #30 guard regardless of experiment state");
+  assert.ok(src.includes("...(duoOn ? { duo: true } : {}),"), "C2 still gets the experiment-only settled draft mirror");
+  assert.match(bubble, /if \(e\.payload\.kind !== "chat"\) composingField = false;\s+view = e\.payload;/);
+  assert.ok(bubble.includes('onkeydown={(e) => chatEnterSends(e) && submitInput()}'), "the short naming field also uses the #30 guard");
 });
 
 // ---------------------------------------------------------------- Codex's return R1: a cancelled solo line is never shown or counted after an await

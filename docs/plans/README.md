@@ -14,6 +14,7 @@ The files are grouped here, not in folders (decided at gate 2 of the foundation 
 | [`paws-call-window-idea.md`](paws-call-window-idea.md) | Idea: Paws only in a round window, as on a call (charter conflicts, what would change, questions for Codex) | written 2026-11-24; prototype chosen, waits for the author's go |
 | [`foundation-review.md`](foundation-review.md) | The review of the code, the texts, the decisions, the hypotheses and the earlier plans against the foundation (the eleven rules, the mission, 18+, banned claims): each row of `foundation/charter-alignment.md` verified, where the foundation may be wrong, eight decisions proposed | written 2026-11-11; **done** (gates 1 to 3 passed; its decisions are ADR-0059 and the work is released in 0.4.0) |
 | [`backlog.md`](backlog.md) | Epics and user stories from the five qualities of the pet, with sizes, dependencies, progress and the standing rule to compare with the plan after each story | proposed 2026-11-08; being carried out story by story (progress as of 0.2.5) |
+| [`t3c-ime-trial.md`](t3c-ime-trial.md) | One Windows IME slot for T3c, #30 and #12 | trial pending integrated build and author go |
 | [`verification-debt.md`](verification-debt.md) | Everything built or released but not yet checked, in one list (what, how to check, who, since when); updated after every task and at every release | live; started 2026-11-09 |
 
 ### Product (how a part will be built)

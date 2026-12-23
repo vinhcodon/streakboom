@@ -3941,7 +3941,7 @@
         ...(soloGiveBack ? { giveBack: soloGiveBack } : {}),
         ...(soloReturns.length ? { returned: soloReturns } : {}),
         log: bubbleLog(pawsOutNow, talkLog), // ADR-0199: the talk log (and its name tags) only while Paws is in the room; alone, the bubble is the regular one
-        ...(duoOn ? { duo: true } : {}), // row 32 (T2b, ADR-0175): the bubble's Enter waits for a composed word, with the experiment only
+        ...(duoOn ? { duo: true } : {}), // ADR-0200: mirror the settled draft for an invitation.
       };
     }
     if (panel === "input") {

@@ -467,7 +467,7 @@ test("the page and Rust: both invitation paths re-check the committed visit afte
   assert.ok(src.includes('await invoke<string>("duo_membership", { out })'));
   assert.ok(rust.includes("let done = ENTRY.guarded(g, false, || match app.get_webview_window(BOX_LABEL) {"), "the show worker checks the generation under the gate's lock at the effect");
   assert.ok(rust.includes("if let Err(e) = persist(s) { s.pets.paws = before; return Err(e.to_string()); }"));
-  assert.ok(box.includes("restores.apply(draft, e.payload.id, e.payload.text)") && box.includes('emitTo("main", "chatbox-composing", true)'));
+  assert.ok(box.includes("restores.apply(draft, e.payload.id, e.payload.text)") && box.includes("reportComposition(true)") && box.includes('invoke("chatbox_composition", { active })'));
   assert.ok(/listen(?:<\{ page: string \}>)?\("chatbox-ready"[\s\S]{0,600}if \(boxComposing\) \{ boxComposing = false;/.test(src));
 });
 
@@ -733,6 +733,28 @@ test("R1: delivery after an explicit close is dropped, not replayed as a solo pr
   assert.equal(b.event(`shortcut@${g}`), "dropped");
   assert.deepEqual(b.routed, []);
   assert.deepEqual(b.pg.done, []);
+});
+
+test("T3c: explicit close drops an IME-deferred entry and its old shortcut immediately", async () => {
+  const pr = program();
+  pr.compose(true);
+  const entries = new Entries();
+  const b = boundPage(pr, entries);
+  const run = entryTurn(entries, "@Paws hello", pr.host(), b.pg.page);
+  await ticks();
+  const g = entries.current();
+  assert.ok(g > 0);
+  assert.equal(b.event("shortcut@" + g), "kept");
+  assert.deepEqual(pr.calls, []);
+
+  b.close();
+  assert.equal((await run).outcome, "closed", "close does not wait for composition");
+  pr.compose(false);
+  await ticks();
+  assert.equal(b.event("shortcut@" + g), "dropped");
+  assert.deepEqual(pr.calls, []);
+  assert.deepEqual(b.pg.done, []);
+  assert.deepEqual(b.routed, []);
 });
 
 test("R1: delivery after a normal settle is routed once; a second delivery of the same event is dropped", async () => {

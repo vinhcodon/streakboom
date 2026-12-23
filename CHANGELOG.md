@@ -2,6 +2,10 @@
 
 Release notes of every version of Streakboom, newest first. **GitHub keeps the latest release and the one right before it** (installer and update manifest; the previous one is a way back if the newest is bad); when a new version is published, anything older is deleted together with its tag and its notes stay here (ADR-0028). The git history keeps every commit.
 
+## Unreleased
+
+- **Confirming text with an input method keeps the draft.** In Peak's chat bubble and short naming field, Enter confirms the current composition before a separate Enter submits it. Escape stays with the input method during conversion. This also applies with the experiment off.
+
 ## 0.10.0 (2026-11-14)
 - **You can ask Peak to step aside.** Double right-click on Peak, or type xê ra, tránh ra, move over, step aside or どいて: Peak walks away from the pointer along the surface it stands on until the pointer is clear, and nods and stays if there is no room. It never leaves and never falls. A single right click is still a push, but it now waits a quarter of a second to see whether a second click follows. After you push Peak three times in a short while, it says once, in its whole life, that you can also say xê ra.
 - **Telling Peak to go away in the middle of a chat is taken as a joke, unless you mean it.** If you talked with Peak in the last two minutes, lượn đi, cút đi and the others are answered like any message; say it three times within three minutes and it goes. Telling Peak to go back to its place (về chỗ đi, go to your spot) is no longer taken as sending it away: for now it only nods. And when Peak does leave, it is no longer stopped halfway by dodging the text you are typing.

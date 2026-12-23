@@ -1281,6 +1281,7 @@ pub fn box_place(mons: &[Mon], s: f64, height: u64) -> (i32, i32) {
 
 /// T3b2 (row 31): the box that shows is put back where it belongs after a change of the display, the work area or the scale.
 fn box_replace(app: &AppHandle, win: &tauri::WebviewWindow) {
+    if chat_member() && BOX_COMPOSITION.lock().unwrap().blocks_fit() { return; }
     let (x, y) = box_position(app);
     let Ok(p) = win.outer_position() else { return };
     if (p.x, p.y) != (x, y) {
@@ -1292,6 +1293,7 @@ fn box_replace(app: &AppHandle, win: &tauri::WebviewWindow) {
 /// T3b2 (row 30a): the box window is gone or its page was loaded again: the native side of an entry ends, and the visit ends once (`portrait_dismiss` does
 /// nothing when Paws is already out). Nothing is focused.
 fn box_lost(app: &AppHandle) {
+    if chat_member() { reset_box_composition(); }
     ENTRY.set_now(0);
     fade_reset();
     BOX_ENGAGED.store(false, Ordering::SeqCst);
@@ -1315,7 +1317,7 @@ fn emit_fade(app: &AppHandle, permille: u64) {
 
 fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
     if chat_member() { box_session(app, true); }
-    HIDE_GEN.fetch_add(1, Ordering::SeqCst); // a fade on the way out is called off
+    cancel_box_hide();
     fade_reset(); emit_fade(app, 1000);
     let (x, y) = box_position(app);
     let _ = win.set_position(PhysicalPosition::new(x, y));
@@ -1330,7 +1332,7 @@ fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
 /// Engaged: solid, takes clicks and the keyboard (the tray, the shortcut and a double click on a pet open it).
 fn show_box(app: &AppHandle, win: &tauri::WebviewWindow) {
     if chat_member() { box_session(app, true); }
-    HIDE_GEN.fetch_add(1, Ordering::SeqCst); // a fade on the way out is called off
+    cancel_box_hide();
     fade_reset(); emit_fade(app, 1000);
     let (x, y) = box_position(app);
     let _ = win.set_position(PhysicalPosition::new(x, y));
@@ -1699,6 +1701,7 @@ fn box_matters(inside: bool, win: &tauri::WebviewWindow) -> bool {
 /// The page says how tall the stack is: the window takes that height (within a part of the screen) and stays at the bottom right.
 #[tauri::command]
 pub fn chatbox_fit(app: AppHandle, h: f64) {
+    if chat_member() && BOX_COMPOSITION.lock().unwrap().blocks_fit() { return; }
     let s = scale(&app);
     let cap = monitors(&app).first().map(|m| (m.h as f64 * 0.6 / s).round()).unwrap_or(600.0);
     let h = h.clamp(48.0, cap.max(120.0));
@@ -1722,6 +1725,156 @@ pub fn chatbox_state(empty: bool, content: bool) {
 /// The box goes after a fade (ADR-0159: a window never vanishes on the spot): the page fades (its own 0.3 s transition), then the window is hidden, unless
 /// it was shown again meanwhile. It stops taking clicks and keys at once.
 static HIDE_GEN: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Default)]
+struct BoxComposition {
+    active: bool,
+    pending_hide: Option<(u64, u64)>,
+}
+
+impl BoxComposition {
+    fn blocks_fit(&self) -> bool { self.pending_hide.is_some() }
+    fn blocks_leave(&self) -> bool { self.active }
+
+    fn cancel_hide(&mut self) {
+        self.pending_hide = None;
+    }
+
+    fn defer_hide(&mut self, generation: u64, effects_before: u64) -> bool {
+        if !self.active { return false; }
+        self.pending_hide = Some((generation, effects_before));
+        true
+    }
+
+    fn begin(&mut self) -> bool { !std::mem::replace(&mut self.active, true) }
+
+    fn on_blur(&mut self) -> CompositionEnd {
+        let was_active = std::mem::take(&mut self.active);
+        match self.pending_hide.take() {
+            Some((generation, effects_before)) => CompositionEnd::Close(generation, effects_before),
+            None if was_active => CompositionEnd::Settled,
+            None => CompositionEnd::Idle,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CompositionEnd { Idle, Settled, Close(u64, u64) }
+
+#[cfg(test)]
+mod box_composition_tests {
+    use super::{BoxComposition, CompositionEnd};
+
+    #[test]
+    fn explicit_close_waits_for_composition_and_releases_the_latest_hide_once() {
+        let mut state = BoxComposition::default();
+        assert!(!state.defer_hide(1, 2));
+        state.begin();
+        assert!(state.defer_hide(3, 4));
+        assert!(state.defer_hide(5, 6));
+        state.begin();
+        assert_eq!(state.on_blur(), CompositionEnd::Close(5, 6));
+        assert_eq!(state.on_blur(), CompositionEnd::Idle);
+        assert!(!state.defer_hide(7, 8));
+    }
+
+    #[test]
+    fn native_blur_releases_a_close_even_without_a_webview_compositionend() {
+        let mut state = BoxComposition::default();
+        assert!(!state.blocks_leave());
+        assert!(!state.blocks_fit());
+        state.begin();
+        assert!(state.blocks_leave());
+        assert!(!state.blocks_fit());
+        assert!(state.defer_hide(9, 10));
+        assert!(state.blocks_fit());
+
+        assert_eq!(state.on_blur(), CompositionEnd::Close(9, 10));
+        assert!(!state.blocks_leave());
+        assert!(!state.blocks_fit());
+        assert_eq!(state.on_blur(), CompositionEnd::Idle);
+    }
+
+    #[test]
+    fn reopening_discards_a_previous_close_without_ending_a_live_composition() {
+        let mut state = BoxComposition::default();
+        state.begin();
+        assert!(state.defer_hide(9, 10));
+        state.cancel_hide();
+        assert!(state.blocks_leave());
+        assert!(!state.blocks_fit());
+        assert_eq!(state.on_blur(), CompositionEnd::Settled);
+    }
+
+    #[test]
+    fn blur_before_close_clears_composition_and_the_later_close_does_not_wait() {
+        let mut state = BoxComposition::default();
+        state.begin();
+        assert_eq!(state.on_blur(), CompositionEnd::Settled);
+        assert!(!state.defer_hide(9, 10));
+        assert_eq!(state.on_blur(), CompositionEnd::Idle);
+    }
+
+    #[test]
+    fn native_close_fit_blur_and_reopen_use_the_composition_guards() {
+        let src = include_str!("duo.rs");
+        let body = |name: &str| {
+            let declaration = src.find(&format!("\n{name}")).or_else(|| src.find(&format!("\npub {name}"))).unwrap();
+            let start = &src[declaration..];
+            &start[..start.find("\n}").unwrap()]
+        };
+        assert!(body("fn hide_box_soft(").contains("composition.defer_hide(g, effects_before)"));
+        assert!(body("fn hide_box_soft(").contains("if !deferred { start_box_hide("));
+        assert!(body("fn chatbox_fit(").contains(".blocks_fit() { return; }"));
+        assert!(body("fn leave_engaged(").contains(".blocks_leave() { return; }"));
+        assert!(body("fn make_box(").contains("finish_box_composition(&app2, &w) { return; }"));
+        assert!(body("fn make_box(").contains("box_lost(&app2);"));
+        assert!(body("fn box_lost(").contains("reset_box_composition();"));
+        assert!(body("fn hide_box_soft(").contains("end_box_session(app);"));
+        assert!(!body("fn start_box_hide(").contains("end_box_session("));
+        assert!(body("fn show_box(").contains("cancel_box_hide();"));
+        assert!(body("fn show_ambient(").contains("cancel_box_hide();"));
+        assert!(body("fn cancel_box_hide(").contains("composition.cancel_hide();"));
+    }
+}
+
+static BOX_COMPOSITION: Mutex<BoxComposition> = Mutex::new(BoxComposition { active: false, pending_hide: None });
+
+fn cancel_box_hide() {
+    let mut composition = BOX_COMPOSITION.lock().unwrap();
+    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
+    composition.cancel_hide();
+}
+
+fn reset_box_composition() {
+    let mut composition = BOX_COMPOSITION.lock().unwrap();
+    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
+    *composition = BoxComposition::default();
+}
+
+fn finish_box_composition(app: &AppHandle, win: &tauri::WebviewWindow) -> bool {
+    let end = BOX_COMPOSITION.lock().unwrap().on_blur();
+    if end != CompositionEnd::Idle { let _ = app.emit_to("main", "chatbox-composing", false); }
+    if let CompositionEnd::Close(generation, effects_before) = end {
+        start_box_hide(app, win, generation, effects_before);
+        return true;
+    }
+    false
+}
+
+#[tauri::command]
+pub fn chatbox_composition(app: AppHandle, window: tauri::WebviewWindow, active: bool) {
+    if window.label() != BOX_LABEL || !chat_member() { return; }
+    if !active {
+        finish_box_composition(&app, &window);
+        return;
+    }
+    // Ignore a start report delivered after the native window has already blurred.
+    if !has_keyboard(&window) { return; }
+    let changed = BOX_COMPOSITION.lock().unwrap().begin();
+    if changed { let _ = app.emit_to("main", "chatbox-composing", true); }
+}
+
 fn hide_box_soft(app: &AppHandle, win: &tauri::WebviewWindow) {
     // an explicit close ends the native side of an entry at once (no worker checks in after this); a worker already inside its show or focus finishes, and the
     // hide below waits for it and then hides even if that worker's show called the fade off: the close wins
@@ -1729,11 +1882,20 @@ fn hide_box_soft(app: &AppHandle, win: &tauri::WebviewWindow) {
     fade_reset(); // a completed fade still asked about is void: the close is the end (row 30b: no second end)
     ENTRY.set_now(0);
     let _ = app.emit_to("main", "chatbox-closed", ()); // T2a (note 3): an explicit close ends an entry in progress at this instant, even while the box still fades
-    let g = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let (g, deferred) = {
+        let mut composition = BOX_COMPOSITION.lock().unwrap();
+        let g = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        (g, chat_member() && composition.defer_hide(g, effects_before))
+    };
+    if !deferred { start_box_hide(app, win, g, effects_before); }
+    end_box_session(app); // ADR-0200: close the session immediately, including during composition
+}
+
+fn start_box_hide(app: &AppHandle, win: &tauri::WebviewWindow, g: u64, effects_before: u64) {
+    if HIDE_GEN.load(Ordering::SeqCst) != g { return; }
     BOX_ENGAGED.store(false, Ordering::SeqCst);
     let _ = win.set_ignore_cursor_events(true);
     emit_fade(app, 0);
-    end_box_session(app); // the portrait fades with the chat (issue 15); ADR-0200: a close ends the box session, also when Paws had left before
     let (app, win) = (app.clone(), win.clone());
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(320));
@@ -1746,6 +1908,10 @@ fn hide_box_soft(app: &AppHandle, win: &tauri::WebviewWindow) {
 }
 
 fn hide_box(win: &tauri::WebviewWindow) {
+    if chat_member() {
+        let end = BOX_COMPOSITION.lock().unwrap().on_blur();
+        if end != CompositionEnd::Idle { let _ = win.app_handle().emit_to("main", "chatbox-composing", false); }
+    }
     BOX_ENGAGED.store(false, Ordering::SeqCst);
     let had_keyboard = has_keyboard(win);
     crate::platform::hide_window(win); // the system call: the ambient box is shown by one too (ADR-0158, the same trap as Peak's window)
@@ -1804,6 +1970,8 @@ fn leave_to_standin(app: &AppHandle, arg: &str) {
 /// The box loses the keyboard or the pointer has left it: it looks the same, lets the mouse through (pinned, the default), or goes off the screen (not pinned).
 /// If it is still the window in front, it is shown again without the focus so that the keyboard goes back to the program the person was in.
 fn leave_engaged(app: &AppHandle, win: &tauri::WebviewWindow) {
+    // A tray press can also blur the box. Do not move it or replace a deferred close while the IME owns the field.
+    if chat_member() && BOX_COMPOSITION.lock().unwrap().blocks_leave() { return; }
     log(app, "leave_engaged");
     let front = has_keyboard(win);
     if front { crate::platform::hide_window(win); }
@@ -1825,8 +1993,19 @@ fn make_box(app: &AppHandle, engaged: bool) {
     WATCHER.call_once(|| spawn_hover(app.clone()));
     let app2 = app.clone();
     win.on_window_event(move |e| {
-        if let tauri::WindowEvent::Destroyed = e { let _ = app2.emit_to("main", "chatbox-lost", ()); box_lost(&app2); } // row 30a: the page first, then the end
+        if let tauri::WindowEvent::Destroyed = e {
+            let _ = app2.emit_to("main", "chatbox-lost", ());
+            box_lost(&app2);
+            return;
+        }
         if let tauri::WindowEvent::Focused(false) = e {
+            if chat_member() {
+                if let Some(w) = app2.get_webview_window(BOX_LABEL) {
+                    // The native blur also settles a composition when WebView2 never sends compositionend.
+                    // A released close owns the fade, so the blur must not reopen it as an ambient box.
+                    if finish_box_composition(&app2, &w) { return; }
+                }
+            }
             let recently = now_ms().saturating_sub(BOX_SHOWN_AT.load(Ordering::SeqCst)) < BLUR_GRACE_MS;
             if BOX_ENGAGED.load(Ordering::SeqCst) && !recently {
                 if let Some(w) = app2.get_webview_window(BOX_LABEL) {
