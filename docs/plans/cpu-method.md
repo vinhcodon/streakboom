@@ -72,7 +72,9 @@ A launch is about 13.3 minutes and a baseline launch about 1.8. Why these number
 - **Baseline blocks.** The two baseline blocks show drift. If they differ by more than T5's difference from them, the run is reported as not conclusive rather than redone longer.
 - **Not longer.** A longer segment would not show a trend of hours: ADR-0192 says such a trend is not claimed.
 
-**The baseline build.** With `-BaselineExe` it is main built with the duospike identifier (`tauri.duospike.conf.json`), so `exe-identity.ps1` accepts it. Without it, the baseline is the T5 build with the duo flags off, and `runner.txt` says so. That build measures the duo code switched off, not main.
+**The baseline build.** The baseline is the T5 build with the duo flags off, and `runner.txt` says so. That build measures the duo code switched off, not main. A separate baseline build (`-BaselineExe`, main built with the duospike identifier) is refused live: it cannot honour the provider block below.
+
+**No provider is contacted.** Every launch that does not set `STREAKBOOM_DUO_FAKE=1` runs with `STREAKBOOM_TEST_NO_BRAIN=1`. Only the duospike build from `claude/t4-integration` on honours it (C2, 2026-12-23); a refusal shows in the app's log as `provider blocked: brain_chat|brain_remember|brain_models|brain_connect`. Each launch's `STREAKBOOM_*` variables are written to `events.csv` as an `env` event. The T5 build must therefore come from `claude/t4-integration` or later.
 
 **The invite package.** If T5 is run on the invite build of ADR-0200, `@paws` no longer invites. The enter command becomes `type:call Paws` (the typed call). Its `expect` stays `^entry g=\d+: committed`, which the duo engineer confirms. The tray press still ends a visit until decision 3 (the box stays) is built. After that, the after-dismiss phase must also close the box, and the scenario changes.
 

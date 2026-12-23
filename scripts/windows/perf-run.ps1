@@ -49,6 +49,10 @@ $need = [int][math]::Ceiling($pl.segment.needLeaseMinutes * $(if ($Dry) { [math]
 # 2. the lease, before the process check, the backup or any data use
 $null = Assert-LiveLease $LockFile $Lease $need
 $builds = @($Exe); if ($BaselineExe) { $builds += $BaselineExe }
+# no provider is ever contacted (C2, 2026-12-23): every launch that does not set STREAKBOOM_DUO_FAKE gets STREAKBOOM_TEST_NO_BRAIN=1, which only the
+# duospike build from claude/t4-integration on honours. A separate baseline build (main) cannot honour it, so live it is refused: the baseline is the T5 build
+# with the duo flags off.
+if ($BaselineExe -and -not $Dry) { throw "a separate baseline build cannot block a provider (STREAKBOOM_TEST_NO_BRAIN): run without -BaselineExe (nothing was started; the lock is kept)" }
 if (-not $Dry) {
   if (Get-Process $ProcessFilter -ErrorAction SilentlyContinue) { throw "a streakboom program is running: not run (the lock is kept)" }
   . (Join-Path $here "exe-identity.ps1")
@@ -151,6 +155,8 @@ try {
       $launch = "b$bi.$l"
       Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | ForEach-Object { Remove-Item "env:$($_.Name)" }
       foreach ($p in $b.env.PSObject.Properties) { Set-Item -Path "env:$($p.Name)" -Value $p.Value }
+      if ($env:STREAKBOOM_DUO_FAKE -ne "1") { $env:STREAKBOOM_TEST_NO_BRAIN = "1" }
+      Add-Event $launch "env" ((@(Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" })) -join " ")
       $null = Assert-LiveLease $LockFile $Lease 3
       $job = New-PerfJob; $members = New-Object 'System.Collections.Generic.HashSet[string]'
       $launchMs = NowMs

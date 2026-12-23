@@ -37,6 +37,9 @@ Check ((Hashes $f.data) -eq $h0) "pass: the data folder is back, every hash the 
 Check (-not (Test-Path $f.lock)) "pass: the lease is released after the restore"
 Check (Test-Path (Join-Path $f.root "done.txt")) "pass: done.txt"
 $ph = if (Test-Path (Join-Path $f.root "phases.csv")) { Import-Csv (Join-Path $f.root "phases.csv") } else { @() }
+$ev = if (Test-Path (Join-Path $f.root "events.csv")) { @(Get-Content (Join-Path $f.root "events.csv")) } else { @() }
+Check (@($ev | Where-Object { $_ -match '^b1\.1,env,.*STREAKBOOM_TEST_NO_BRAIN=1' }).Count -eq 1) "pass: the baseline launch (no DUO_FAKE) runs with STREAKBOOM_TEST_NO_BRAIN=1 (C2: no provider is contacted)"
+Check (@($ev | Where-Object { $_ -match '^b2\.1,env,.*STREAKBOOM_DUO_FAKE=1' -and $_ -notmatch 'NO_BRAIN' }).Count -eq 1) "pass: the T5 launch has DUO_FAKE=1, which blocks already, and no extra variable"
 $want = @("b1/0_baseline_idle", "b2/1_solo_idle", "b2/2_visit_idle", "b2/3_visit_talk", "b2/4_after_dismiss", "b2/5a_repeat_visit", "b2/5b_repeat_after", "b2/6_teardown")
 foreach ($w in $want) { Check ([bool]($ph | Where-Object { $_.phase -eq $w -and [int]$_.valid -ge 1 })) "pass: phase $w has valid intervals" }
 $ev = if (Test-Path (Join-Path $f.root "events.csv")) { Import-Csv (Join-Path $f.root "events.csv") } else { @() }
@@ -88,5 +91,7 @@ Check ($r -match "scratch -LockFile" -and -not (Test-Path $f.root)) "refused: a 
 $dummy = Join-Path $f.dir "streakboom.exe"; Set-Content $dummy "not a program" -Encoding ascii # exists, so the identity check is what refuses
 $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $dummy -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock 2>&1 }
 Check (($r -match "not an approved test identifier" -or $r -match "a streakboom program is running") -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: a live run on a scratch folder, before any backup (exe identity or a running program)"
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $dummy -BaselineExe $dummy -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock 2>&1 }
+Check ($r -match "a separate baseline build cannot block a provider" -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: a live run with a separate baseline build (it cannot honour STREAKBOOM_TEST_NO_BRAIN), before the process check or any backup"
 ""
 if ($fails) { "$fails check(s) FAILED (scratch: $Scratch)"; exit 1 } else { "all checks passed (scratch: $Scratch)"; Remove-Item $Scratch -Recurse -Force -ErrorAction SilentlyContinue; exit 0 }
