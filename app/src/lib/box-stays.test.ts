@@ -234,3 +234,49 @@ test("the harness's returning user gets no first-install card", async () => {
   const d = parse(/'(\{.*\})'/.exec(ps)![1], Date.now());
   assert.ok(d.tour.done && !shouldAskConsent(d) && !shouldAskDaily(d));
 });
+
+test("a kept day is not chatter: with the box in use Peak says it there, once; during an entry it waits; not presented is not done; without the experiment the bubble", async () => {
+  const pick = (head: string) => { const a = PAGE.indexOf(head); assert.ok(a > 0, head); return PAGE.slice(a, PAGE.indexOf("\n  }\n", a) + 4); };
+  const may = PAGE.split("\n").find((l) => l.startsWith("  const mayOpenByItself = "))!;
+  const code = stripTypeScriptTypes(may + "\n" + pick("  async function keptTick("));
+  const run = (extra: Record<string, unknown>) => {
+    const got = { bubble: [] as string[], box: [] as string[], done: 0 };
+    let due = true;
+    const env: Record<string, unknown> = {
+      keptBusy: false, mem: { keptDays: [], keptCheck: "" }, data: { settings: {} }, dayKey: () => "d", pruneOneOff: (l: unknown) => l,
+      dueToday: () => (due ? [{ id: "1", label: "Mum" }] : []), missedSince: () => [], scheduleSave: () => {},
+      quiet: false, away: false, leaving: false, flying: false, pose: "idle", panel: null, bubbleOn: false, busy: false, isDozing: () => false,
+      invitation: null, boxStays: false, pawsOutNow: false, pawsMode: "chat", entries: { busy: () => false },
+      probeFocus: async () => ({ speakAllowed: true }), enter: () => {}, moodBeat: () => ({ steps: [{ pose: "happy" }] }), lt: () => {},
+      remindLine: (_k: string, v: { label: string }) => `today ${v.label}`, markDone: (l: unknown) => { due = false; got.done++; return l; },
+      showBubble: (t: string) => got.bubble.push(t), invoke: async () => true, sayAs: async () => true,
+      talk: { room: [] }, addTurn: (_r: unknown, t: { text: string }) => { got.box.push(t.text); return { room: [] }; }, syncLog: () => {},
+      ...extra,
+    };
+    const api = new Function("env", `with (env) { ${code}; return { keptTick }; }`)(env);
+    return { env, got, tick: () => api.keptTick() as Promise<void> };
+  };
+  for (const session of [{ boxStays: true, pawsOutNow: true }, { boxStays: true, pawsOutNow: false }]) {
+    const c = run(session);
+    await c.tick();
+    await c.tick();
+    assert.deepEqual(c.got, { bubble: [], box: ["today Mum"], done: 1 });
+  }
+  for (const during of [{ invitation: {} }, { entries: { busy: () => true } }]) {
+    const c = run(during);
+    await c.tick();
+    assert.deepEqual(c.got, { bubble: [], box: [], done: 0 });
+    Object.assign(c.env, { invitation: null, entries: { busy: () => false }, boxStays: true });
+    await c.tick();
+    await c.tick();
+    assert.deepEqual(c.got, { bubble: [], box: ["today Mum"], done: 1 });
+  }
+  for (const lost of [{ sayAs: async () => false }, { invoke: async () => false }, { quiet: true }]) {
+    const c = run({ boxStays: true, ...lost });
+    await c.tick();
+    assert.deepEqual(c.got, { bubble: [], box: [], done: 0 }, "not presented: not done");
+  }
+  const plain = run({ pawsMode: "walk" });
+  await plain.tick();
+  assert.deepEqual(plain.got, { bubble: ["today Mum"], box: [], done: 1 });
+});

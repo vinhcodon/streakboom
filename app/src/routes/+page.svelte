@@ -3396,13 +3396,21 @@
         }
         return;
       }
-      const free = () => !(quiet || away || leaving || flying || pose === "held" || panel !== null || bubbleOn || busy || isDozing(pose) || !mayOpenByItself());
+      const free = () => !(quiet || away || leaving || flying || pose === "held" || panel !== null || bubbleOn || busy || isDozing(pose) || invitation !== null || entries.busy());
       if (!free()) return;
       const fo = await probeFocus();
       if (!fo.speakAllowed || !free()) return;
       const kind: RemindLine = due.includes(pick) ? "today" : "missed";
       enter(moodBeat("happy", data.settings.gentle).steps[0].pose);
-      showBubble(remindLine(kind, { label: pick.label }), 7000);
+      // a day the person asked for is not chatter: with the box in use (ADR-0200) Peak says it there, and it is done only if it was presented
+      const line = remindLine(kind, { label: pick.label });
+      if (mayOpenByItself()) showBubble(line, 7000);
+      else {
+        if (!(await invoke<boolean>("chatbox_showing").catch(() => false)) || !free()) return;
+        if (!(await sayAs("peak", line, () => invitation === null && !entries.busy()))) return;
+        talk.room = addTurn(talk.room, { from: "peak", to: ["person"], text: line, at: Date.now(), act: "say" }).room;
+        syncLog();
+      }
       mem = { ...mem, keptDays: markDone(mem.keptDays, [pick.id], now) };
       scheduleSave();
       lt(`remind_said ${kind}`);
