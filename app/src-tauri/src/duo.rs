@@ -1317,7 +1317,7 @@ fn emit_fade(app: &AppHandle, permille: u64) {
 
 fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
     if chat_member() { box_session(app, true); }
-    cancel_box_hide();
+    cancel_box_hide(app);
     fade_reset(); emit_fade(app, 1000);
     let (x, y) = box_position(app);
     let _ = win.set_position(PhysicalPosition::new(x, y));
@@ -1332,7 +1332,7 @@ fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
 /// Engaged: solid, takes clicks and the keyboard (the tray, the shortcut and a double click on a pet open it).
 fn show_box(app: &AppHandle, win: &tauri::WebviewWindow) {
     if chat_member() { box_session(app, true); }
-    cancel_box_hide();
+    cancel_box_hide(app);
     fade_reset(); emit_fade(app, 1000);
     let (x, y) = box_position(app);
     let _ = win.set_position(PhysicalPosition::new(x, y));
@@ -1832,19 +1832,32 @@ mod box_composition_tests {
         assert!(body("fn box_lost(").contains("reset_box_composition();"));
         assert!(body("fn hide_box_soft(").contains("end_box_session(app);"));
         assert!(!body("fn start_box_hide(").contains("end_box_session("));
-        assert!(body("fn show_box(").contains("cancel_box_hide();"));
-        assert!(body("fn show_ambient(").contains("cancel_box_hide();"));
+        assert!(body("fn show_box(").contains("cancel_box_hide(app);"));
+        assert!(body("fn show_ambient(").contains("cancel_box_hide(app);"));
         assert!(body("fn cancel_box_hide(").contains("composition.cancel_hide();"));
-        assert!(body("fn hide_box(").contains("\"chatbox-reset\"") && body("fn finish_box_composition(").contains("\"chatbox-reset\""));
+        assert!(body("fn hide_box(").contains("reset_box_page(") && !body("fn finish_box_composition(").contains("chatbox-reset"));
+        let hide = body("fn start_box_hide(");
+        assert!(hide.find("!= g { return; }").unwrap() < hide.find("reset_box_page(app, g)").unwrap(), "no reset for a close a reopening has beaten");
+        assert!(body("fn reset_box_page(").contains("HIDE_GEN.load(Ordering::SeqCst) == g && LAST.swap(g"));
+        assert!(body("fn cancel_box_hide(").contains("\"chatbox-shown\", g"));
     }
 }
 
 static BOX_COMPOSITION: Mutex<BoxComposition> = Mutex::new(BoxComposition { active: false, pending_hide: None });
 
-fn cancel_box_hide() {
+fn cancel_box_hide(app: &AppHandle) {
     let mut composition = BOX_COMPOSITION.lock().unwrap();
-    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
+    let g = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     composition.cancel_hide();
+    let _ = app.emit_to(BOX_LABEL, "chatbox-shown", g); // the box's generation: a reset of an earlier close is ignored by the page
+}
+
+/// The box page drops a composition the typing program never ended, only for a close that takes effect: once per generation, and not when a reopening has won.
+/// Under the composition's lock, so that a reopening is either wholly before (nothing sent) or wholly after (its newer generation follows).
+fn reset_box_page(app: &AppHandle, g: u64) {
+    static LAST: AtomicU64 = AtomicU64::new(u64::MAX);
+    let _composition = BOX_COMPOSITION.lock().unwrap();
+    if HIDE_GEN.load(Ordering::SeqCst) == g && LAST.swap(g, Ordering::SeqCst) != g { let _ = app.emit_to(BOX_LABEL, "chatbox-reset", g); }
 }
 
 fn reset_box_composition() {
@@ -1857,7 +1870,6 @@ fn finish_box_composition(app: &AppHandle, win: &tauri::WebviewWindow) -> bool {
     let end = BOX_COMPOSITION.lock().unwrap().on_blur();
     if end != CompositionEnd::Idle { let _ = app.emit_to("main", "chatbox-composing", false); }
     if let CompositionEnd::Close(generation, effects_before) = end {
-        let _ = app.emit_to(BOX_LABEL, "chatbox-reset", ()); // the close is decided here, whether or not the program ever ended the composition
         start_box_hide(app, win, generation, effects_before);
         return true;
     }
@@ -1895,6 +1907,7 @@ fn hide_box_soft(app: &AppHandle, win: &tauri::WebviewWindow) {
 
 fn start_box_hide(app: &AppHandle, win: &tauri::WebviewWindow, g: u64, effects_before: u64) {
     if HIDE_GEN.load(Ordering::SeqCst) != g { return; }
+    reset_box_page(app, g); // the close takes effect from here (the box fades), also one decided by a blur with no end of the composition
     BOX_ENGAGED.store(false, Ordering::SeqCst);
     let _ = win.set_ignore_cursor_events(true);
     emit_fade(app, 0);
@@ -1915,7 +1928,7 @@ fn hide_box(win: &tauri::WebviewWindow) {
         if end != CompositionEnd::Idle { let _ = win.app_handle().emit_to("main", "chatbox-composing", false); }
     }
     BOX_ENGAGED.store(false, Ordering::SeqCst);
-    let _ = win.app_handle().emit_to(BOX_LABEL, "chatbox-reset", ()); // a real hide: the page drops a composition left open
+    reset_box_page(win.app_handle(), HIDE_GEN.load(Ordering::SeqCst)); // a real hide: the page drops a composition left open
     let had_keyboard = has_keyboard(win);
     crate::platform::hide_window(win); // the system call: the ambient box is shown by one too (ADR-0158, the same trap as Peak's window)
     // the keyboard goes back to the program the person was in. Left alone, a hidden box could stay the foreground window: the keys typed next went nowhere,

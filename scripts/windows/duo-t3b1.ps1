@@ -164,15 +164,24 @@ function WriteCmd([string]$f, [string]$command) {
   $end = (Get-Date).AddMilliseconds(2000)
   while ($true) { try { [System.IO.File]::WriteAllText($f, $command, [System.Text.Encoding]::ASCII); return } catch [System.UnauthorizedAccessException], [System.IO.IOException] { if ((Get-Date) -gt $end) { throw }; Start-Sleep -Milliseconds 40 } }
 }
+# whether the command file is still there: Test-Path under Stop throws "Access is denied" when it meets the file while the program is deleting it (C3's perf-run,
+# 83c2aa8). Only that refusal and an IOException are retried, for up to 2 s; one that lasts longer stays an error that names the file.
+function Test-CmdFile([string]$f) {
+  $end = (Get-Date).AddMilliseconds(2000)
+  while ($true) {
+    try { return (Test-Path -LiteralPath $f) }
+    catch [System.UnauthorizedAccessException], [System.IO.IOException] { if ((Get-Date) -gt $end) { throw "the command file $f refused access for more than 2 s: $($_.Exception.Message)" }; Start-Sleep -Milliseconds 30 }
+  }
+}
 function Cmd([string]$command) {
   $f = Join-Path $Data "duo-cmd.txt"; $sent = NowMs
   WriteCmd $f $command
-  $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }
-  if (Test-Path $f) { VoidErr "the program did not read the command '$command' within 3 s" }
+  $end = (Get-Date).AddMilliseconds(3000); while ((Test-CmdFile $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }
+  if (Test-CmdFile $f) { VoidErr "the program did not read the command '$command' within 3 s" }
   Note "INFO" "sent $command"; return $sent
 }
 function CmdNoWait([string]$command) { WriteCmd (Join-Path $Data "duo-cmd.txt") $command }
-function CmdConsumed { $f = Join-Path $Data "duo-cmd.txt"; $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }; -not (Test-Path $f) }
+function CmdConsumed { $f = Join-Path $Data "duo-cmd.txt"; $end = (Get-Date).AddMilliseconds(3000); while ((Test-CmdFile $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }; -not (Test-CmdFile $f) }
 function Lines { @(Get-Content (Join-Path $Data "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { if ($_ -match '^(\d{13}) (.*)$') { $ms = [long]$matches[1]; if ($ms -ge $runStart) { [pscustomobject]@{ ms = $ms; t = $matches[2] } } } }) }
 function LinesAfter([long]$after, [string]$pattern) { @(Lines | Where-Object { $_.ms -ge $after -and $_.t -match $pattern }) }
 function WaitLine([long]$after, [string]$pattern, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { $l = @(LinesAfter $after $pattern) | Select-Object -First 1; if ($l) { return $l }; Start-Sleep -Milliseconds 100 }; $null }
@@ -469,17 +478,18 @@ try {
 
   if ($list -contains "firstcards") {
     Note "CASE" "firstcards: a first install, the invite at once; no card opens over the box, and a card comes after the box is closed"
+    if (-not (WaitLine $runStart '^panel log on$' 5000)) { VoidErr "firstcards: the program writes no panel lines: nothing can be said about cards" }
     $t = Cmd "pawsinvite"
     if (-not (WaitLine $t 'paws joined the chat' 10000)) { VoidErr "firstcards: Paws did not join" }
     if (-not (WaitShown $BOX $true 8000)) { VoidErr "firstcards: the box did not show" }
     Start-Sleep -Seconds $(if ($Dry) { 6 } else { 30 }) # past the tour's 4 s, the consent's 12 s and its first retry
-    Check (-not (Shown $BUBBLE)) "firstcards: no card over the box"
-    $t = Cmd "pawsleave"
-    if (-not (WaitLine $t 'paws left the chat' 5000)) { VoidErr "firstcards: Paws did not leave" }
+    $t2 = Cmd "pawsleave"
+    if (-not (WaitLine $t2 'paws left the chat' 5000)) { VoidErr "firstcards: Paws did not leave" }
     Start-Sleep -Seconds 1
-    $t = Cmd "press:tray"
-    Check ([bool](WaitLine $t 'box session ends' 3000)) "firstcards: the box is closed"
-    Check (WaitShown $BUBBLE $true 30000) "firstcards: a card comes after the box is closed"
+    $t2 = Cmd "press:tray"
+    Check ([bool](WaitLine $t2 'box session ends' 3000)) "firstcards: the box is closed"
+    Check (@(LinesAfter $t '^panel open ' | Where-Object { $_.ms -lt $t2 }).Count -eq 0) "firstcards: no card opens during the box session"
+    Check ([bool](WaitLine $t2 '^panel open (tour|consent)$' 30000)) "firstcards: a deferred card opens after the close"
   }
 
   if ($list -contains "dblclick") {

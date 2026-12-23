@@ -280,3 +280,45 @@ test("a kept day is not chatter: with the box in use Peak says it there, once; d
   await plain.tick();
   assert.deepEqual(plain.got, { bubble: ["today Mum"], box: [], done: 1 });
 });
+
+test("Codex on #29: the first-run tour stays due when Quiet or another card stops it, and opens later; it is not opened again once done", () => {
+  for (const stop of [{ quiet: true }, { panel: "chat" }]) {
+    const c = cards({ boxStays: true });
+    c.api.tourByItself();
+    c.env.boxStays = false;
+    Object.assign(c.env, stop);
+    c.advance(5 * 60_000);
+    assert.notEqual(c.env.panel, "tour");
+    Object.assign(c.env, { quiet: false, panel: null });
+    c.advance(20_000);
+    assert.equal(c.env.panel, "tour");
+  }
+  const done = cards({ quiet: true });
+  done.api.tourByItself();
+  (done.env.data as { tour: { done: boolean } }).tour.done = true; // taken from Settings
+  done.env.quiet = false;
+  done.advance(5 * 60_000);
+  assert.equal(done.env.panel, null);
+});
+
+test("Codex on #29: an invitation during the autostart read: the start-with-Windows question is neither opened nor counted", async () => {
+  const a = PAGE.indexOf("  async function fireProactive(");
+  const code = stripTypeScriptTypes(PAGE.split("\n").find((l) => l.startsWith("  const mayOpenByItself = "))! + "\n" + PAGE.slice(a, PAGE.indexOf("\n  }\n", a) + 4));
+  const got: string[] = [];
+  let answer: (v: boolean) => void = () => {};
+  const env: Record<string, unknown> = {
+    proactiveTimer: 0, invitation: null, boxStays: false, pawsOutNow: false, pawsMode: "chat", entries: { busy: () => false },
+    invoke: (cmd: string) => (cmd === "autostart_get" ? new Promise<boolean>((r) => { answer = r; }) : Promise.resolve(false)),
+    probeFocus: async () => ({ speakAllowed: true }), quiet: false, away: false, isNight: () => false, pose: "idle", isDozing: () => false, panel: null, bubbleOn: false,
+    mayChatter: () => true, mode: "", data: { firstSeen: 0, said: {} }, DAY_MS: 1, MIN: 60_000, FOCUS_RETRY_MS: 1, duoOn: true, mem: { days: 9 }, focusOut: { speakAllowed: true },
+    shareNextMark: () => false, shouldAskStartup: () => true, markStartupDone: (d: unknown) => d, scheduleSave: () => {}, scheduleProactive: () => {},
+    recordStartupAsk: (d: unknown) => { got.push("counted"); return d; }, openPanel: (p: string) => got.push(`open ${p}`), setTimeout: () => got.push("later"),
+  };
+  const api = new Function("env", `with (env) { ${code}; return { fireProactive }; }`)(env);
+  const run = api.fireProactive();
+  await tick();
+  env.invitation = {};
+  answer(false);
+  await run;
+  assert.deepEqual(got, ["later"]);
+});
