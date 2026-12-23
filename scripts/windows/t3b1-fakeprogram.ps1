@@ -82,7 +82,7 @@ function Press([string]$p) {
     "ShowPeak" { if ($Fault -ne "noshow") { PeakShow $true } }
     "TogglePeak" { PeakShow (-not $pv) }
     "FocusBox" { $box.Show(); SetFront (Hwnd $box) }
-    "BoxTray" { if (-not (Test-Path (Join-Path $Data "pet.json"))) { Later 2000 { if ($Fault -ne "othercard") { Log "panel open tour" }; (BubbleWin).Show() } }; $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "box session ends"; Log "visit ended with the chat: paws is no longer a member" }
+    "BoxTray" { if ($Fault -eq "earlycard") { Log "panel open tour" } elseif (-not (Test-Path (Join-Path $Data "pet.json"))) { Later 2000 { if ($Fault -ne "othercard") { Log "panel open tour" }; (BubbleWin).Show() } }; $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "box session ends"; Log "visit ended with the chat: paws is no longer a member" }
   }
 }
 

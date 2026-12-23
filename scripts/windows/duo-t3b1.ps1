@@ -487,9 +487,14 @@ try {
     if (-not (WaitLine $t2 'paws left the chat' 5000)) { VoidErr "firstcards: Paws did not leave" }
     Start-Sleep -Seconds 1
     $t2 = Cmd "press:tray"
-    Check ([bool](WaitLine $t2 'box session ends' 3000)) "firstcards: the box is closed"
-    Check (@(LinesAfter $t '^panel open ' | Where-Object { $_.ms -lt $t2 }).Count -eq 0) "firstcards: no card opens during the box session"
-    Check ([bool](WaitLine $t2 '^panel open (tour|consent)$' 30000)) "firstcards: a deferred card opens after the close"
+    # the interval of the box session ends at the program's own line, not at the command's time; on equal times the log's order decides
+    if (-not (WaitLine $t2 '^box session ends$' 3000)) { VoidErr "firstcards: no 'box session ends' line: the box session's interval cannot be told" }
+    $since = @(LinesAfter $t '.')
+    $end = 0; while ($end -lt $since.Count -and $since[$end].t -ne "box session ends") { $end++ }
+    Check (@($since | Select-Object -First $end | Where-Object { $_.t -match '^panel open ' }).Count -eq 0) "firstcards: no card opens during the box session"
+    $until = (Get-Date).AddSeconds(30); $after = $false
+    while (-not $after -and (Get-Date) -lt $until) { $after = [bool](@(LinesAfter $t '.' | Select-Object -Skip ($end + 1) | Where-Object { $_.t -match '^panel open (tour|consent)$' }).Count); if (-not $after) { Start-Sleep -Milliseconds 200 } }
+    Check $after "firstcards: a deferred card opens after the close"
   }
 
   if ($list -contains "dblclick") {

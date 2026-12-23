@@ -1231,7 +1231,7 @@ pub fn paws_in(app: &AppHandle) -> bool { chat_member() && app.try_state::<Duo>(
 pub fn duo_box_drop(app: AppHandle) {
     if !chat_member() || paws_in(&app) { return; }
     box_session(&app, false);
-    if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box(&w); }
+    if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box(&w, next_close_gen()); }
 }
 
 /// A single click on the tray (with the flag): after the wait, if no second click came, the box is shown or hidden.
@@ -1306,7 +1306,7 @@ fn box_lost(app: &AppHandle) {
 pub fn chatbox_lost(app: AppHandle) {
     if !enabled() { return; }
     box_lost(&app);
-    if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box(&w); emit_fade(&app, 1000); }
+    if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box(&w, next_close_gen()); emit_fade(&app, 1000); }
 }
 
 /// The box as the ambient log: transparent to the mouse, no focus, shown without taking the keyboard from the program that has it.
@@ -1315,9 +1315,14 @@ fn emit_fade(app: &AppHandle, permille: u64) {
     if BOX_FADE_PERMILLE.swap(permille, Ordering::SeqCst) != permille { let _ = app.emit_to(BOX_LABEL, "chatbox-fade", permille as f64 / 1000.0); }
 }
 
-fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
-    if chat_member() { box_session(app, true); }
+/// The box is wanted now: a close still fading or waiting is judged against this, and the session is open.
+fn keep_box(app: &AppHandle) {
     cancel_box_hide(app);
+    if chat_member() { box_session(app, true); }
+}
+
+fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
+    keep_box(app);
     fade_reset(); emit_fade(app, 1000);
     let (x, y) = box_position(app);
     let _ = win.set_position(PhysicalPosition::new(x, y));
@@ -1331,8 +1336,7 @@ fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
 
 /// Engaged: solid, takes clicks and the keyboard (the tray, the shortcut and a double click on a pet open it).
 fn show_box(app: &AppHandle, win: &tauri::WebviewWindow) {
-    if chat_member() { box_session(app, true); }
-    cancel_box_hide(app);
+    keep_box(app);
     fade_reset(); emit_fade(app, 1000);
     let (x, y) = box_position(app);
     let _ = win.set_position(PhysicalPosition::new(x, y));
@@ -1418,16 +1422,17 @@ fn take_foreground(win: &tauri::WebviewWindow) {
 /// `armed` also takes, right before the effect: so an effect never lands for an entry that ended, and a close cannot be undone by a worker still running.
 /// The page's commands that change it (`duo_entry_gen`, `_arm`, `_disarm`) are async, so they wait for the lock off the main thread (a worker inside its effect
 /// needs the main thread for its window calls); an explicit close on the main thread marks the end at once without the lock and its hide waits for the lock.
-pub struct EntryGate { lock: Mutex<()>, g: AtomicU64, armed: AtomicU64, effects: AtomicU64 }
+pub struct EntryGate { lock: Mutex<()>, g: AtomicU64, armed: AtomicU64, effects: AtomicU64, high: AtomicU64 }
 impl EntryGate {
-    pub const fn new() -> Self { Self { lock: Mutex::new(()), g: AtomicU64::new(0), armed: AtomicU64::new(0), effects: AtomicU64::new(0) } }
+    pub const fn new() -> Self { Self { lock: Mutex::new(()), g: AtomicU64::new(0), armed: AtomicU64::new(0), effects: AtomicU64::new(0), high: AtomicU64::new(0) } }
     pub fn current(&self) -> u64 { self.g.load(Ordering::SeqCst) }
-    /// How many effects have been done (a close compares it before and after waiting for the lock).
+    /// How many effects have been done (the gate's tests).
+    #[cfg(test)]
     pub fn effects(&self) -> u64 { self.effects.load(Ordering::SeqCst) }
     /// The page's entry in progress, or 0 (which also disarms); returns once no worker is inside its effect.
     pub fn set(&self, g: u64) { let _l = self.lock.lock().unwrap(); self.set_now(g); }
     /// The same at once, without waiting (an explicit close on the main thread): a worker that checks after this is refused.
-    pub fn set_now(&self, g: u64) { self.g.store(g, Ordering::SeqCst); if g == 0 { self.armed.store(0, Ordering::SeqCst); } }
+    pub fn set_now(&self, g: u64) { if g != 0 && self.g.load(Ordering::SeqCst) != g { self.high.fetch_add(1, Ordering::SeqCst); } self.g.store(g, Ordering::SeqCst); if g == 0 { self.armed.store(0, Ordering::SeqCst); } }
     /// Entry `g` is over: forgotten only if it is still the current one.
     pub fn end_if(&self, g: u64) { let _l = self.lock.lock().unwrap(); if self.g.load(Ordering::SeqCst) == g { self.set_now(0); } }
     /// Waits until no worker is inside its effect.
@@ -1438,11 +1443,20 @@ impl EntryGate {
     pub fn guarded(&self, g: u64, need_armed: bool, effect: impl FnOnce()) -> bool {
         let _l = self.lock.lock().unwrap();
         let ok = g != 0 && self.g.load(Ordering::SeqCst) == g && (!need_armed || self.armed.load(Ordering::SeqCst) == g);
-        if ok { effect(); self.effects.fetch_add(1, Ordering::SeqCst); }
+        if ok { EFFECT_ENTRY.with(|e| e.set(self.highest())); effect(); EFFECT_ENTRY.with(|e| e.set(0)); self.effects.fetch_add(1, Ordering::SeqCst); }
         ok
     }
 }
 static ENTRY: EntryGate = EntryGate::new();
+impl EntryGate {
+    /// The number of the newest entry named to this gate, counted here (the page's own numbers start again when it is loaded again): a close made now cancels it
+    /// and every older one.
+    pub fn highest(&self) -> u64 { self.high.load(Ordering::SeqCst) }
+}
+thread_local! {
+    /// The entry whose effect this thread is inside (0: none), so that a showing of the box knows who made it.
+    static EFFECT_ENTRY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
 /// The focus worker's report (T2a): the gate's eligibility AND the result of the effect itself. False with the reason when the entry was not eligible (ended,
 /// Quiet, a composition) or when the effect ran and failed; true only when it ran and succeeded.
@@ -1464,7 +1478,7 @@ fn entry_focus_effect(app: &AppHandle) -> Result<(), String> {
         Some(w) => w,
         None => { make_box(app, true); app.get_webview_window(BOX_LABEL).ok_or_else(|| "the box window could not be made".to_string())? }
     };
-    if !(win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win)) { show_box(app, &win); }
+    if !(win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win)) { show_box(app, &win); } else { keep_box(app); }
     for _ in 0..50 {
         if win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win) { return Ok(()); }
         std::thread::sleep(Duration::from_millis(20));
@@ -1497,7 +1511,8 @@ pub fn duo_entry_show(app: AppHandle, g: u64) {
     if !enabled() { return; }
     std::thread::spawn(move || {
         let done = ENTRY.guarded(g, false, || match app.get_webview_window(BOX_LABEL) {
-            Some(win) => { fade_reset(); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) { show_ambient(&app, &win); } }
+            // also for a box still on the screen as the faded log or in a close's fade: a new entry's showing has to be known to the close
+            Some(win) => { fade_reset(); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) || !BOX_ENGAGED.load(Ordering::SeqCst) { show_ambient(&app, &win); } else { keep_box(&app); } }
             None => make_box(&app, false),
         });
         if !done { log(&app, &format!("entry g={g}: the box is not shown, the entry ended")); }
@@ -1534,7 +1549,7 @@ pub fn chatbox_open(app: &AppHandle) {
 }
 fn open_box_now(app: &AppHandle) {
     match app.get_webview_window(BOX_LABEL) {
-        Some(win) => { if !(win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win)) { show_box(app, &win); } }
+        Some(win) => { if !(win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win)) { show_box(app, &win); } else { keep_box(app); } }
         None => make_box(app, true),
     }
 }
@@ -1610,6 +1625,7 @@ fn box_toggle(app: &AppHandle, tray: bool) {
 /// The pointer rests on the reading log: the same window starts to take clicks and keys (the scroll, the field) without taking the keyboard from the program
 /// in front; a click in the field then gives it the focus. No move, no `set_focus`.
 fn hover_engage(app: &AppHandle, win: &tauri::WebviewWindow) {
+    if BOX_CLOSING.load(Ordering::SeqCst) { return; }
     log(app, "hover_engage");
     BOX_ENGAGED.store(true, Ordering::SeqCst);
     let _ = win.set_focusable(true);
@@ -1725,11 +1741,14 @@ pub fn chatbox_state(empty: bool, content: bool) {
 /// The box goes after a fade (ADR-0159: a window never vanishes on the spot): the page fades (its own 0.3 s transition), then the window is hidden, unless
 /// it was shown again meanwhile. It stops taking clicks and keys at once.
 static HIDE_GEN: AtomicU64 = AtomicU64::new(0);
+static BOX_CLOSING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
 struct BoxComposition {
     active: bool,
-    pending_hide: Option<(u64, u64)>,
+    pending_hide: Option<(u64, u64)>, // a close waiting for the composition: (its hide generation, the newest entry it cancelled)
+    shown_by_entry: u64,  // the entry that made the latest showing of an entry (0: none yet)
+    shown_otherwise: u64, // the generation of the latest showing that no entry made: the person's, a message's, a blur's
 }
 
 impl BoxComposition {
@@ -1740,9 +1759,23 @@ impl BoxComposition {
         self.pending_hide = None;
     }
 
-    fn defer_hide(&mut self, generation: u64, effects_before: u64) -> bool {
+    /// The box is shown with generation `g` by entry `entry` (0: not by an entry). A close waiting for the composition is dropped, unless the showing is the late
+    /// effect of an entry that close cancelled.
+    fn showing(&mut self, g: u64, entry: u64) {
+        if entry == 0 { self.shown_otherwise = g; } else { self.shown_by_entry = entry; }
+        if !matches!(self.pending_hide, Some((_, cancelled)) if entry != 0 && entry <= cancelled) { self.cancel_hide(); }
+    }
+
+    /// Whether the close (`close_g`, `cancelled`) may still hide the box now that the generation is `current`; the generation the hide is then for. Nothing shown
+    /// since: yes. Shown only by late effects of the entries it cancelled: yes, the close wins. Anything else shown it: no, the new showing stays.
+    fn may_hide(&self, close_g: u64, current: u64, cancelled: u64) -> Option<u64> {
+        let only_cancelled = self.shown_otherwise <= close_g && self.shown_by_entry != 0 && self.shown_by_entry <= cancelled;
+        (current == close_g || only_cancelled).then_some(current)
+    }
+
+    fn defer_hide(&mut self, generation: u64, cancelled: u64) -> bool {
         if !self.active { return false; }
-        self.pending_hide = Some((generation, effects_before));
+        self.pending_hide = Some((generation, cancelled));
         true
     }
 
@@ -1751,7 +1784,7 @@ impl BoxComposition {
     fn on_blur(&mut self) -> CompositionEnd {
         let was_active = std::mem::take(&mut self.active);
         match self.pending_hide.take() {
-            Some((generation, effects_before)) => CompositionEnd::Close(generation, effects_before),
+            Some((generation, cancelled)) => CompositionEnd::Close(generation, cancelled),
             None if was_active => CompositionEnd::Settled,
             None => CompositionEnd::Idle,
         }
@@ -1815,6 +1848,58 @@ mod box_composition_tests {
         assert_eq!(state.on_blur(), CompositionEnd::Idle);
     }
 
+    /// Codex on #29: one close keeps its identity (generation 5, entries up to 3 cancelled) to the final hide; decided by the order of what showed the box.
+    #[test]
+    fn a_close_wins_over_the_cancelled_entrys_late_effect_and_loses_to_any_later_showing() {
+        let judge = |shown: &[(u64, u64)]| {
+            let mut state = BoxComposition::default();
+            state.showing(3, 3); // the entry that had shown the box before the close
+            let mut current = 5;
+            for &(g, entry) in shown { state.showing(g, entry); current = g; }
+            state.may_hide(5, current, 3)
+        };
+        assert_eq!(judge(&[]), Some(5), "nothing since");
+        assert_eq!(judge(&[(6, 3)]), Some(6), "the cancelled entry's late show or focus");
+        assert_eq!(judge(&[(6, 4)]), None, "a new entry");
+        assert_eq!(judge(&[(6, 0)]), None, "a reopening");
+        assert_eq!(judge(&[(6, 0), (7, 3)]), None, "a reopening, then the late effect");
+        assert_eq!(judge(&[(6, 3), (7, 4)]), None, "the late effect, then a new entry");
+        assert_eq!(judge(&[(6, 3), (7, 0)]), None, "the late effect, then a reopening");
+    }
+
+    #[test]
+    fn a_waiting_close_and_the_composition_survive_or_not_by_who_showed_the_box() {
+        let mut late = BoxComposition::default();
+        late.begin();
+        assert!(late.defer_hide(5, 3));
+        late.showing(6, 3);
+        assert_eq!(late.on_blur(), CompositionEnd::Close(5, 3), "the cancelled entry's effect does not drop the close");
+        for newer in [4, 0] {
+            let mut state = BoxComposition::default();
+            state.begin();
+            assert!(state.defer_hide(5, 3));
+            state.showing(6, newer);
+            assert!(state.blocks_leave(), "the newer showing's composition stays");
+            assert_eq!(state.may_hide(5, 6, 3), None, "so no hide and no reset for the old close");
+            assert_eq!(state.on_blur(), CompositionEnd::Settled);
+        }
+    }
+
+    #[test]
+    fn a_showing_knows_the_entry_that_made_it_and_a_close_cancels_every_entry_named_so_far() {
+        let gate = super::EntryGate::new();
+        gate.set(7);
+        gate.set(8);
+        gate.set(8);
+        let mut inside = 0;
+        assert!(gate.guarded(8, false, || inside = super::EFFECT_ENTRY.with(|e| e.get())));
+        assert_eq!((inside, super::EFFECT_ENTRY.with(|e| e.get())), (2, 0));
+        gate.set_now(0);
+        assert_eq!(gate.highest(), 2);
+        gate.set(1); // the page loaded again: its numbers start over, this entry is still a new one
+        assert!(gate.highest() > 2);
+    }
+
     #[test]
     fn native_close_fit_blur_and_reopen_use_the_composition_guards() {
         let src = include_str!("duo.rs");
@@ -1823,8 +1908,9 @@ mod box_composition_tests {
             let start = &src[declaration..];
             &start[..start.find("\n}").unwrap()]
         };
-        assert!(body("fn hide_box_soft(").contains("composition.defer_hide(g, effects_before)"));
+        assert!(body("fn hide_box_soft(").contains("composition.defer_hide(g, cancelled)"));
         assert!(body("fn hide_box_soft(").contains("if !deferred { start_box_hide("));
+        assert!(body("fn start_box_hide(").contains("run_on_main_thread(") && body("fn finish_close(").contains("close_takes_effect(app, close_g, cancelled, true)"));
         assert!(body("fn chatbox_fit(").contains(".blocks_fit() { return; }"));
         assert!(body("fn leave_engaged(").contains(".blocks_leave() { return; }"));
         assert!(body("fn make_box(").contains("finish_box_composition(&app2, &w) { return; }"));
@@ -1832,32 +1918,60 @@ mod box_composition_tests {
         assert!(body("fn box_lost(").contains("reset_box_composition();"));
         assert!(body("fn hide_box_soft(").contains("end_box_session(app);"));
         assert!(!body("fn start_box_hide(").contains("end_box_session("));
-        assert!(body("fn show_box(").contains("cancel_box_hide(app);"));
-        assert!(body("fn show_ambient(").contains("cancel_box_hide(app);"));
-        assert!(body("fn cancel_box_hide(").contains("composition.cancel_hide();"));
-        assert!(body("fn hide_box(").contains("reset_box_page(") && !body("fn finish_box_composition(").contains("chatbox-reset"));
-        let hide = body("fn start_box_hide(");
-        assert!(hide.find("!= g { return; }").unwrap() < hide.find("reset_box_page(app, g)").unwrap(), "no reset for a close a reopening has beaten");
-        assert!(body("fn reset_box_page(").contains("HIDE_GEN.load(Ordering::SeqCst) == g && LAST.swap(g"));
+        assert!(body("fn show_box(").contains("keep_box(app);") && body("fn keep_box(").contains("cancel_box_hide(app);"));
+        assert!(body("fn show_ambient(").contains("keep_box(app);"));
+        assert!(body("fn cancel_box_hide(").contains("composition.showing(g, EFFECT_ENTRY"));
+        assert!(body("fn hide_box(").contains("reset_box_page(win.app_handle(), g)") && !body("fn hide_box(").contains("HIDE_GEN"));
+        assert!(!body("fn finish_box_composition(").contains("chatbox-reset"));
+        assert!(!body("fn start_box_hide(").contains("effects()"));
         assert!(body("fn cancel_box_hide(").contains("\"chatbox-shown\", g"));
     }
 }
 
-static BOX_COMPOSITION: Mutex<BoxComposition> = Mutex::new(BoxComposition { active: false, pending_hide: None });
+static BOX_COMPOSITION: Mutex<BoxComposition> = Mutex::new(BoxComposition { active: false, pending_hide: None, shown_by_entry: 0, shown_otherwise: 0 });
 
 fn cancel_box_hide(app: &AppHandle) {
     let mut composition = BOX_COMPOSITION.lock().unwrap();
     let g = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    composition.cancel_hide();
+    composition.showing(g, EFFECT_ENTRY.with(|e| e.get()));
+    BOX_CLOSING.store(false, Ordering::SeqCst);
     let _ = app.emit_to(BOX_LABEL, "chatbox-shown", g); // the box's generation: a reset of an earlier close is ignored by the page
 }
 
-/// The box page drops a composition the typing program never ended, only for a close that takes effect: once per generation, and not when a reopening has won.
-/// Under the composition's lock, so that a reopening is either wholly before (nothing sent) or wholly after (its newer generation follows).
+/// Judge a close against what has shown the box since, and if it still holds, reset the box's page for it: both under the composition's lock, so that a showing is
+/// either wholly before (the close is judged against it) or wholly after (its newer generation follows the reset). The reset goes once per generation.
+/// `last`: the end of the fade, where the native composition, the engagement and the session are given up under the same lock.
+fn close_takes_effect(app: &AppHandle, close_g: u64, cancelled: u64, last: bool) -> Option<u64> {
+    let mut composition = BOX_COMPOSITION.lock().unwrap();
+    let g = composition.may_hide(close_g, HIDE_GEN.load(Ordering::SeqCst), cancelled)?;
+    reset_box_page(app, g);
+    BOX_CLOSING.store(!last, Ordering::SeqCst);
+    if last {
+        if composition.on_blur() != CompositionEnd::Idle { let _ = app.emit_to("main", "chatbox-composing", false); }
+        BOX_ENGAGED.store(false, Ordering::SeqCst);
+        if g != close_g && chat_member() { box_session(app, false); } // the late effect of a cancelled entry had opened it again
+    }
+    Some(g)
+}
+
+/// The end of a close's fade. Runs on the main thread: a showing from another thread either was recorded before the judgement (refused) or its window calls
+/// wait for this and land after the hide.
+fn finish_close(app: &AppHandle, win: &tauri::WebviewWindow, close_g: u64, cancelled: u64) {
+    if close_takes_effect(app, close_g, cancelled, true).is_none() { return; } // shown again during the fade
+    hide_window_of_box(win);
+    emit_fade(app, 1000); // ready to be seen whole the next time it shows
+}
+
+/// The box page drops a composition the typing program never ended. `g` is the caller's own generation, never read here.
 fn reset_box_page(app: &AppHandle, g: u64) {
     static LAST: AtomicU64 = AtomicU64::new(u64::MAX);
+    if LAST.swap(g, Ordering::SeqCst) != g { let _ = app.emit_to(BOX_LABEL, "chatbox-reset", g); }
+}
+
+/// The generation of a hide made at once (a completed fade, a dropped or lost box): a close of its own.
+fn next_close_gen() -> u64 {
     let _composition = BOX_COMPOSITION.lock().unwrap();
-    if HIDE_GEN.load(Ordering::SeqCst) == g && LAST.swap(g, Ordering::SeqCst) != g { let _ = app.emit_to(BOX_LABEL, "chatbox-reset", g); }
+    HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1
 }
 
 fn reset_box_composition() {
@@ -1869,8 +1983,8 @@ fn reset_box_composition() {
 fn finish_box_composition(app: &AppHandle, win: &tauri::WebviewWindow) -> bool {
     let end = BOX_COMPOSITION.lock().unwrap().on_blur();
     if end != CompositionEnd::Idle { let _ = app.emit_to("main", "chatbox-composing", false); }
-    if let CompositionEnd::Close(generation, effects_before) = end {
-        start_box_hide(app, win, generation, effects_before);
+    if let CompositionEnd::Close(generation, cancelled) = end {
+        start_box_hide(app, win, generation, cancelled);
         return true;
     }
     false
@@ -1891,23 +2005,22 @@ pub fn chatbox_composition(app: AppHandle, window: tauri::WebviewWindow, active:
 
 fn hide_box_soft(app: &AppHandle, win: &tauri::WebviewWindow) {
     // an explicit close ends the native side of an entry at once (no worker checks in after this); a worker already inside its show or focus finishes, and the
-    // hide below waits for it and then hides even if that worker's show called the fade off: the close wins
-    let effects_before = ENTRY.effects();
+    // hide below waits for it and then hides even if that worker's show called the fade off: the close wins. A later entry or reopening is not undone.
+    let cancelled = ENTRY.highest();
     fade_reset(); // a completed fade still asked about is void: the close is the end (row 30b: no second end)
     ENTRY.set_now(0);
     let _ = app.emit_to("main", "chatbox-closed", ()); // T2a (note 3): an explicit close ends an entry in progress at this instant, even while the box still fades
     let (g, deferred) = {
         let mut composition = BOX_COMPOSITION.lock().unwrap();
         let g = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-        (g, chat_member() && composition.defer_hide(g, effects_before))
+        (g, chat_member() && composition.defer_hide(g, cancelled))
     };
-    if !deferred { start_box_hide(app, win, g, effects_before); }
+    if !deferred { start_box_hide(app, win, g, cancelled); }
     end_box_session(app); // ADR-0200: close the session immediately, including during composition
 }
 
-fn start_box_hide(app: &AppHandle, win: &tauri::WebviewWindow, g: u64, effects_before: u64) {
-    if HIDE_GEN.load(Ordering::SeqCst) != g { return; }
-    reset_box_page(app, g); // the close takes effect from here (the box fades), also one decided by a blur with no end of the composition
+fn start_box_hide(app: &AppHandle, win: &tauri::WebviewWindow, g: u64, cancelled: u64) {
+    if close_takes_effect(app, g, cancelled, false).is_none() { return; } // from here the box fades, also for a close decided by a blur with no end of the composition
     BOX_ENGAGED.store(false, Ordering::SeqCst);
     let _ = win.set_ignore_cursor_events(true);
     emit_fade(app, 0);
@@ -1915,20 +2028,23 @@ fn start_box_hide(app: &AppHandle, win: &tauri::WebviewWindow, g: u64, effects_b
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(320));
         ENTRY.wait_idle();
-        let raced = ENTRY.effects() != effects_before; // an entry's worker showed it during the close
-        if HIDE_GEN.load(Ordering::SeqCst) != g && !raced { return; } // shown again during the fade
-        hide_box(&win);
-        emit_fade(&app, 1000); // ready to be seen whole the next time it shows
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || finish_close(&a, &win, g, cancelled));
     });
 }
 
-fn hide_box(win: &tauri::WebviewWindow) {
+fn hide_box(win: &tauri::WebviewWindow, g: u64) {
     if chat_member() {
         let end = BOX_COMPOSITION.lock().unwrap().on_blur();
         if end != CompositionEnd::Idle { let _ = win.app_handle().emit_to("main", "chatbox-composing", false); }
     }
     BOX_ENGAGED.store(false, Ordering::SeqCst);
-    reset_box_page(win.app_handle(), HIDE_GEN.load(Ordering::SeqCst)); // a real hide: the page drops a composition left open
+    reset_box_page(win.app_handle(), g); // a real hide: the page drops a composition left open
+    hide_window_of_box(win);
+}
+
+/// The system's part of a hide, and the keyboard back to where it was.
+fn hide_window_of_box(win: &tauri::WebviewWindow) {
     let had_keyboard = has_keyboard(win);
     crate::platform::hide_window(win); // the system call: the ambient box is shown by one too (ADR-0158, the same trap as Peak's window)
     // the keyboard goes back to the program the person was in. Left alone, a hidden box could stay the foreground window: the keys typed next went nowhere,
@@ -2113,7 +2229,7 @@ pub fn chatbox_end(app: AppHandle, round: u64) {
     ENTRY.set_now(0);
     let _ = app.emit_to("main", "chatbox-closed", ());
     end_box_session(&app);
-    hide_box(&win);
+    hide_box(&win, next_close_gen());
     emit_fade(&app, 1000);
     log(&app, &format!("box faded away (completion {round})"));
 }

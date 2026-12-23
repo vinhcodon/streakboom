@@ -56,6 +56,7 @@ Case "scale-invalid" 2 @("VOID\s+scale: neither the display scale \(reference DP
 Case "scale-workthendpi" 0 @("INFO\s+scale: first change seen \(work\)", "INFO\s+scale: settled \(dpi route; first change seen: work", "PASS\s+scale: the box follows the new DPI") @("-IdleFile", $idle, "-Fault", "scale-workthendpi", "-Cases", "scale")
 Case "tourcard" 1 @("FAIL\s+firstcards: no card opens during the box session") @("-IdleFile", $idle, "-Fault", "tourcard", "-Cases", "firstcards")
 Case "othercard" 1 @("FAIL\s+firstcards: a deferred card opens after the close") @("-IdleFile", $idle, "-Fault", "othercard", "-Cases", "firstcards")
+Case "earlycard" 1 @("FAIL\s+firstcards: no card opens during the box session", "FAIL\s+firstcards: a deferred card opens after the close") @("-IdleFile", $idle, "-Fault", "earlycard", "-Cases", "firstcards")
 Case "firstcards" 0 @("PASS\s+firstcards: no card opens during the box session", "PASS\s+firstcards: a deferred card opens after the close") @("-IdleFile", $idle, "-Cases", "firstcards")
 Case "quick" 0 @("PASS\s+quick: both refused texts are back in the field, in order, once", "PASS\s+quick: only the later refused text comes back", "PASS\s+quick: two sends in all, no duplicate") @("-IdleFile", $idle, "-Cases", "quick")
 Case "lostgive" 1 @("FAIL\s+quick: both refused texts are back in the field") @("-IdleFile", $idle, "-Fault", "lostgive", "-Cases", "quick")
