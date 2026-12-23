@@ -271,11 +271,14 @@ function KeysTo([IntPtr]$allowed, [string]$what, [string]$dryWord, [uint16[]]$vk
   if ($Dry) { DryKey $dryWord } else { SendChord $vks }
   Note "INFO" "keys: $what"; return $true
 }
-function EditOf([IntPtr]$h) { $root = [System.Windows.Automation.AutomationElement]::FromHandle($h); $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))) }
+# FromHandle can fail for a moment while a window is being made or has just gone ("Unrecognized error", seen once in a dry run): the lookup is tried three times;
+# a lookup that keeps failing is still the script error it was (a VOID), never a pass.
+function UiaRoot([IntPtr]$h) { for ($i = 1; ; $i++) { try { return [System.Windows.Automation.AutomationElement]::FromHandle($h) } catch { if ($i -ge 3) { throw }; Note "INFO" "UI Automation lookup failed, trying again ($i of 3)"; Start-Sleep -Milliseconds 300 } } }
+function EditOf([IntPtr]$h) { $root = UiaRoot $h; $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))) }
 function FieldText([IntPtr]$h) { $e = EditOf $h; if (-not $e) { VoidErr "the bubble's field could not be read" }; $vp = $null; if (-not $e.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) { VoidErr "the bubble's field has no value to read" }; $vp.Current.Value }
 function BubbleText([IntPtr]$h) {
   if ($Dry) { $p = Join-Path $Data "dry-bubble-text.txt"; if (Test-Path $p) { return "$(Get-Content $p -Raw)" }; return "" }
-  $all = [System.Windows.Automation.AutomationElement]::FromHandle($h).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)))
+  $all = (UiaRoot $h).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)))
   ($all | ForEach-Object { $_.Current.Name }) -join " "
 }
 # the reply words showing in the bubble (the canned long reply is w01..w45), read from the text elements; the hidden copy that keeps the bubble's size is not in the tree
