@@ -164,15 +164,24 @@ function WriteCmd([string]$f, [string]$command) {
   $end = (Get-Date).AddMilliseconds(2000)
   while ($true) { try { [System.IO.File]::WriteAllText($f, $command, [System.Text.Encoding]::ASCII); return } catch [System.UnauthorizedAccessException], [System.IO.IOException] { if ((Get-Date) -gt $end) { throw }; Start-Sleep -Milliseconds 40 } }
 }
+# whether the command file is still there: Test-Path under Stop throws "Access is denied" when it meets the file while the program is deleting it (C3's perf-run,
+# 83c2aa8). Only that refusal and an IOException are retried, for up to 2 s; one that lasts longer stays an error that names the file.
+function Test-CmdFile([string]$f) {
+  $end = (Get-Date).AddMilliseconds(2000)
+  while ($true) {
+    try { return (Test-Path -LiteralPath $f) }
+    catch [System.UnauthorizedAccessException], [System.IO.IOException] { if ((Get-Date) -gt $end) { throw "the command file $f refused access for more than 2 s: $($_.Exception.Message)" }; Start-Sleep -Milliseconds 30 }
+  }
+}
 function Cmd([string]$command) {
   $f = Join-Path $Data "duo-cmd.txt"; $sent = NowMs
   WriteCmd $f $command
-  $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }
-  if (Test-Path $f) { VoidErr "the program did not read the command '$command' within 3 s" }
+  $end = (Get-Date).AddMilliseconds(3000); while ((Test-CmdFile $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }
+  if (Test-CmdFile $f) { VoidErr "the program did not read the command '$command' within 3 s" }
   Note "INFO" "sent $command"; return $sent
 }
 function CmdNoWait([string]$command) { WriteCmd (Join-Path $Data "duo-cmd.txt") $command }
-function CmdConsumed { $f = Join-Path $Data "duo-cmd.txt"; $end = (Get-Date).AddMilliseconds(3000); while ((Test-Path $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }; -not (Test-Path $f) }
+function CmdConsumed { $f = Join-Path $Data "duo-cmd.txt"; $end = (Get-Date).AddMilliseconds(3000); while ((Test-CmdFile $f) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 30 }; -not (Test-CmdFile $f) }
 function Lines { @(Get-Content (Join-Path $Data "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { if ($_ -match '^(\d{13}) (.*)$') { $ms = [long]$matches[1]; if ($ms -ge $runStart) { [pscustomobject]@{ ms = $ms; t = $matches[2] } } } }) }
 function LinesAfter([long]$after, [string]$pattern) { @(Lines | Where-Object { $_.ms -ge $after -and $_.t -match $pattern }) }
 function WaitLine([long]$after, [string]$pattern, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { $l = @(LinesAfter $after $pattern) | Select-Object -First 1; if ($l) { return $l }; Start-Sleep -Milliseconds 100 }; $null }
