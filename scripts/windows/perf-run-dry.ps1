@@ -52,6 +52,14 @@ $smp = Import-Csv (Join-Path $f.root "samples.csv")
 Check (@($smp | Where-Object { $_.in_job -eq "0" }).Count -eq 0) "pass: every sampled process of the fake program is in the job"
 Check (@($smp | Select-Object -ExpandProperty job_cpu_s -Unique).Count -gt 2) "pass: the job's CPU counter moves"
 Check ([bool](Select-String -Path (Join-Path $f.root "runner.txt") -Pattern "every hash matches; lock: released" -SimpleMatch)) "pass: runner.txt records the restore and the release"
+# a returning user in every launch (C1, 2026-12-24): the folder as backed up plus the seed as pet.json, before the program starts; its card log is on
+$nl = @($ev | Where-Object { $_.kind -eq "launched" }).Count
+Check ($nl -ge 2 -and @($ev | Where-Object { $_.kind -eq "seeded" -and $_.cmd -like "pet.json <- seed-returning.json sha256=*" }).Count -eq $nl) "pass: each of the $nl launches was seeded with seed-returning.json"
+$order = @($ev | Where-Object { $_.kind -in @("seeded", "launched") } | ForEach-Object { "$($_.launch):$($_.kind)" }) -join " "
+Check ($order -eq ((@($ev | Where-Object { $_.kind -eq "launched" }) | ForEach-Object { "$($_.launch):seeded $($_.launch):launched" }) -join " ")) "pass: each launch is seeded before it starts"
+Check (@($ev | Where-Object { $_.kind -eq "startline" -and $_.cmd -eq '^panel log on$' }).Count -eq $nl) "pass: every launch logged that it logs its cards, within the warm-up"
+$iv = if (Test-Path (Join-Path $f.root "intervals.csv")) { Import-Csv (Join-Path $f.root "intervals.csv") } else { @() }
+Check ($iv.Count -gt 0 -and ($iv[0].PSObject.Properties.Name -contains "card") -and @($iv | Where-Object { $_.card }).Count -eq 0) "pass: intervals.csv has the card column and no interval had a card open"
 
 # 2. VOID: a tray press outside a visit (the program hides Peak and writes no 'visit ended' line): the run stops, the data is restored, the lock released
 $f = Fresh "void"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
@@ -67,6 +75,13 @@ $f = Fresh "noenv"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "
 $bad2 = Join-Path $f.dir "noenv.json"; (Get-Content $bad -Raw) -replace '"env":\{[^}]*\}', '"env":{}' | Set-Content $bad2 -Encoding ascii
 $r = Invoke-Run $f $lease @("$bad2=1")
 Check ($r.code -eq 2 -and (Hashes $f.data) -eq $h0 -and -not (Test-Path $f.lock) -and [bool](Select-String -Path (Join-Path $f.root "runner.txt") -Pattern "did not take 'press:tray'" -SimpleMatch)) "void: a program that does not read its command file (no STREAKBOOM_DUO) stops the run, restored and released"
+
+# 2c. VOID: a build that does not log its cards (the start line never comes): the run stops before the first interval, the data is restored
+$f = Fresh "nocardlog"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
+$bad3 = Join-Path $f.dir "nocardlog.json"; (Get-Content "$sc\baseline-solo.json" -Raw) -replace '"\^panel log on\$"', '"^this line never comes$"' | Set-Content $bad3 -Encoding ascii
+$r = Invoke-Run $f $lease @("$bad3=1")
+$sp3 = Join-Path $f.root "samples.csv"; $noSamples = (-not (Test-Path $sp3)) -or (@(Import-Csv $sp3).Count -eq 0)
+Check ($r.code -eq 2 -and $noSamples -and (Hashes $f.data) -eq $h0 -and -not (Test-Path $f.lock) -and [bool](Select-String -Path (Join-Path $f.root "runner.txt") -Pattern "does not log its cards" -SimpleMatch)) "void: no start line, no interval measured, the data restored, the lock released ($($r.code))"
 
 # 3. refusals before anything is touched: another lease, an expired lease, a plan over 85 minutes, a dry run on an app's data folder, a live run on scratch data
 $f = Fresh "wronglease"; $null = New-LiveLease $f.lock "dry" "#9" "someone else" 60

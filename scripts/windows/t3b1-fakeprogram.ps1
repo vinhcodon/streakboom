@@ -188,4 +188,5 @@ Log "fake program started"
 Log "env DUO=$env:STREAKBOOM_DUO FAKE=$env:STREAKBOOM_DUO_FAKE PAWS=$env:STREAKBOOM_PAWS_CHAT"
 $app = New-Object System.Windows.Application
 $app.ShutdownMode = "OnExplicitShutdown"
+Log "panel log on" # as the pet page logs at its start, so a card can be seen (C3 for T5: its startLine)
 [void]$app.Run()

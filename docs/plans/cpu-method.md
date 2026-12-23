@@ -58,7 +58,7 @@ How a segment is run:
 5. Read the last line of `runner.txt`: programs stopped, the data restored with every hash matching, the lock released. Then read `phases.csv`, `trend.csv` and `latency.csv`, and fill in the template below.
 
 One T5 launch (`t5-duo.json`) has these phases, in order. Sampling is every 1 s, in intervals of 15 s.
-- 30 s warm-up, so the start is not measured.
+- 30 s warm-up, so the start is not measured. The launch starts as a returning user (below), so no first-launch card opens in it.
 - `1_solo_idle`: 4 intervals.
 - `2_visit_idle`: Paws invited by the tray's path (`pawsinvite`, expect `paws joined the chat`), then 10 s and 4 intervals.
 - `3_visit_talk`: 4 intervals, with three canned messages in each.
@@ -82,6 +82,23 @@ A launch is about 13.3 minutes and a baseline launch about 1.8. Why these number
 **No provider is contacted.** Every launch that does not set `STREAKBOOM_DUO_FAKE=1` runs with `STREAKBOOM_TEST_NO_BRAIN=1`. Only a duospike build with C2's guard (`a1868eb` on) honours it; a build without it, main included, would ignore the variable and could call a provider with the stored key. So before a live start, `lib/provider-guard.ps1` reads each build and refuses one that does not carry both `STREAKBOOM_TEST_NO_BRAIN` and `provider blocked: `. After the run, the copied `duo-log.txt` is scanned: a request line (`brain peak provider=` or `brain paws provider=`) makes the run an error (exit 3), and `runner.txt` gives the number of requests and of refusals. Each launch's `STREAKBOOM_*` variables are written to `events.csv` as an `env` event.
 
 **The T4 build.** T5 runs on the T4 build (ADR-0200: `@paws` no longer invites, and the box stays after Paws leaves), so the scenario uses the tray's paths above rather than a typed invitation and a tray press.
+
+**Each launch starts as a returning user; a first launch is not measured** (C1's choice (a), 2026-12-24). The test data folder is empty on the laptop, so a launch from it would be a first install: the tour opens at 4 s and ends itself at about 94 s, and the consent card retries from 12 s every 20 s and opens at about 112 s. The consent card has no timer of its own, so it would stay open through every baseline interval, while the T5 arm's first `pawsinvite` closes it: the arms would differ. Before every launch the runner therefore puts the folder back as it was backed up and writes `scripts/perf/seed-returning.json` as `pet.json`: the tour done, the consent asked twice (the most it is ever asked, so it is not asked again, and it stays unanswered: nobody says yes or no for the person), and updates off. Everything else is the app's own default. `scripts/perf/seed.test.mjs` reads the seed with the app's own load function. The runner writes it only into the checked test folder, after the backup; the folder is restored by hash at the end as before. A launch also no longer sees what the launch before it wrote.
+
+The timed cards and lines, read in the pet page at `claude/t4-integration@29d735d`, and what each does in a segment:
+
+| At | What | In a segment |
+|---|---|---|
+| 1.5 s | the greeting (a line) | in the warm-up |
+| 4 s | the tour (a card) | never: the seed says it is done |
+| 12 s on | the consent card | never: the seed says it was asked twice |
+| 25 s | a shared milestone (a line) | none is reached: the memory is fresh each launch (`chat.1` can be reached after the talk, see the next row) |
+| 40 s on | the per-day consent card | never: only after a yes |
+| 60 s, then every 6 h | the update check, and its card | never: the seed turns updates off, so there is no network call either |
+| 10-15 min, then every 2 min while blocked | the pet's own remark (a line), the "call me" card (the solo pet only, after 3 days), start-with-Windows (a card, after 2 days of use) | the cards never (a fresh memory and a new install); a line can come in a T5 launch (about 15 min) and not in a baseline launch (under 2 min). It is a line, not a card, and is part of what a long visit costs. |
+| on a menu open or a typed chat without a key | the brain card | not expected (the scenario opens no menu), but possible; the log check below catches it |
+
+**An interval with a card open is invalid.** The program logs `panel open <name>` and `panel closed` (`scripts/perf/summarise.mjs`, `cardSpans`). Any interval during which a card was open, even for a moment, is marked invalid in `intervals.csv` with the card's name, and `phases.csv` counts them (`card_intervals`). A program that does not log its cards would make this check prove nothing, so each scenario requires the line `panel log on` during the warm-up (`startLine`); without it the run is VOID before the first interval. The three lines are asked of the duo engineer for the T4 pin; until a build has them, a live T5 run stops at the first warm-up.
 
 **Timing.** In the dry run at full speed (no time scale, the stand-in program), one baseline launch and one T5 launch took 14.2 minutes (849 s, exit 0, 34 of 34 intervals valid). The planner gave 16.1 minutes unpadded and 19 padded, so it overestimates on the stand-in. The real program, with WebView2 and a heavier sampling query, has not been timed.
 

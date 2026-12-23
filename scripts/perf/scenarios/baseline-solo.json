@@ -5,6 +5,8 @@
   "env": {},
   "warmupSec": 30,
   "commandGapSec": 5,
+  "seedPet": "seed-returning.json",
+  "startLine": "^panel log on$",
   "sampleSec": 1,
   "phases": [
     { "name": "0_baseline_idle", "intervals": 4, "intervalSec": 15 }

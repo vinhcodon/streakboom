@@ -2,7 +2,9 @@
 // minutes it takes. Pure functions, tested by plan.test.mjs (CI runs them); the harness (scripts/windows/perf-run.ps1) calls the CLI and only walks
 // the steps, so the order, the repeats and the time budget are decided here, in one place.
 //
-// A scenario: { name, about, env, warmupSec, commandGapSec, sampleSec?, phases: [phase | group] }
+// A scenario: { name, about, env, warmupSec, commandGapSec, sampleSec?, seedPet?, startLine?, phases: [phase | group] }
+//   seedPet: a file in scripts/perf written as pet.json into the test data folder before each launch (T5: seed-returning.json, a returning user).
+//   startLine: a pattern of the program's own log that must appear during the warm-up, or the run is VOID (T5: the build logs its cards).
 //   phase: { name, commands?: [command], settleSec?, intervals, intervalSec, during?: [string] }
 //   group: { group, repeat, phases: [phase] }  (a cycle run `repeat` times in a row: the repeated visits; interval labels are "cycle.interval")
 //   command: "text" or { cmd, expect, timeoutMs? }. `expect` is a pattern of the program's own log (duo-log.txt) that must appear after the
@@ -34,6 +36,8 @@ export function validate(sc) {
   }
   if (!(sc?.warmupSec >= 10)) p.push("warm-up under 10 s");
   if (!(sc?.commandGapSec > 0)) p.push("no commandGapSec");
+  if (sc?.seedPet !== undefined && !(typeof sc.seedPet === "string" && /^[\w-]+\.json$/.test(sc.seedPet))) p.push("seedPet is a file name in scripts/perf, without a folder");
+  if (sc?.startLine !== undefined) { try { if (typeof sc.startLine !== "string" || !sc.startLine) throw 0; new RegExp(sc.startLine); } catch { p.push("startLine is not a pattern"); } }
   if (!Array.isArray(sc?.phases) || !sc.phases.length) { p.push("no phases"); return p; }
   const names = new Set();
   const phase = (ph, where) => {
@@ -112,7 +116,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   const seg = problems.length ? null : segment(blocks);
   if (seg && !seg.fits) problems.push(`the segment takes about ${seg.minutes} min; ADR-0192 allows at most ${SEGMENT_MAX_MIN}: split it`);
-  const out = { problems, segment: seg, blocks: problems.length ? [] : blocks.map((b) => ({ file: b.file, name: b.scenario.name, env: b.scenario.env, warmupSec: b.scenario.warmupSec, commandGapSec: b.scenario.commandGapSec, sampleSec: b.scenario.sampleSec ?? 1, launches: b.launches, steps: steps(b.scenario) })) };
+  const out = { problems, segment: seg, blocks: problems.length ? [] : blocks.map((b) => ({ file: b.file, name: b.scenario.name, env: b.scenario.env, warmupSec: b.scenario.warmupSec, commandGapSec: b.scenario.commandGapSec, sampleSec: b.scenario.sampleSec ?? 1, seedPet: b.scenario.seedPet ?? "", startLine: b.scenario.startLine ?? "", launches: b.launches, steps: steps(b.scenario) })) };
   console.log(JSON.stringify(out));
   process.exit(problems.length ? 2 : 0);
 }

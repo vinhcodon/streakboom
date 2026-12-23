@@ -9,6 +9,8 @@
   },
   "warmupSec": 30,
   "commandGapSec": 5,
+  "seedPet": "seed-returning.json",
+  "startLine": "^panel log on$",
   "sampleSec": 1,
   "phases": [
     {

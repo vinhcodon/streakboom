@@ -75,6 +75,7 @@ export function summariseInterval(iv, { cores = 1, periodS = 1 } = {}) {
   const first = s[0], last = s[s.length - 1];
   const wallS = (last.t - first.t) / 1000;
   out.wall_s = round(wallS, 2);
+  out.t0_ms = first.t; out.t1_ms = last.t;
   // which processes were seen, and where
   const seen = new Map(); // key -> { firstIdx, lastIdx }
   s.forEach((smp, i) => { for (const k of smp.procs.keys()) { const e = seen.get(k); if (e) e.lastIdx = i; else seen.set(k, { firstIdx: i, lastIdx: i }); } });
@@ -126,7 +127,7 @@ export function summarisePhases(intervals) {
       const v = ok.map((x) => x[key]).filter((x) => x !== "" && Number.isFinite(x));
       return v.length ? { n: v.length, median: round(median(v), 1), min: round(Math.min(...v), 1), max: round(Math.max(...v), 1) } : { n: 0, median: "", min: "", max: "" };
     };
-    const row = { phase, launches: new Set(all.map((x) => x.launch)).size, intervals: all.length, valid: ok.length, churn_intervals: ok.filter((x) => x.churn).length };
+    const row = { phase, launches: new Set(all.map((x) => x.launch)).size, intervals: all.length, valid: ok.length, churn_intervals: ok.filter((x) => x.churn).length, card_intervals: all.filter((x) => x.card).length };
     for (const key of ["cpu_stable_pct", "cpu_lastseen_pct", "cpu_job_pct", "private_mb_mean", "ws_mb_mean", "machine_other_pct"]) {
       const st = stat(key);
       row[`${key}_n`] = st.n; row[`${key}_median`] = st.median; row[`${key}_min`] = st.min; row[`${key}_max`] = st.max;
@@ -188,6 +189,35 @@ export function latency(events, logLines) {
   return out;
 }
 
+/**
+ * The cards the program showed, from its own log: "<ms> panel open <name>" opens one, "<ms> panel closed" closes it.
+ * A card still open when the next launch starts (`launchStarts`, ms) ends there, since the program was stopped.
+ */
+export function cardSpans(logLines, launchStarts = []) {
+  const log = logLines.map((l) => { const m = /^(\d+) panel (open (\S+)|closed)\s*$/.exec(l.trim()); return m ? { t: Number(m[1]), open: m[3] ?? null } : null; }).filter(Boolean).sort((a, b) => a.t - b.t);
+  const starts = [...launchStarts].sort((a, b) => a - b);
+  const spans = [];
+  let cur = null;
+  const end = (t) => { const cut = starts.find((s) => s > cur.from && s <= t); spans.push({ ...cur, to: cut ?? t }); cur = null; };
+  for (const l of log) {
+    if (cur) end(l.t);
+    if (l.open) cur = { name: l.open, from: l.t };
+  }
+  if (cur) end(Infinity);
+  return spans;
+}
+
+/** An interval during which a card was open is not idle: it is marked invalid (T5, C1 2026-12-24), with the card's name. */
+export function markCards(intervals, spans) {
+  return intervals.map((iv) => {
+    if (!Number.isFinite(iv.t0_ms) || !Number.isFinite(iv.t1_ms)) return { ...iv, card: "" };
+    const hit = spans.filter((c) => c.from <= iv.t1_ms && c.to >= iv.t0_ms);
+    if (!hit.length) return { ...iv, card: "" };
+    const names = [...new Set(hit.map((c) => c.name))].join("+");
+    return { ...iv, valid: false, card: names, note: `a card was open (${names}); interval rejected` + (iv.note ? `; ${iv.note}` : "") };
+  });
+}
+
 function pct(cpuS, wallS) { return wallS > 0 ? (cpuS / wallS) * 100 : NaN; }
 function sum(a) { return a.reduce((x, y) => x + (Number.isFinite(y) ? y : 0), 0); }
 function mean(a) { return a.length ? sum(a) / a.length : NaN; }
@@ -201,7 +231,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!dir) { console.error("usage: node scripts/perf/summarise.mjs <run folder>"); process.exit(2); }
   const meta = existsSync(join(dir, "meta.json")) ? JSON.parse(read("meta.json")) : {};
   const opts = { cores: meta.logicalCores ?? 1, periodS: meta.sampleSec ?? 1 };
-  const intervals = groupIntervals(parseCsv(read("samples.csv"))).map((iv) => summariseInterval(iv, opts));
+  let intervals = groupIntervals(parseCsv(read("samples.csv"))).map((iv) => summariseInterval(iv, opts));
+  if (existsSync(join(dir, "duo-log.txt"))) {
+    const starts = existsSync(join(dir, "events.csv")) ? parseCsv(read("events.csv")).filter((e) => e.kind === "launched").map((e) => num(e.t_ms)) : [];
+    intervals = markCards(intervals, cardSpans(read("duo-log.txt").split("\n"), starts));
+  }
   writeFileSync(join(dir, "intervals.csv"), toCsv(intervals));
   writeFileSync(join(dir, "phases.csv"), toCsv(summarisePhases(intervals)));
   writeFileSync(join(dir, "trend.csv"), toCsv(trend(intervals)));
@@ -209,5 +243,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const lat = latency(parseCsv(read("events.csv")), read("duo-log.txt").split("\n"));
     writeFileSync(join(dir, "latency.csv"), toCsv(lat));
   }
-  console.log(`${intervals.length} intervals, ${intervals.filter((x) => x.valid).length} valid, ${intervals.filter((x) => x.churn).length} with churn -> ${dir}`);
+  console.log(`${intervals.length} intervals, ${intervals.filter((x) => x.valid).length} valid, ${intervals.filter((x) => x.card).length} with a card open, ${intervals.filter((x) => x.churn).length} with churn -> ${dir}`);
 }

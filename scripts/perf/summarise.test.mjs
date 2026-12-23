@@ -1,7 +1,7 @@
 // node --test "scripts/perf/*.test.mjs"   (CI runs it). Made-up samples only; see summarise.mjs for the method.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { groupIntervals, latency, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
+import { cardSpans, groupIntervals, latency, markCards, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
 
 const MB = 1048576;
 /** Builds raw rows: procs is { "pid@start": [cpu_s at each sample] } (null where the process is absent). */
@@ -140,4 +140,32 @@ test("trend: first and last interval of a repeated phase per launch, ordered as 
     iv("2", "5b", "1.1", 90, 170), iv("1", "solo", "1", 50, 60)]);
   assert.equal(t.length, 1, "a phase with one valid interval in a launch has no trend");
   assert.deepEqual(t[0], { launch: "1", phase: "5b", intervals: 3, first: "1.1", last: "10.1", private_mb_first: 100, private_mb_last: 130, private_mb_change: 30, ws_mb_first: 180, ws_mb_last: 200, ws_mb_change: 20 });
+});
+
+test("a card is read from the program's own log; a card left open ends at the next launch's start", () => {
+  const log = ["1000 box session begins", "1100 panel open consent", "1500 panel closed", "2000 panel open update", "2600 panel open chat", "2700 panel closed", "3000 panel open ask", "noise"];
+  assert.deepEqual(cardSpans(log, [2800, 10000]), [
+    { name: "consent", from: 1100, to: 1500 },
+    { name: "update", from: 2000, to: 2600 },
+    { name: "chat", from: 2600, to: 2700 },
+    { name: "ask", from: 3000, to: 10000 },
+  ]);
+  assert.deepEqual(cardSpans(["5 panel open tour"]), [{ name: "tour", from: 5, to: Infinity }], "never closed, no later launch: open to the end");
+});
+
+test("an interval with a card open at any moment is rejected and names the card; others are untouched", () => {
+  const spans = [{ name: "consent", from: 1100, to: 1500 }, { name: "tour", from: 9000, to: Infinity }];
+  const ivs = [
+    { phase: "a", t0_ms: 0, t1_ms: 1000, valid: true, note: "" },
+    { phase: "a", t0_ms: 1400, t1_ms: 2400, valid: true, note: "churn: the stable figure is not given" },
+    { phase: "a", t0_ms: 1500, t1_ms: 2500, valid: true, note: "" },
+    { phase: "a", t0_ms: 8000, t1_ms: 9000, valid: true, note: "" },
+    { phase: "a", valid: false, note: "fewer than two samples" },
+  ];
+  const m = markCards(ivs, spans);
+  assert.deepEqual(m.map((x) => [x.valid, x.card]), [[true, ""], [false, "consent"], [false, "consent"], [false, "tour"], [false, ""]]);
+  assert.equal(m[1].note, "a card was open (consent); interval rejected; churn: the stable figure is not given");
+  const ph = summarisePhases(m);
+  assert.equal(ph[0].card_intervals, 3);
+  assert.equal(ph[0].valid, 1);
 });

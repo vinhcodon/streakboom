@@ -44,6 +44,16 @@ $planJson = & node (Join-Path $repo "scripts\perf\plan.mjs") @planArgs
 $planCode = $LASTEXITCODE
 $pl = $planJson | ConvertFrom-Json
 if ($planCode -ne 0) { throw ("the plan is refused (nothing was started): " + ($pl.problems -join "; ")) }
+# the pet.json each launch starts from (T5: a returning user, C1 2026-12-24); read now, so a missing or unreadable seed refuses before any data use.
+# No byte-order mark: the app's JSON.parse would fail on it and start as a first install, with the tour and the consent card.
+$seeds = @{}
+foreach ($b in $pl.blocks) { if ($b.seedPet -and -not $seeds.ContainsKey($b.seedPet)) {
+  $sp = Join-Path $repo ("scripts\perf\" + $b.seedPet)
+  if (-not (Test-Path -LiteralPath $sp)) { throw "the seed $sp is missing: the plan is refused (nothing was started)" }
+  $sb = [System.IO.File]::ReadAllBytes($sp)
+  if ($sb.Length -ge 3 -and $sb[0] -eq 0xEF -and $sb[1] -eq 0xBB -and $sb[2] -eq 0xBF) { throw "the seed $sp starts with a byte-order mark: refused (nothing was started)" }
+  $seeds[$b.seedPet] = @{ path = $sp; hash = (Get-FileHash -LiteralPath $sp -Algorithm SHA256).Hash }
+} }
 $need = [int][math]::Ceiling($pl.segment.needLeaseMinutes * $(if ($Dry) { [math]::Max($TimeScale, 0.05) } else { 1 }))
 
 # 2. the lease, before the process check, the backup or any data use
@@ -158,6 +168,17 @@ try {
       if ($env:STREAKBOOM_DUO_FAKE -ne "1") { $env:STREAKBOOM_TEST_NO_BRAIN = "1" }
       Add-Event $launch "env" ((@(Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" })) -join " ")
       $null = Assert-LiveLease $LockFile $Lease 3
+      # every launch starts from the same data: the folder as backed up, then the scenario's seed as pet.json (only into the checked test folder,
+      # after the backup; the folder is restored by hash at the end as before). Never while a program of an earlier launch is still running.
+      if ((Alive-Members $allMembers).Count) { Void "a program of an earlier launch is still running: launch $launch was not started" }
+      Get-ChildItem $Data -Force | Remove-Item -Recurse -Force
+      if (@(Get-ChildItem $bak -Force).Count -gt 0) { Copy-Item (Join-Path $bak "*") $Data -Recurse -Force }
+      if ($b.seedPet) {
+        $sd = $seeds[$b.seedPet]; $pj = Join-Path $Data "pet.json"
+        Copy-Item -LiteralPath $sd.path $pj -Force
+        if ((Get-FileHash -LiteralPath $pj -Algorithm SHA256).Hash -ne $sd.hash) { Void "the seed was not written as it is: launch $launch was not started" }
+        Add-Event $launch "seeded" "pet.json <- $($b.seedPet) sha256=$($sd.hash)"
+      } else { Add-Event $launch "seeded" "none: the data as backed up" }
       $job = New-PerfJob; $members = New-Object 'System.Collections.Generic.HashSet[string]'
       $launchMs = NowMs
       try {
@@ -167,6 +188,8 @@ try {
         } else { $rootPid = Start-InPerfJob -Job $job -Exe $exeOf }
         Add-Event $launch "launched" "pid=$rootPid block=$($b.name) build=$(& $hash $exeOf)"
         Start-Sleep -Milliseconds ([int]($b.warmupSec * 1000 * $TimeScale))
+        # the build must log its cards (C1 2026-12-24: an interval with a card open is invalid), so its own start line is required in the warm-up
+        if ($b.startLine) { if (LogAfter $launchMs $b.startLine) { Add-Event $launch "startline" $b.startLine } else { Add-Event $launch "missing" "start -> $($b.startLine)"; Void "the program did not write '$($b.startLine)' during the warm-up: this build does not log its cards, so an open card could not be seen" } }
         foreach ($s in $b.steps) {
           Assert-Running $launch $job
           if ($s.kind -eq "cmd") { Send-Step $launch $s.cmd $s.expect ([int]$s.timeoutMs) }
