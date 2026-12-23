@@ -1071,6 +1071,23 @@ fn current_model(state: &AppState) -> String {
         .unwrap_or_else(|| p.default_model().to_string())
 }
 
+/// A test build never contacts a provider (C1, 2026-12-23): a canned-reply run (`STREAKBOOM_DUO_FAKE`), or `STREAKBOOM_TEST_NO_BRAIN=1` in the duospike build
+/// only; Stable and Preview never honour that variable. The duospike build reads the same stored key as the installed Peak, so the cut is here, before the key
+/// is read and before any network.
+fn provider_is_blocked(fake: bool, no_brain: Option<&str>, identifier: &str) -> bool {
+    fake || (no_brain == Some("1") && identifier == "com.streakboom.duospike")
+}
+
+/// The guard of every command that contacts a provider. A refusal is a network error (as offline: no key marked bad, no setting changed) and a line in duo-log
+/// with the command's name only.
+fn provider_blocked(app: &AppHandle, command: &str) -> Result<(), AiError> {
+    if !provider_is_blocked(duo::duo_fake(), std::env::var("STREAKBOOM_TEST_NO_BRAIN").ok().as_deref(), &app.config().identifier) {
+        return Ok(());
+    }
+    duo::log(app, &format!("provider blocked: {command}"));
+    Err(AiError::new(Kind::Network, "test build: no provider"))
+}
+
 /// One request to the active provider, with failover to another model when the model is unknown,
 /// overloaded or timing out. A bad key or a rate limit is never failed over.
 fn run_generate(state: &AppState, key: &str, system: &str, turns: &[Turn]) -> Result<String, AiError> {
@@ -1191,6 +1208,7 @@ async fn brain_connect(
     model: Option<String>,
     activate: Option<bool>,
 ) -> Result<ConnectOut, AiError> {
+    provider_blocked(&app, "brain_connect")?;
     let key = key.trim().to_string();
     if !brain::key_ok(&key) {
         return Err(AiError::new(Kind::InvalidKey, "format"));
@@ -1246,6 +1264,7 @@ async fn brain_connect(
 /// otherwise the stored key (settings).
 #[tauri::command]
 async fn brain_models(app: AppHandle, provider: Option<String>, key: Option<String>) -> Result<Vec<String>, AiError> {
+    provider_blocked(&app, "brain_models")?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let p = provider_or_active(&state, provider)?;
@@ -1324,6 +1343,7 @@ async fn brain_chat(
     duo: Option<bool>,
     situation: Option<String>,
 ) -> Result<ChatReply, AiError> {
+    provider_blocked(&app, "brain_chat")?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         if pet.as_deref() == Some("paws") {
@@ -1398,6 +1418,7 @@ async fn brain_paws_forget_key(app: AppHandle) -> Result<(), AiError> {
 /// lines (see brain::parse_facts); the caller stores them and shows them in Settings.
 #[tauri::command]
 async fn brain_remember(app: AppHandle, lang: String, transcript: String, known: Vec<String>) -> Result<Vec<String>, AiError> {
+    provider_blocked(&app, "brain_remember")?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let key = brain::load_key(active(&state)).ok_or_else(|| AiError::new(Kind::InvalidKey, "no key"))?;
@@ -2350,6 +2371,30 @@ mod away_tests {
 
 
     use super::*;
+
+    #[test]
+    fn a_test_build_never_contacts_a_provider() {
+        let dev = "com.streakboom.duospike";
+        assert!(provider_is_blocked(true, None, dev) && provider_is_blocked(true, None, "com.streakboom.app"));
+        assert!(provider_is_blocked(false, Some("1"), dev));
+        for id in ["com.streakboom.app", "com.streakboom.preview"] { assert!(!provider_is_blocked(false, Some("1"), id)); }
+        assert!(!provider_is_blocked(false, None, dev) && !provider_is_blocked(false, Some("0"), dev));
+    }
+
+    #[test]
+    fn every_command_that_contacts_a_provider_has_the_guard_first() {
+        let src = include_str!("lib.rs").replace("\r\n", "\n");
+        let src = &src[..src.find("mod tests").unwrap()];
+        let mut guarded = 0;
+        for part in src.split("#[tauri::command]").skip(1) {
+            let body = &part[..part.find("\n}\n").unwrap_or(part.len())];
+            if !["run_generate(", "brain::models_for(", "brain::generate_for(", "brain::generate("].iter().any(|c| body.contains(c)) { continue; }
+            let guard = body.find("provider_blocked(&app, ").expect(body);
+            assert!(!body[..guard].contains("load_key") && !body[..guard].contains("spawn_blocking"), "{body}");
+            guarded += 1;
+        }
+        assert_eq!(guarded, 4);
+    }
 
     #[test]
     fn the_bubble_is_shown_and_hidden_only_through_the_platform_calls() {

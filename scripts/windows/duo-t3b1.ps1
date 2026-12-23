@@ -254,6 +254,13 @@ function FrontEvidence([string]$what) {
   Note "INFO" ("evidence ({0}): the program is {1}" -f $what, $(if ($script:proc.HasExited) { "no longer running" } else { "running" }))
   SaveProgramLog
 }
+# No run of this harness may contact a provider: a "brain peak" or "brain paws" line is written only for a real request. Refusals are counted and shown.
+function CheckNoProvider {
+  $all = @(Get-Content (Join-Path $Data "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue)
+  if (-not $all.Count) { return }
+  Check (-not @($all | Where-Object { $_ -match ' brain (peak|paws) provider=' }).Count) "no request to a provider in duo-log"
+  Note "INFO" ("provider requests refused (test build): {0}" -f @($all | Where-Object { $_ -match ' provider blocked: brain_' }).Count)
+}
 function SaveProgramLog {
   try { Copy-Item (Join-Path $Data "duo-log.txt") (Join-Path $Out "program-log.txt") -Force -ErrorAction Stop } catch { }
   # the bubble's own trace (made, fit, hide, destroyed after idle) is written only by a Preview build or one with the terrain-overlay feature
@@ -391,6 +398,7 @@ try {
   if (-not $Dry) { . (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "exe-identity.ps1"); try { Assert-ExeIdentity $Exe $Data } catch { VoidErr $_.Exception.Message } }
   if (-not $Dry -and (Get-Process streakboom* -ErrorAction SilentlyContinue)) { VoidErr "a streakboom program is running: not touching it" }
   if (-not (Test-Path $Data)) { VoidErr "no data folder $Data (the runner makes it)" }
+  CheckNoProvider # the earlier program's log, before it is removed
   Remove-Item (Join-Path $Data "duo-log.txt"), (Join-Path $Data "duo.json"), (Join-Path $Data "duo-cmd.txt"), (Join-Path $Data "dry-front.txt"), (Join-Path $Data "dry-key.txt") -ErrorAction SilentlyContinue
   Note "STEP" "starting the test's own stand-in window"
   StartStandIn
@@ -829,6 +837,7 @@ try {
   $code = 2
   if ($m -like "VOID: *") { Note "VOID" $m.Substring(6) } else { Note "VOID" ("script error: " + $m + " [line " + $_.InvocationInfo.ScriptLineNumber + ": " + (ShortLine ($_.InvocationInfo.Line + "")) + "]") }
 } finally {
+  CheckNoProvider
   SaveProgramLog # before the program is stopped and the runner restores the data folder
   if ($script:proc) { Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue }
   if ($script:standinProc) { Stop-Process -Id $script:standinProc.Id -Force -ErrorAction SilentlyContinue }
