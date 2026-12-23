@@ -25,7 +25,9 @@
 #   stays       (not in the default list; ADR-0200) Paws leaves, the box stays: no fade, presses and Peak's answers stay in it, a close returns to the bubble
 #   boxlost     (not in the default list; T3b2 row 30a) the box destroyed and reloaded by test aids in a visit
 #   body        (not in the default list; row 29) sleep and an outside hide of Peak keep the visit
-#   scale       (not in the default list; row 31) by hand: the person changes the display scale while the box shows
+#   scale       (not in the default list; row 31) by hand: the person changes the display scale while the box shows. The harness reads the box's DPI
+#               (GetDpiForWindow) and its monitor's DPI (GetDpiForMonitor) apart from the work area (#29, Codex's point 2): a scale change is a change of the
+#               monitor's DPI, and the box must follow it; a change of the work area alone is the separate display route. Neither within the time is a VOID.
 #   quick       (not in the default list) the held reply: refused submits come back in order, once; after the restored draft is sent only the later one comes back
 # Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
 # precondition or stimulus was not there). Decided BEFORE the run (R2 of #28, Codex X1):
@@ -189,14 +191,35 @@ public static class T3S {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, int f);
   [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MI i);
+  [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+  [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int type, out uint x, out uint y);
+  // "box;work;window DPI;monitor DPI", all in real pixels. A DPI that cannot be read is 0 (GetDpiForWindow fails on a bad handle; the monitor call returns an error).
   public static string Place(IntPtr h) {
     var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); // real pixels, whatever the scale
-    R w; GetWindowRect(h, out w); var i = new MI(); i.size = Marshal.SizeOf(typeof(MI)); GetMonitorInfo(MonitorFromWindow(h, 2), ref i);
+    R w; GetWindowRect(h, out w); var mon = MonitorFromWindow(h, 2); var i = new MI(); i.size = Marshal.SizeOf(typeof(MI)); GetMonitorInfo(mon, ref i);
+    uint wd = GetDpiForWindow(h); uint mx = 0, my = 0; if (GetDpiForMonitor(mon, 0, out mx, out my) != 0) mx = 0; // 0: MDT_EFFECTIVE_DPI
     SetThreadDpiAwarenessContext(old);
-    return w.l + "," + w.t + "," + w.r + "," + w.b + ";" + i.work.l + "," + i.work.t + "," + i.work.r + "," + i.work.b;
+    return w.l + "," + w.t + "," + w.r + "," + w.b + ";" + i.work.l + "," + i.work.t + "," + i.work.r + "," + i.work.b + ";" + wd + ";" + mx;
   }
 }
 "@
+# Row 31 (#29, Codex's point 2): one read of the box's place as an object; the route of a change is "dpi" when the monitor's DPI changed (a scale change,
+# whatever the work area did), "work" when only the work area changed (a display or taskbar change), "" when neither did. -Fault scale-dpi, scale-nofollow
+# and scale-work make the dry run's reads after the first look like each route (the fake program's windows cannot change scale); live they are never used.
+function ScaleRead([IntPtr]$h, [bool]$later) {
+  $p = ([T3S]::Place($h)).Split(";")
+  $r = [pscustomobject]@{ box = @($p[0].Split(",") | ForEach-Object { [int]$_ }); work = @($p[1].Split(",") | ForEach-Object { [int]$_ }); wdpi = [int]$p[2]; mdpi = [int]$p[3] }
+  if ($Dry -and $later -and $Fault -like "scale-*") {
+    if ($Fault -eq "scale-dpi") { $r.mdpi = $r.mdpi + 48; $r.wdpi = $r.mdpi }
+    elseif ($Fault -eq "scale-nofollow") { $r.mdpi = $r.mdpi + 48 }
+    elseif ($Fault -eq "scale-work") { $r.work = @($r.work[0], $r.work[1], $r.work[2], ($r.work[3] - 40)) }
+    $r.box = @(($r.work[2] - ($r.box[2] - $r.box[0])), ($r.work[3] - ($r.box[3] - $r.box[1])), $r.work[2], $r.work[3]) # the box as the app places it: bottom right
+  }
+  $r
+}
+function ScaleText($r) { "box $($r.box -join ','); work $($r.work -join ','); box DPI $($r.wdpi); monitor DPI $($r.mdpi)" }
+function ScaleRoute($a, $b) { if ($b.mdpi -gt 0 -and $a.mdpi -gt 0 -and $b.mdpi -ne $a.mdpi) { "dpi" } elseif (($b.work -join ',') -ne ($a.work -join ',')) { "work" } else { "" } }
+
 # Evidence for the recreate case (Codex's proposal on #28, 2026-12-17): the bubble window as the harness SEES it (handle and whether it is shown), with the
 # time each change was first seen. Sampling, so a change is timed to the sample, not to the instant; a change between two samples of one state is missed.
 $script:bubbleSeen = $null; $script:bubbleChanges = New-Object System.Collections.Generic.List[string]
@@ -706,23 +729,28 @@ try {
   }
 
   if ($list -contains "scale") {
-    Note "CASE" "scale (row 31, by hand): the box shows; the PERSON changes the display scale; the harness reads only the box's rectangle"
+    Note "CASE" "scale (row 31, by hand): the box shows; the PERSON changes the display scale; the harness reads the box's rectangle, the work area and both DPIs"
     WaitIdle
     [void](Cmd "type:call Paws")
     if (-not (WaitShown $BOX $true 8000)) { VoidErr "scale: the box did not show" }
     [void](Cmd "pinbox")
     Start-Sleep -Seconds 4
     $h = Win $BOX
-    $before = [T3S]::Place($h)
-    Note "INFO" "scale: before: $before"
+    $before = ScaleRead $h $false
+    Note "INFO" "scale: before: $(ScaleText $before)"
+    if ($before.wdpi -le 0 -or $before.mdpi -le 0) { VoidErr "scale: the DPI could not be read before the change (window $($before.wdpi), monitor $($before.mdpi))" }
     Write-Host ">>> CHANGE THE DISPLAY SCALE NOW (Settings > Display), within 120 s <<<"
     $end = (Get-Date).AddSeconds($(if ($Dry) { 5 } else { 120 })); $now = $before
-    while ((Get-Date) -lt $end -and $now.Split(";")[1] -eq $before.Split(";")[1]) { Start-Sleep -Milliseconds 500; $now = [T3S]::Place($h) }
-    if ($now.Split(";")[1] -eq $before.Split(";")[1]) { VoidErr "scale: the work area did not change within the time" }
+    while ((Get-Date) -lt $end -and (ScaleRoute $before $now) -eq "") { Start-Sleep -Milliseconds 500; $now = ScaleRead $h $true }
+    $route = ScaleRoute $before $now
+    if ($route -eq "") { VoidErr "scale: neither the display scale (monitor DPI) nor the work area changed within the time" }
     Start-Sleep -Seconds 4
-    $now = [T3S]::Place($h)
-    Note "INFO" "scale: after: $now"
-    $n = $now.Split(";"); $box4 = $n[0].Split(",") | ForEach-Object { [int]$_ }; $work = $n[1].Split(",") | ForEach-Object { [int]$_ }
+    $now = ScaleRead $h $true
+    Note "INFO" "scale: after ($route route): $(ScaleText $now)"
+    if ($now.wdpi -le 0 -or $now.mdpi -le 0) { VoidErr "scale: the DPI could not be read after the change (window $($now.wdpi), monitor $($now.mdpi))" }
+    if ($route -eq "dpi") { Check ($now.wdpi -eq $now.mdpi) "scale: the box follows the monitor's new DPI ($($before.mdpi) -> $($now.mdpi); the box's is $($now.wdpi))" }
+    else { Note "INFO" "scale: the work area changed with the DPI unchanged ($($now.mdpi)): the display route, not a scale change" }
+    $box4 = $now.box; $work = $now.work
     Check ($box4[0] -ge $work[0] - 2 -and $box4[1] -ge $work[1] - 2 -and $box4[2] -le $work[2] + 2 -and $box4[3] -le $work[3] + 2) "scale: the box is inside the work area after the change"
     Check ([math]::Abs($box4[2] - $work[2]) -le 2 -and [math]::Abs($box4[3] - $work[3]) -le 2) "scale: the box is at its bottom right"
     [void](Cmd "unpinbox")
