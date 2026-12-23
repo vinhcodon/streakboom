@@ -5,7 +5,7 @@
   "env": { "STREAKBOOM_DUO": "1", "STREAKBOOM_DUO_FAKE": "1", "STREAKBOOM_PAWS_CHAT": "1" },
   "warmupSec": 30,
   "commandGapSec": 5,
-  "seedPet": "seed-returning.json",
+  "seedPet": "returning",
   "startLine": "^panel log on$",
   "sampleSec": 1,
   "phases": [

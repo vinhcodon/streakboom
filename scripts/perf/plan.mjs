@@ -3,7 +3,7 @@
 // the steps, so the order, the repeats and the time budget are decided here, in one place.
 //
 // A scenario: { name, about, env, warmupSec, commandGapSec, sampleSec?, seedPet?, startLine?, phases: [phase | group] }
-//   seedPet: a file in scripts/perf written as pet.json into the test data folder before each launch (T5: seed-returning.json, a returning user).
+//   seedPet: "returning" writes pet.json into the test data folder before each launch with scripts/windows/returning-user.ps1 (T5: a returning user).
 //   startLine: a pattern of the program's own log that must appear during the warm-up, or the run is VOID (T5: the build logs its cards).
 //   phase: { name, commands?: [command], settleSec?, intervals, intervalSec, during?: [string] }
 //   group: { group, repeat, phases: [phase] }  (a cycle run `repeat` times in a row: the repeated visits; interval labels are "cycle.interval")
@@ -36,7 +36,7 @@ export function validate(sc) {
   }
   if (!(sc?.warmupSec >= 10)) p.push("warm-up under 10 s");
   if (!(sc?.commandGapSec > 0)) p.push("no commandGapSec");
-  if (sc?.seedPet !== undefined && !(typeof sc.seedPet === "string" && /^[\w-]+\.json$/.test(sc.seedPet))) p.push("seedPet is a file name in scripts/perf, without a folder");
+  if (sc?.seedPet !== undefined && sc.seedPet !== "returning") p.push("seedPet is 'returning' (the shared helper) or absent");
   if (sc?.startLine !== undefined) { try { if (typeof sc.startLine !== "string" || !sc.startLine) throw 0; new RegExp(sc.startLine); } catch { p.push("startLine is not a pattern"); } }
   if (!Array.isArray(sc?.phases) || !sc.phases.length) { p.push("no phases"); return p; }
   const names = new Set();

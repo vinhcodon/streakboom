@@ -79,10 +79,10 @@ test("the planned T5 segments fit in one booked slot each", () => {
 test("every T5 scenario starts as a returning user and needs the build that logs its cards (C1, 2026-12-24)", () => {
   for (const f of ["baseline-solo.json", "t5-duo.json", "t5-repeats.json"]) {
     const s = load(f);
-    assert.equal(s.seedPet, "seed-returning.json", f);
+    assert.equal(s.seedPet, "returning", f);
     assert.equal(s.startLine, "^panel log on$", f);
     assert.deepEqual(validate(s), [], f);
   }
-  assert.ok(validate({ ...load("t5-duo.json"), seedPet: "..\\pet.json" }).some((x) => /seedPet/.test(x)), "no folder in seedPet");
+  assert.ok(validate({ ...load("t5-duo.json"), seedPet: "seed.json" }).some((x) => /seedPet/.test(x)), "only the shared helper");
   assert.ok(validate({ ...load("t5-duo.json"), startLine: "(" }).some((x) => /startLine/.test(x)));
 });

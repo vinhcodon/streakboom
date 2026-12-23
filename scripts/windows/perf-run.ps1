@@ -44,16 +44,10 @@ $planJson = & node (Join-Path $repo "scripts\perf\plan.mjs") @planArgs
 $planCode = $LASTEXITCODE
 $pl = $planJson | ConvertFrom-Json
 if ($planCode -ne 0) { throw ("the plan is refused (nothing was started): " + ($pl.problems -join "; ")) }
-# the pet.json each launch starts from (T5: a returning user, C1 2026-12-24); read now, so a missing or unreadable seed refuses before any data use.
-# No byte-order mark: the app's JSON.parse would fail on it and start as a first install, with the tour and the consent card.
-$seeds = @{}
-foreach ($b in $pl.blocks) { if ($b.seedPet -and -not $seeds.ContainsKey($b.seedPet)) {
-  $sp = Join-Path $repo ("scripts\perf\" + $b.seedPet)
-  if (-not (Test-Path -LiteralPath $sp)) { throw "the seed $sp is missing: the plan is refused (nothing was started)" }
-  $sb = [System.IO.File]::ReadAllBytes($sp)
-  if ($sb.Length -ge 3 -and $sb[0] -eq 0xEF -and $sb[1] -eq 0xBB -and $sb[2] -eq 0xBF) { throw "the seed $sp starts with a byte-order mark: refused (nothing was started)" }
-  $seeds[$b.seedPet] = @{ path = $sp; hash = (Get-FileHash -LiteralPath $sp -Algorithm SHA256).Hash }
-} }
+# the pet.json each launch starts from (T5: a returning user, C1 2026-12-24): the duo harnesses' shared helper, scripts\windows\returning-user.ps1
+# (Set-ReturningUser: the tour done, consent asked twice and unanswered, updates off). Loaded now, so a missing helper refuses before any data use.
+foreach ($b in $pl.blocks) { if ($b.seedPet -and $b.seedPet -ne "returning") { throw "seedPet '$($b.seedPet)' is unknown (only 'returning'): the plan is refused (nothing was started)" } }
+if (@($pl.blocks | Where-Object { $_.seedPet }).Count) { . (Join-Path $here "returning-user.ps1") }
 $need = [int][math]::Ceiling($pl.segment.needLeaseMinutes * $(if ($Dry) { [math]::Max($TimeScale, 0.05) } else { 1 }))
 
 # 2. the lease, before the process check, the backup or any data use
@@ -174,10 +168,10 @@ try {
       Get-ChildItem $Data -Force | Remove-Item -Recurse -Force
       if (@(Get-ChildItem $bak -Force).Count -gt 0) { Copy-Item (Join-Path $bak "*") $Data -Recurse -Force }
       if ($b.seedPet) {
-        $sd = $seeds[$b.seedPet]; $pj = Join-Path $Data "pet.json"
-        Copy-Item -LiteralPath $sd.path $pj -Force
-        if ((Get-FileHash -LiteralPath $pj -Algorithm SHA256).Hash -ne $sd.hash) { Void "the seed was not written as it is: launch $launch was not started" }
-        Add-Event $launch "seeded" "pet.json <- $($b.seedPet) sha256=$($sd.hash)"
+        $pj = Join-Path $Data "pet.json"; Set-ReturningUser $Data
+        $pb = [System.IO.File]::ReadAllBytes($pj)
+        if ($pb.Length -lt 2 -or $pb[0] -ne 0x7B) { Void "the returning-user pet.json was not written as plain JSON (no byte-order mark): launch $launch was not started" }
+        Add-Event $launch "seeded" "pet.json <- returning-user.ps1 sha256=$((Get-FileHash -LiteralPath $pj -Algorithm SHA256).Hash)"
       } else { Add-Event $launch "seeded" "none: the data as backed up" }
       $job = New-PerfJob; $members = New-Object 'System.Collections.Generic.HashSet[string]'
       $launchMs = NowMs
@@ -209,7 +203,7 @@ try {
     }
   }
 } catch {
-  if ($_.Exception.Message -like "VOID:*") { $code = 2; $voidWhy = $_.Exception.Message } else { $code = 3; $voidWhy = "ERROR: " + $_.Exception.Message }
+  if ($_.Exception.Message -like "VOID:*") { $code = 2; $voidWhy = $_.Exception.Message } else { $code = 3; $voidWhy = "ERROR: " + $_.Exception.Message + " (perf-run.ps1 line $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim()))" }
   Add-Event 0 "void" $voidWhy
 } finally {
   Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | ForEach-Object { Remove-Item "env:$($_.Name)" }

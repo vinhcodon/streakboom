@@ -54,7 +54,7 @@ Check (@($smp | Select-Object -ExpandProperty job_cpu_s -Unique).Count -gt 2) "p
 Check ([bool](Select-String -Path (Join-Path $f.root "runner.txt") -Pattern "every hash matches; lock: released" -SimpleMatch)) "pass: runner.txt records the restore and the release"
 # a returning user in every launch (C1, 2026-12-24): the folder as backed up plus the seed as pet.json, before the program starts; its card log is on
 $nl = @($ev | Where-Object { $_.kind -eq "launched" }).Count
-Check ($nl -ge 2 -and @($ev | Where-Object { $_.kind -eq "seeded" -and $_.cmd -like "pet.json <- seed-returning.json sha256=*" }).Count -eq $nl) "pass: each of the $nl launches was seeded with seed-returning.json"
+Check ($nl -ge 2 -and @($ev | Where-Object { $_.kind -eq "seeded" -and $_.cmd -like "pet.json <- returning-user.ps1 sha256=*" }).Count -eq $nl) "pass: each of the $nl launches was seeded by returning-user.ps1"
 $order = @($ev | Where-Object { $_.kind -in @("seeded", "launched") } | ForEach-Object { "$($_.launch):$($_.kind)" }) -join " "
 Check ($order -eq ((@($ev | Where-Object { $_.kind -eq "launched" }) | ForEach-Object { "$($_.launch):seeded $($_.launch):launched" }) -join " ")) "pass: each launch is seeded before it starts"
 Check (@($ev | Where-Object { $_.kind -eq "startline" -and $_.cmd -eq '^panel log on$' }).Count -eq $nl) "pass: every launch logged that it logs its cards, within the warm-up"
