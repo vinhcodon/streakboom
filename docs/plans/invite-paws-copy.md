@@ -21,8 +21,8 @@ ADR-0200 uses both: "Paws về" in the copy and "Paws ra" in the option C detail
 | | Stays (sends Paws home) | Goes (becomes an ordinary message) | Particles (unchanged) |
 |---|---|---|---|
 | VI | Paws về · Paws về nhà · cất Paws · Paws nghỉ · Paws đi ngủ | Paws vào | đi, nhé, nha, nhe, nào (also without diacritics) |
-| EN | send Paws away · put Paws away · take Paws away · tuck Paws away · tuck Paws · Paws go away | Paws go in · Paws go back in · send Paws in · bring Paws in · put Paws in · take Paws in · tuck Paws in · bring Paws away | please, now |
-| JA | Pawsしまって · Paws引っ込んで · Pawsお休み | Paws入って · Paws戻って | ね, よ |
+| EN | send Paws away · put Paws away · take Paws away · tuck Paws away · tuck Paws · Paws go away · **Paws go home** · **send Paws home** · **see Paws out** | Paws go in · Paws go back in · send Paws in · bring Paws in · put Paws in · take Paws in · tuck Paws in · bring Paws away | please, now |
+| JA | Pawsしまって · Paws引っ込んで · Pawsお休み · **Paws帰って** | Paws入って · Paws戻って | ね, よ |
 
 Why each goes:
 - **VI "Paws vào"** is the arrival row.
@@ -31,7 +31,12 @@ Why each goes:
 
 "Tuck Paws" (alone) stays: it was in ADR-0179 and does not read as coming in.
 
-**Not decided (a proposal for later, not for C3 now):** home-going wordings to fill the gaps, matching the rows and the tray: EN "Paws go home", "send Paws home", "see Paws out"; JA 「Paws帰って」. They need Vinh's yes, and the Japanese a native reader.
+**Added on 2026-12-23 (Vinh, "Cho thêm"):** the four wordings in bold, so that the rows ("Paws went home", 「Pawsが帰ったよ」) and the tray ("See Paws out") each have a matching typed form. Vietnamese is unchanged ("Paws về" was already there). They follow the same rules as the rest of the table:
+- **The whole message:** the wording, then the particles at most (EN "please", "now"; JA ね, よ), as in "Paws go home now", "send Paws home please", 「Paws帰ってね」. A leading "please" is not accepted (ADR-0180 point 1).
+- **Written forms:** any capitals, full-width letters, パウズ for Paws, a space allowed between Paws and 帰って, a closing "." or "!" or 。 or ！.
+- **Must not match** (each is an ordinary message): a question ("is Paws going home?", "Paws go home?", 「Paws帰った？」, 「Paws帰るの？」); a negation ("don't send Paws home", "no need to see Paws out", 「Paws帰らないで」); a report or other tense ("Paws went home", 「Pawsが帰ったよ」, which is the row itself, and "Paws is going home"); longer text ("send Paws home and tell me a joke", 「Paws帰って、それから…」); a leading `@paws` (a mention, never a command, ADR-0179 point 3); 「Pawsを帰して」 (a different form with を, not in the table, as with 「Pawsを戻して」 in ADR-0180).
+
+**No native reader has checked the Japanese**, the added 帰って included.
 
 For C3, the tests in `app/src/lib/phrases.test.ts` (the send-in block, about line 290) need each "Goes" wording to become an ordinary message (`sendsPawsIn` false), and `duoCommandFor` must give no command for them. The older Paws modes (`parseDuoCommand`, not a chat member) are out of scope, as in ADR-0179.
 
