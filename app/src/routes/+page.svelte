@@ -3919,6 +3919,7 @@
       scheduleSave();
       if (await aiProactive(trigger, hour)) {
         markShown();
+        panelLog(`proactive ${trigger}`);
         return scheduleProactive();
       }
     }
@@ -3927,7 +3928,7 @@
       proactiveTimer = setTimeout(() => fireProactive(), focusOut.speakAllowed ? 2 * MIN : FOCUS_RETRY_MS);
       return;
     }
-    if (say(trigger)) markShown();
+    if (say(trigger)) { markShown(); panelLog(`proactive ${trigger}`); }
     scheduleProactive();
   }
 
