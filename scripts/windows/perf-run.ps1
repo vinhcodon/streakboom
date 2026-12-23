@@ -1,0 +1,214 @@
+# The resource measurement of T5 (ADR-0165 T5, issue #9, ADR-0191, ADR-0192): ONE segment of at most 85 minutes, with its own booked slot and lease.
+# Blocks of launches (for the A/B baseline: baseline, T5, baseline), each launch started suspended inside a Windows job so the CPU of every process it
+# starts is counted (scripts/windows/lib/proc-sample.ps1), driven through the developer command file, sampled per process, then ended by closing the job.
+# The order, the repeats and the minutes come from scripts/perf/plan.mjs (tested); the arithmetic from scripts/perf/summarise.mjs (tested). The method and
+# the run list are in docs/plans/cpu-method.md.
+#
+# The guards are those of run-t3b1.ps1:
+#   - ADR-0190: the exact lease (-Lease) is checked before the process check, the backup or any data use, with the minutes the plan needs; again before every
+#     interval (at least 3 minutes left for the restore, or the segment stops early); it is released only in the `finally`, after every program of the run has
+#     stopped and the data folder is restored with every hash matching, and only if the lease id still matches. Otherwise the lock stays and it is reported.
+#   - The build is the build of the data folder (exe-identity.ps1): only %APPDATA%\com.streakboom.duospike, never the installed Peak's com.streakboom.app.
+#   - The data folder is backed up and restored, checked by a SHA-256 of every file; nothing of the data is touched while a program of the run is alive.
+#   - It stops only its own program: the job's processes (kill-on-close), then any process left whose path is one of the run's builds.
+#   - A command that moves Paws must be followed by the program's own log line (`expect`), or the run is VOID (exit 2): a tray press outside a visit would hide
+#     Peak and the rest of the launch would measure the wrong thing.
+# Reads only process counters of the program's own tree, the machine's total busy time and the program's own log. No window title, no content, no click, no key.
+#
+# -Dry: offline, the same control flow on t3b1-fakeprogram.ps1 (a PowerShell stand-in that reads the same command file and writes the same log lines) in a
+# scratch -Data folder with a scratch -LockFile; -TimeScale shortens the waits (dry only). What stays live-only: the real build in the job (and whether its
+# WebView2 processes stay in it), the real program's lines and timings, exe identity.
+#
+# Example (live, once the coordinator has booked the slot and Vinh has given the go):
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\perf-run.ps1 -Lease <id> -Exe <T3 build>\streakboom.exe -Root D:\perf\t5-seg1 `
+#     -Plan scripts\perf\scenarios\baseline-solo.json=3,scripts\perf\scenarios\t5-duo.json=3,scripts\perf\scenarios\baseline-solo.json=3
+param([Parameter(Mandatory = $true)][string]$Lease, [Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Root,
+      [Parameter(Mandatory = $true)][string[]]$Plan, [string]$BaselineExe = "",
+      [string]$Data = "$env:APPDATA\com.streakboom.duospike", [string]$LockFile = "", [string]$ProcessFilter = "streakboom*",
+      [switch]$Dry, [double]$TimeScale = 1, [string]$FakeProgram = "", [string]$Fault = "none")
+$ErrorActionPreference = "Stop"
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = Split-Path -Parent (Split-Path -Parent $here)
+. (Join-Path $here "live-lock.ps1")
+if (-not $LockFile) { $LockFile = $script:LiveLockDefault }
+if (-not $FakeProgram) { $FakeProgram = Join-Path $here "t3b1-fakeprogram.ps1" }
+if ($Dry) {
+  $full = [System.IO.Path]::GetFullPath($Data).TrimEnd('\')
+  if ((Split-Path $full -Leaf) -like "com.streakboom*") { throw "a dry run needs a scratch -Data folder, never an app's data folder" }
+  if ($LockFile -eq $script:LiveLockDefault) { throw "a dry run needs a scratch -LockFile, never the live lock" }
+} elseif ($TimeScale -ne 1) { throw "-TimeScale is for dry runs only" }
+
+# 1. the plan (pure: nothing is touched): the steps and the minutes, refused if a scenario has a problem or the segment is over 85 minutes
+$planArgs = @(); foreach ($p in ($Plan | ForEach-Object { $_ -split "," } | Where-Object { $_ })) { $kv = $p -split "=", 2; $planArgs += @($kv[0].Trim(), $(if ($kv.Count -gt 1) { $kv[1].Trim() } else { "1" })) }
+$planJson = & node (Join-Path $repo "scripts\perf\plan.mjs") @planArgs
+$planCode = $LASTEXITCODE
+$pl = $planJson | ConvertFrom-Json
+if ($planCode -ne 0) { throw ("the plan is refused (nothing was started): " + ($pl.problems -join "; ")) }
+$need = [int][math]::Ceiling($pl.segment.needLeaseMinutes * $(if ($Dry) { [math]::Max($TimeScale, 0.05) } else { 1 }))
+
+# 2. the lease, before the process check, the backup or any data use
+$null = Assert-LiveLease $LockFile $Lease $need
+$builds = @($Exe); if ($BaselineExe) { $builds += $BaselineExe }
+if (-not $Dry) {
+  if (Get-Process $ProcessFilter -ErrorAction SilentlyContinue) { throw "a streakboom program is running: not run (the lock is kept)" }
+  . (Join-Path $here "exe-identity.ps1")
+  foreach ($b in $builds) { if (-not (Test-Path $b)) { throw "no build at $b (the lock is kept)" }; Assert-ExeIdentity $b $Data }
+}
+. (Join-Path $here "lib\proc-sample.ps1")
+
+# 3. the backup, checked by hash
+if (-not (Test-Path $Data)) { New-Item -ItemType Directory -Force $Data | Out-Null }
+if (Test-Path (Join-Path $Root "runner.txt")) { throw "$Root already holds a run: a run never writes over an earlier one (the lock is kept)" }
+New-Item -ItemType Directory -Force $Root | Out-Null
+$bak = Join-Path $Root "backup"
+if (Test-Path $bak) { throw "a backup is already there ($bak): an earlier run was not restored; look before running again (the lock is kept)" }
+function Manifest([string]$dir) { @(Get-ChildItem $dir -Recurse -File | ForEach-Object { "{0} {1}" -f $_.FullName.Substring($dir.Length).TrimStart('\'), (Get-FileHash $_.FullName -Algorithm SHA256).Hash } | Sort-Object) }
+$hash = { param($f) if ($Dry) { "dry" } else { (Get-FileHash $f -Algorithm SHA256).Hash } }
+"runner: lease $Lease; segment about $($pl.segment.minutes) min (need $need); build sha256 $(& $hash $Exe)$(if ($BaselineExe) { "; baseline build sha256 $(& $hash $BaselineExe)" } else { '; baseline = the same build with the duo flags off' }); data $Data; plan $($Plan -join ','); script $(git -C $repo rev-parse HEAD 2>$null)$(if ($Dry) { "; DRY, time scale $TimeScale, fault $Fault" })" | Set-Content (Join-Path $Root "runner.txt")
+$before = @(Manifest $Data)
+Copy-Item $Data $bak -Recurse
+if (-not (Test-Path $bak)) { New-Item -ItemType Directory -Force $bak | Out-Null }
+if (@(Manifest $bak).Count -ne $before.Count -or (Compare-Object @(Manifest $bak) @($before))) { Remove-Item $bak -Recurse -Force; throw "the backup does not match the data folder: not run (the lock is kept)" }
+
+if (-not ("PerfSys" -as [type])) {
+  Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class PerfSys {
+  [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+  [StructLayout(LayoutKind.Sequential)] struct POWER { public byte AC, Battery, BatteryLife, Saver; public int LifeTime, FullLifeTime; }
+  [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out POWER p);
+  public static double BusyS() { long i, k, u; GetSystemTimes(out i, out k, out u); return (k - i + u) / 1e7; }
+  public static string Power() { POWER p; if (!GetSystemPowerStatus(out p)) return "unknown"; return p.AC == 1 ? "AC" : p.AC == 0 ? "battery" : "unknown"; }
+}
+'@
+}
+function NowMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
+function Void([string]$why) { throw "VOID: $why" }
+$samplesCsv = Join-Path $Root "samples.csv"; $eventsCsv = Join-Path $Root "events.csv"
+"launch,phase,interval,sample,t_ms,pid,start,name,cpu_s,private_b,ws_b,job_cpu_s,in_job,sys_busy_s" | Set-Content -Encoding ascii $samplesCsv
+"launch,kind,cmd,t_ms" | Set-Content -Encoding ascii $eventsCsv
+function Add-Event($launch, $kind, $cmd) { $c = '"' + ($cmd -replace '"', '""') + '"'; "$launch,$kind,$c,$(NowMs)" | Add-Content -Encoding utf8 $eventsCsv }
+[ordered]@{ segment = $pl.segment; blocks = @($pl.blocks | ForEach-Object { [ordered]@{ file = $_.file; name = $_.name; launches = $_.launches; env = $_.env } }); exe = $Exe; baselineExe = $BaselineExe
+  logicalCores = [Environment]::ProcessorCount; sampleSec = 1; power = [PerfSys]::Power(); os = [Environment]::OSVersion.VersionString; started = (Get-Date).ToUniversalTime().ToString("o")
+  lease = $Lease; dry = [bool]$Dry; timeScale = $TimeScale } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $Root "meta.json")
+
+$cmdFile = Join-Path $Data "duo-cmd.txt"; $logFile = Join-Path $Data "duo-log.txt"
+# the program reads the command file and then deletes it: a write in the instant between is refused; try again for up to 2 s (as duo-t3b1.ps1)
+function Write-CmdFile([string]$text) {
+  $end = (Get-Date).AddMilliseconds(2000)
+  while ($true) { try { [System.IO.File]::WriteAllText($cmdFile, $text, [System.Text.Encoding]::ASCII); return } catch [System.UnauthorizedAccessException], [System.IO.IOException] { if ((Get-Date) -gt $end) { throw }; Start-Sleep -Milliseconds 40 } }
+}
+function LogAfter([long]$after, [string]$pattern) {
+  @(Get-Content $logFile -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { if ($_ -match '^(\d{13}) (.*)$') { $ms = [long]$matches[1]; if ($ms -ge $after -and $matches[2] -match $pattern) { $ms } } }) | Select-Object -First 1
+}
+# one command: written, taken by the program (it deletes the file: the receipt), and, if the step says so, the program's own line after it
+function Send-Step($launch, [string]$cmd, [string]$expect = "", [int]$timeoutMs = 0) {
+  $end = (Get-Date).AddSeconds(5); while ((Test-Path $cmdFile) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 20 }
+  if (Test-Path $cmdFile) { Void "the program did not take the previous command" }
+  $w = NowMs; Write-CmdFile $cmd; Add-Event $launch "written" $cmd
+  $end = (Get-Date).AddSeconds(3); while ((Test-Path $cmdFile) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 10 }
+  if (Test-Path $cmdFile) { Add-Event $launch "timeout" $cmd; Void "the program did not take '$cmd' within 3 s" }
+  Add-Event $launch "received" $cmd
+  if ($expect) {
+    $end = (Get-Date).AddMilliseconds($timeoutMs)
+    while ((Get-Date) -lt $end) { $ms = LogAfter $w $expect; if ($ms) { Add-Event $launch "expected" "$cmd -> $expect"; return }; Start-Sleep -Milliseconds 100 }
+    Add-Event $launch "missing" "$cmd -> $expect"; Void "after '$cmd' the program's line '$expect' did not come within $timeoutMs ms"
+  }
+}
+function Assert-Running($launch, $job) {
+  $a = Get-PerfJobAccounting $job
+  if ($a.Active -lt 1) { Add-Event $launch "exited" ""; Void "the program of launch $launch is no longer running" }
+}
+function Sample-Interval($launch, $phase, $label, [double]$sec, $rootPid, $members, $job, [string[]]$during, [double]$gapSec) {
+  $n = [math]::Max(2, [int][math]::Round($sec) + 1)
+  $t0 = Get-Date
+  $queue = [System.Collections.Generic.Queue[string]]::new(); foreach ($c in $during) { if ($c) { $queue.Enqueue($c) } }
+  $nextSend = 0.0
+  for ($i = 0; $i -lt $n; $i++) {
+    $due = $t0.AddSeconds($i * $sec / ($n - 1))
+    while ((Get-Date) -lt $due) { Start-Sleep -Milliseconds 20 }
+    $t = NowMs; $acc = Get-PerfJobAccounting $job; $busy = [PerfSys]::BusyS()
+    $lines = foreach ($r in (Get-TreeSample -RootPid $rootPid -Members $members -Job $job)) { "$launch,$phase,$label,$i,$t,$($r.pid),$($r.start),$($r.name),$($r.cpu_s),$($r.private_b),$($r.ws_b),$($acc.CpuS),$($r.in_job),$busy" }
+    $lines | Add-Content -Encoding ascii $samplesCsv
+    $el = ((Get-Date) - $t0).TotalSeconds
+    if ($queue.Count -and $el -ge $nextSend -and $i -lt $n - 1) { Send-Step $launch $queue.Dequeue(); $nextSend = $el + $gapSec } # a scripted talk sends inside the interval
+  }
+}
+# the processes of a launch still alive, by pid and creation time (a reused pid is another process and is never touched)
+function Alive-Members($members) {
+  @(foreach ($k in $members) { $pidS, $ticks = $k -split "@"; $p = Get-Process -Id ([int]$pidS) -ErrorAction SilentlyContinue; if ($p) { try { if ([math]::Abs($p.StartTime.ToUniversalTime().Ticks - [long]$ticks) -lt 10000) { $p } } catch { } } }) # CIM's creation time has microseconds, the process's 100 ns: within 1 ms is the same process
+}
+
+$code = 0; $voidWhy = ""; $allMembers = New-Object 'System.Collections.Generic.List[string]'
+$savedEnv = @{}; Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | ForEach-Object { $savedEnv[$_.Name] = $_.Value }
+try {
+  $bi = 0
+  foreach ($b in $pl.blocks) {
+    $bi++
+    $isBase = ((Get-Content -Raw $b.file | ConvertFrom-Json).build -eq "baseline")
+    $exeOf = if ($isBase -and $BaselineExe) { $BaselineExe } else { $Exe }
+    for ($l = 1; $l -le $b.launches; $l++) {
+      $launch = "b$bi.$l"
+      Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | ForEach-Object { Remove-Item "env:$($_.Name)" }
+      foreach ($p in $b.env.PSObject.Properties) { Set-Item -Path "env:$($p.Name)" -Value $p.Value }
+      $null = Assert-LiveLease $LockFile $Lease 3
+      $job = New-PerfJob; $members = New-Object 'System.Collections.Generic.HashSet[string]'
+      $launchMs = NowMs
+      try {
+        if ($Dry) {
+          $fa = if ($Fault -ne "none") { " -Fault $Fault" } else { "" }
+          $rootPid = Start-InPerfJob -Job $job -Exe (Get-Command powershell.exe).Source -Arguments "-NoProfile -STA -ExecutionPolicy Bypass -File `"$FakeProgram`" -Data `"$Data`"$fa"
+        } else { $rootPid = Start-InPerfJob -Job $job -Exe $exeOf }
+        Add-Event $launch "launched" "pid=$rootPid block=$($b.name) build=$(& $hash $exeOf)"
+        Start-Sleep -Milliseconds ([int]($b.warmupSec * 1000 * $TimeScale))
+        foreach ($s in $b.steps) {
+          Assert-Running $launch $job
+          if ($s.kind -eq "cmd") { Send-Step $launch $s.cmd $s.expect ([int]$s.timeoutMs) }
+          elseif ($s.kind -eq "wait") { Start-Sleep -Milliseconds ([int]($s.sec * 1000 * $TimeScale)) }
+          else {
+            try { $null = Assert-LiveLease $LockFile $Lease 3 } catch { Void ("the lease is ending, the segment stops early: " + $_.Exception.Message) }
+            Sample-Interval $launch "b$bi/$($s.phase)" $s.label ([double]$s.sec * $TimeScale) $rootPid $members $job @($s.during) ([double]$b.commandGapSec * $TimeScale)
+          }
+        }
+      } finally {
+        foreach ($k in $members) { $allMembers.Add($k) }
+        Close-PerfJob $job # kill-on-close: every process of this launch that is still in the job ends
+        Add-Event $launch "stopped" ""
+        $end = (Get-Date).AddSeconds(10); while ((Alive-Members $members).Count -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200 }
+        if (Test-Path $logFile) { Get-Content $logFile -Encoding utf8 | Where-Object { $_ -match '^(\d{13}) ' -and [long]$matches[1] -ge $launchMs } | Add-Content -Encoding utf8 (Join-Path $Root "duo-log.txt") }
+      }
+    }
+  }
+} catch {
+  if ($_.Exception.Message -like "VOID:*") { $code = 2; $voidWhy = $_.Exception.Message } else { $code = 3; $voidWhy = "ERROR: " + $_.Exception.Message }
+  Add-Event 0 "void" $voidWhy
+} finally {
+  Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | ForEach-Object { Remove-Item "env:$($_.Name)" }
+  foreach ($k in $savedEnv.Keys) { Set-Item "env:$k" $savedEnv[$k] }
+  # only once no program of this run is left is the data folder cleared and restored (fail closed, as run-t3b1.ps1); only its own processes are stopped
+  $stopped = $false
+  for ($try = 0; $try -lt 5; $try++) {
+    Alive-Members $allMembers | Stop-Process -Force -ErrorAction SilentlyContinue
+    if (-not $Dry) { Get-Process $ProcessFilter -ErrorAction SilentlyContinue | Where-Object { $builds -contains $_.Path } | Stop-Process -Force -ErrorAction SilentlyContinue }
+    Start-Sleep 1
+    $stopped = ((Alive-Members $allMembers).Count -eq 0) -and ($Dry -or -not (Get-Process $ProcessFilter -ErrorAction SilentlyContinue))
+    if ($stopped) { break }
+  }
+  $restoreNote = "not restored: a program is still running, the data folder was not touched, the backup is kept in $bak"; $same = $false; $released = $false
+  if ($stopped) {
+    Get-ChildItem $Data -Force | Remove-Item -Recurse -Force
+    if (@(Get-ChildItem $bak -Force).Count -gt 0) { Copy-Item (Join-Path $bak "*") $Data -Recurse -Force }
+    $after = @(Manifest $Data)
+    $same = $after.Count -eq $before.Count -and -not (Compare-Object @($after) @($before))
+    if ($same) { Remove-Item $bak -Recurse -Force; $released = Remove-LiveLease $LockFile $Lease }
+    $restoreNote = "restored: {0} files, {1}" -f $after.Count, $(if ($same) { "every hash matches" } else { "RESTORE MISMATCH" })
+  }
+  Add-Content (Join-Path $Root "runner.txt") ("segment finished (exit {0}: 0 measured, 2 VOID, 3 error){1}; programs stopped: {2}; {3}; lock: {4}" -f $code, $(if ($voidWhy) { " - $voidWhy" } else { "" }), $stopped, $restoreNote, $(if ($released) { "released" } else { "KEPT (report it to the coordinator)" }))
+}
+if (-not $stopped) { throw "a program of the run is still running: the data was not touched, the backup is kept in $bak and the lock is kept" }
+if (-not $same) { throw "the data could not be put back exactly; the backup is kept in $bak and the lock is kept" }
+if (-not $released) { throw "the lock was not released (the lease changed or the file is not accessible); report it to the coordinator" }
+& node (Join-Path $repo "scripts\perf\summarise.mjs") $Root
+if ($LASTEXITCODE -ne 0) { Write-Warning "the summary failed: the raw files are in $Root (run node scripts\perf\summarise.mjs on them)"; if ($code -eq 0) { $code = 3 } }
+"done" | Set-Content (Join-Path $Root "done.txt")
+exit $code
