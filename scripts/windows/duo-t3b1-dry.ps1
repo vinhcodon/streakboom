@@ -54,6 +54,8 @@ Case "scale-nofollow" 1 @("FAIL\s+scale: the box follows the new DPI") @("-IdleF
 Case "scale-work" 0 @("INFO\s+scale: settled \(work route", "INFO\s+scale: the work area changed with the DPI unchanged", "PASS\s+scale: the box is inside the work area") @("-IdleFile", $idle, "-Fault", "scale-work", "-Cases", "scale")
 Case "scale-invalid" 2 @("VOID\s+scale: neither the display scale \(reference DPI\) nor the work area changed within the time \([1-9]\d* invalid reads\)") @("-IdleFile", $idle, "-Fault", "scale-invalid", "-Cases", "scale")
 Case "scale-workthendpi" 0 @("INFO\s+scale: first change seen \(work\)", "INFO\s+scale: settled \(dpi route; first change seen: work", "PASS\s+scale: the box follows the new DPI") @("-IdleFile", $idle, "-Fault", "scale-workthendpi", "-Cases", "scale")
+Case "tourcard" 1 @("FAIL\s+firstcards: no card over the box") @("-IdleFile", $idle, "-Fault", "tourcard", "-Cases", "firstcards")
+Case "firstcards" 0 @("PASS\s+firstcards: no card over the box", "PASS\s+firstcards: a card comes after the box is closed") @("-IdleFile", $idle, "-Fault", "cardafter", "-Cases", "firstcards")
 Case "quick" 0 @("PASS\s+quick: both refused texts are back in the field, in order, once", "PASS\s+quick: only the later refused text comes back", "PASS\s+quick: two sends in all, no duplicate") @("-IdleFile", $idle, "-Cases", "quick")
 Case "lostgive" 1 @("FAIL\s+quick: both refused texts are back in the field") @("-IdleFile", $idle, "-Fault", "lostgive", "-Cases", "quick")
 # R2: no stimulus, a stimulus after the typing: inconclusive, never a pass (before: exit 0)

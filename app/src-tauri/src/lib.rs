@@ -1082,6 +1082,8 @@ fn provider_is_blocked(fake: bool, no_brain: Option<&str>, identifier: &str) -> 
 /// with the command's name only.
 fn provider_blocked(app: &AppHandle, command: &str) -> Result<(), AiError> {
     if !provider_is_blocked(duo::duo_fake(), std::env::var("STREAKBOOM_TEST_NO_BRAIN").ok().as_deref(), &app.config().identifier) {
+        // every request passes here: in the duospike build each one leaves a line, so that a run can show that none was made
+        if app.config().identifier == "com.streakboom.duospike" { duo::log(app, &format!("provider request: {command}")); }
         return Ok(());
     }
     duo::log(app, &format!("provider blocked: {command}"));

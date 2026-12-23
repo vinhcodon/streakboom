@@ -69,3 +69,33 @@ test("closing the chat without compositionend resets the draft mirror for the ne
   assert.equal(run([{ kind: "chat" }]), true, "a chat refresh preserves a current composition");
   assert.equal(run([{ kind: "none" }, { kind: "chat" }]), false, "the next draft can be reported");
 });
+
+test("Codex on #29: a close that never got compositionend leaves no old composition behind: at the next opening a plain Enter sends and the held return goes in once", async () => {
+  const { HeldReturns, RestoreInbox } = await import("./entry.ts");
+  const page = readFileSync(new URL("../routes/chatbox/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const pick = (name: string) => { const a = page.indexOf(`  function ${name}(`); assert.ok(a > 0, name); return page.slice(a, page.indexOf("\n  }\n", a) + 4); };
+  const focusLine = page.split("\n").find((l) => l.trim().startsWith("const onFocus = "))!;
+  const code = stripTypeScriptTypes(pick("resetAtClose") + pick("onKey") + focusLine);
+  const sent: string[] = [], acks: string[] = [], reports: boolean[] = [];
+  const inbox = new RestoreInbox();
+  const env: Record<string, unknown> = {
+    composing: true, draft: "typed ti", settledDraft: "typed ", chatKeyBelongsToIme, mentions: [], slash: [], recallIdx: -1, pawsMode: "chat",
+    reportComposition: (a: boolean) => reports.push(a), focusInput: () => {}, send: () => sent.push(env.draft as string), chatEnterSends,
+  };
+  env.returnsHeld = new HeldReturns((id, text) => { env.draft = inbox.apply(env.draft as string, id, text).draft; acks.push(id); });
+  (env.returnsHeld as InstanceType<typeof HeldReturns>).arrive(true, "r1", "alpha");
+  const api = new Function("env", `with (env) { ${code}; return { resetAtClose, onKey, onFocus }; }`)(env);
+  const enter = () => api.onKey({ key: "Enter", isComposing: false, keyCode: 13, shiftKey: false, preventDefault: () => {} });
+  api.onFocus(); // an ordinary blur and refocus keeps the composition
+  assert.equal(env.composing, true);
+  assert.equal(env.draft, "typed ti");
+  api.resetAtClose(); // the close; no compositionend ever comes
+  api.resetAtClose();
+  api.onFocus();
+  assert.deepEqual(reports, [true, false, false], "the old flag is not reported again");
+  assert.equal(env.draft, "typed \nalpha", "the settled draft and the return, never the candidate");
+  assert.deepEqual(acks, ["r1"]);
+  enter();
+  assert.deepEqual(sent, ["typed \nalpha"]);
+  assert.ok(page.includes('listen("chatbox-reset", resetAtClose)'));
+});

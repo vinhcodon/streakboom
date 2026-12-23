@@ -20,7 +20,7 @@ async function run(call: "invite" | "home", source: string, w: World = {}) {
     panel: w.panel ?? null, bubbleDraft: w.draft ?? "", lang: "vi", saidLast: "",
     entries: { busy: () => false, takeHeld: () => true }, restorer: { give: (t: string[]) => ev.push(`carry ${t.join()}`), giveSolo: (t: string[]) => ev.push(`to the bubble ${t.join()}`) }, talk: { tucked: () => {} },
     ui: UI.vi, introducePaws: async () => ev.push("introduce once"), sayOne: (l: string[]) => pickLine(l, null, () => 0), isDozing: (p: string) => p === "sleep",
-    refreshPawsOut: async () => {}, closePanel: () => ev.push("close panel"), pause: async () => {}, addNote: (t: string) => ev.push(`row ${t}`),
+    shelveCard: () => {}, refreshPawsOut: async () => {}, closePanel: () => ev.push("close panel"), pause: async () => {}, addNote: (t: string) => ev.push(`row ${t}`),
     scripted: async (pet: string, line: string) => ev.push(`say ${pet} ${line}`), sayAs: async (pet: string, line: string) => ev.push(`bubble ${pet} ${line}`),
     enterChatVisit: async (words: string) => { ev.push(`entry "${words}"`); return { outcome: w.outcome ?? "committed", g: 1 }; },
     invoke: async (cmd: string) => { ev.push(cmd); }, tuckPaws: async () => { ev.push("tuck"); return true; }, endEntry: () => {}, membership: {}, dropPetLines: (p: string) => ev.push(`drop ${p}`), lt: () => {},
@@ -92,7 +92,7 @@ function held() {
   const env: Record<string, unknown> = {
     invitation: null, pawsMode: "chat", pawsOutNow: false, peakOutNow: true, boxStays: false, quiet: false, away: false, pose: "idle", panel: null, bubbleDraft: "",
     entries: { busy: () => false, takeHeld: () => true }, restorer: { give: () => {}, giveSolo: () => {} }, talk: { tucked: () => {} }, sendQueue: { keepOnly: () => [] },
-    ui: UI.vi, introducePaws: async () => {}, sayOne: (l: string[]) => l[0], isDozing: () => false, refreshPawsOut: async () => {}, closePanel: () => {},
+    ui: UI.vi, introducePaws: async () => {}, sayOne: (l: string[]) => l[0], isDozing: () => false, shelveCard: () => {}, refreshPawsOut: async () => {}, closePanel: () => {},
     pause: () => new Promise<void>((r) => { go = r; }), addNote: () => {}, scripted: async (p: string, l: string) => ev.push(`say ${p} ${l}`), sayAs: async () => {},
     enterChatVisit: async () => { ev.push("entry"); return { outcome: "committed", g: 1 }; }, invoke: async () => {}, lt: () => {}, addressees: () => [],
   };
@@ -133,7 +133,7 @@ test("Codex on #29: a box lost during Peak's line cancels the invitation on the 
     entries: { busy: () => false, end: () => null, takeHeld: () => true }, deferred: { closed: () => {} }, sendGate: { end: () => {} },
     sendQueue: { takeAll: () => ["waiting"] }, boxMirror: { take: () => ({ draft: "draft", applied: [] }) }, boxComposing: false, compositionWaiters: [], soloReturns: [],
     restorer: { give: () => {}, giveSolo: () => {}, loseBox: (t: string[]) => ev.push(`lost ${t.join()}`) },
-    ui: UI.vi, sayOne: (l: string[]) => l[0], isDozing: () => false, refreshPawsOut: async () => {}, closePanel: () => {}, pause: async () => {}, addNote: () => {},
+    ui: UI.vi, sayOne: (l: string[]) => l[0], isDozing: () => false, shelveCard: () => {}, refreshPawsOut: async () => {}, closePanel: () => {}, pause: async () => {}, addNote: () => {},
     scripted: () => new Promise<void>((r) => { go = r; }), sayAs: async () => {}, enterChatVisit: async () => { ev.push("entry"); return { outcome: "committed", g: 1 }; },
     invoke: async () => {}, lt: () => {},
   };
@@ -144,4 +144,93 @@ test("Codex on #29: a box lost during Peak's line cancels the invitation on the 
   go();
   assert.equal(await first, "failed");
   assert.deepEqual(ev, ["lost waiting,draft"]);
+});
+
+/** The page's own card functions, with fake timers. */
+function cards(extra: Record<string, unknown> = {}) {
+  const pick = (name: string) => { const a = PAGE.indexOf(`  function ${name}(`); assert.ok(a > 0, name); return PAGE.slice(a, PAGE.indexOf("\n  }\n", a) + 4); };
+  const may = PAGE.split("\n").find((l) => l.startsWith("  const mayOpenByItself = "))!;
+  const a = PAGE.indexOf("        let tries = 0;\n        const tryConsent = "), b = PAGE.indexOf("        setTimeout(tryConsent, 12_000);", a);
+  const code = stripTypeScriptTypes(may + "\n" + pick("startTour") + pick("tourByItself") + pick("shelveCard") + PAGE.slice(a, b));
+  const timers: { at: number; f: () => void }[] = [];
+  let now = 0;
+  const env: Record<string, unknown> = {
+    invitation: null, boxStays: false, pawsOutNow: false, pawsMode: "chat", panel: null, quiet: false, bubbleOn: false, tourStep: 0, asks: 0,
+    entries: { busy: () => false }, data: { tour: { done: false }, telemetry: { consent: "unset" } },
+    stopTimers: () => {}, enter: () => {}, countsDaily: () => false, scheduleSave: () => {},
+    shouldAskConsent: () => (env.asks as number) < 2 && (env.data as { telemetry: { consent: string } }).telemetry.consent === "unset",
+    recordConsentAsk: (d: unknown) => { env.asks = (env.asks as number) + 1; return d; },
+    openPanel: (p: string) => { env.panel = p; },
+    setTimeout: (f: () => void, ms: number) => { timers.push({ at: now + ms, f }); },
+    ...extra,
+  };
+  const api = new Function("env", `with (env) { ${code}; return { tourByItself, shelveCard, tryConsent, mayOpenByItself }; }`)(env);
+  const advance = (ms: number) => {
+    const to = now + ms;
+    for (;;) {
+      timers.sort((x, y) => x.at - y.at);
+      if (!timers.length || timers[0].at > to) break;
+      const t = timers.shift()!; now = t.at; t.f();
+    }
+    now = to;
+  };
+  return { env, api, advance };
+}
+
+test("ADR-0200: a tour or consent timer never lands on the box; it waits without counting and opens after the box is closed", () => {
+  for (const which of ["tour", "consent"] as const) {
+    for (const during of [{ invitation: {} }, { boxStays: true }, { pawsOutNow: true }]) {
+      const c = cards(during);
+      (which === "tour" ? c.api.tourByItself : c.api.tryConsent)();
+      c.advance(30 * 60_000);
+      assert.equal(c.env.panel, null, which);
+      assert.equal(c.env.asks, 0, "no ask counted");
+      Object.assign(c.env, { invitation: null, boxStays: false, pawsOutNow: false });
+      c.advance(20_000);
+      assert.equal(c.env.panel, which);
+      assert.equal(c.env.asks, which === "consent" ? 1 : 0);
+    }
+  }
+});
+
+test("ADR-0200: a tour or consent card open when an invitation starts comes back after the box is closed, at the same step, once", () => {
+  for (const which of ["tour", "consent"] as const) {
+    const c = cards();
+    (which === "tour" ? c.api.tourByItself : c.api.tryConsent)();
+    c.env.tourStep = which === "tour" ? 2 : 0;
+    assert.equal(c.env.panel, which);
+    c.env.invitation = {};
+    c.api.shelveCard();
+    c.env.panel = null; // the invitation's closePanel
+    Object.assign(c.env, { invitation: null, boxStays: true });
+    c.advance(10 * 60_000);
+    assert.equal(c.env.panel, null, which);
+    c.env.boxStays = false;
+    c.advance(20_000);
+    assert.equal(c.env.panel, which);
+    if (which === "tour") assert.equal(c.env.tourStep, 2);
+    else assert.equal(c.env.asks, 1, "the same ask");
+    c.env.panel = null;
+    (c.env.data as { tour: { done: boolean }; telemetry: { consent: string } }).tour.done = true;
+    (c.env.data as { tour: { done: boolean }; telemetry: { consent: string } }).telemetry.consent = "off";
+    c.advance(10 * 60_000);
+    assert.equal(c.env.panel, null, "not a second time");
+  }
+  assert.match(PAGE, /shelveCard\(\);\n    const wasOpen = boxStays;/);
+});
+
+test("ADR-0200: without the experiment nothing holds a card back, and every timer that opens something asks the one rule", () => {
+  assert.equal(cards({ pawsMode: "walk", pawsOutNow: true }).api.mayOpenByItself(), true);
+  assert.equal(cards().api.mayOpenByItself(), true);
+  assert.ok(PAGE.includes("setTimeout(tourByItself, 4000)"));
+  assert.ok(PAGE.includes("panel !== null || !mayOpenByItself() || isNight("), "no offer and no automatic install during a visit");
+  assert.ok(PAGE.includes("if (mayOpenByItself()) return void startUpdate();"));
+  assert.ok(PAGE.split("mayOpenByItself()").length >= 14);
+});
+
+test("the harness's returning user gets no first-install card", async () => {
+  const { parse, shouldAskConsent, shouldAskDaily } = await import("./state.ts");
+  const ps = readFileSync(new URL("../../../scripts/windows/returning-user.ps1", import.meta.url), "utf8");
+  const d = parse(/'(\{.*\})'/.exec(ps)![1], Date.now());
+  assert.ok(d.tour.done && !shouldAskConsent(d) && !shouldAskDaily(d));
 });
