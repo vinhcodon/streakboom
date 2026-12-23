@@ -1,6 +1,6 @@
 # Inviting Paws and seeing Paws out: the copy (Vietnamese, English, Japanese)
 
-Status: **copy for implementation** of ADR-0200 decisions 1, 2 and 7. Written 2026-12-23 by Claude (C4, Voice and character), from C4's Vietnamese proposals of 2026-12-12 recorded in ADR-0200. Nothing here is built. The Vietnamese and English lines were checked against the charter, the voice rubric (`docs/plans/voice-review/rubric.md` on C4's local branch; gates G1 to G11) and the character canon (`persona/paws-voice.md`; the website's "Paws, Peak's dog"). **No native speaker has read the Japanese.** The choices that are Vinh's are listed at the end, with C4's pick.
+Status: **copy for implementation** of ADR-0200 decisions 1, 2 and 7. Written 2026-12-23 by Claude (C4, Voice and character), from C4's Vietnamese proposals of 2026-12-12 recorded in ADR-0200. Nothing here is built. The Vietnamese and English lines were checked against the charter, the voice rubric (`docs/plans/voice-review/rubric.md` on C4's local branch; gates G1 to G11) and the character canon (`persona/paws-voice.md`; the website's "Paws, Peak's dog"). **No native speaker has read the Japanese.** Vinh approved all four of C4's picks on 2026-12-23 ("Duyệt cả bốn"); section 10 records them.
 
 Kinds of text: **[S]** system text (plain, one fixed form, no character voice); **[P]** Peak in character; **[W]** Paws in character. Peak speaks with mình/bạn in Vietnamese (ADR-0148). Paws speaks with tôi/bạn, never ngài, chủ nhân, em, thần or tao (ADR-0153). In Japanese Peak uses plain forms with no です/ます and no にゃ (`voice-ja.md`). Paws has no Japanese rule yet, so it speaks plainly and politely-casual, as in Story Chapter 2 (ja).
 
@@ -12,7 +12,28 @@ ADR-0200 uses both: "Paws về" in the copy and "Paws ra" in the option C detail
 - "Về" (going home) matches the visit model: Paws comes in to visit and goes home. It is also the tray's own word, "Tiễn Paws về".
 - English and Japanese have no such clash: "Paws came in" / "Paws went home"; 「Pawsが来たよ」 / 「Pawsが帰ったよ」.
 
-**A clash to settle with this (Vinh's choice B below):** the send-in table of ADR-0179 (`VI_IN` in `lib/duo-command.ts`) accepts "Paws vào" as *sending Paws in* (hiding it). Under ADR-0200, "Paws vào" is the row for Paws *arriving*. A person who reads the row and then types "Paws vào" would send Paws away. C4's pick: drop "Paws vào" from the send-in wordings, and keep "Paws về", "Paws về nhà", "cất Paws", "Paws nghỉ", "Paws đi ngủ".
+**The clash this settles (choice B, decided 2026-12-23):** the send-in table of ADR-0179 accepted "Paws vào" as *sending Paws in* (hiding it), while under ADR-0200 "Paws vào" is the row for Paws *arriving*. English and Japanese had the same reversal ("send Paws in", "Paws go in", "Paws入って"). Section 1a is the final table.
+
+## 1a. The send-in wordings, final (amends ADR-0179 point 1; Vinh, 2026-12-23)
+
+**Rule:** a wording that reads as coming in, entering or coming back must never send Paws home. Every wording that holds "vào", "in", 入って or 戻って goes. The particles, the written forms (capitals, no diacritics, full-width, パウズ, a space before a Japanese wording) and ADR-0179 points 2 and 3 and ADR-0180 are unchanged.
+
+| | Stays (sends Paws home) | Goes (becomes an ordinary message) | Particles (unchanged) |
+|---|---|---|---|
+| VI | Paws về · Paws về nhà · cất Paws · Paws nghỉ · Paws đi ngủ | Paws vào | đi, nhé, nha, nhe, nào (also without diacritics) |
+| EN | send Paws away · put Paws away · take Paws away · tuck Paws away · tuck Paws · Paws go away | Paws go in · Paws go back in · send Paws in · bring Paws in · put Paws in · take Paws in · tuck Paws in · bring Paws away | please, now |
+| JA | Pawsしまって · Paws引っ込んで · Pawsお休み | Paws入って · Paws戻って | ね, よ |
+
+Why each goes:
+- **VI "Paws vào"** is the arrival row.
+- **EN "in"**: "send/bring/put/take Paws in" and "Paws go (back) in" read as bringing Paws into the chat. "Tuck Paws in" goes with them so that no "in" sends Paws home. "Bring Paws away" is not natural English and is dropped with "bring Paws in".
+- **JA 入って** means "come in". **戻って** is often "come back", so it could read as a call.
+
+"Tuck Paws" (alone) stays: it was in ADR-0179 and does not read as coming in.
+
+**Not decided (a proposal for later, not for C3 now):** home-going wordings to fill the gaps, matching the rows and the tray: EN "Paws go home", "send Paws home", "see Paws out"; JA 「Paws帰って」. They need Vinh's yes, and the Japanese a native reader.
+
+For C3, the tests in `app/src/lib/phrases.test.ts` (the send-in block, about line 290) need each "Goes" wording to become an ordinary message (`sendsPawsIn` false), and `duoCommandFor` must give no command for them. The older Paws modes (`parseDuoCommand`, not a chat member) are out of scope, as in ADR-0179.
 
 ## 2. Tray menu items [S]
 
@@ -102,7 +123,7 @@ A typed invitation while Paws is in is an ordinary message to Paws (section 3), 
 | Hết ca của tôi. Chào bạn, chào Peak. | My shift is over. Goodbye, and goodbye, Peak. | わたしの番はおしまい。またね、Peakも。 |
 | Tôi xin phép về. Tôi lùi ra cửa. | If you'll excuse me, I'll go home. Backing out the door. | そろそろ帰るね。後ろ向きで出ていくね。 |
 
-The Japanese 「またね」 is the ordinary "bye" and carries no plea to come back. If Vinh wants no hint of a next visit at all, use 「さようなら、Peakも。」 instead (not verified with a native reader).
+The Japanese 「またね」 is the ordinary "bye" and carries no plea to come back. Vinh chose 「またね」 on 2026-12-23 (choice D).
 
 **The row [S]:** VI "Paws về" · EN "Paws went home" · JA 「Pawsが帰ったよ」.
 
@@ -143,26 +164,28 @@ The second sentence keeps the "two grammars" of ADR-0200 visible: no `@` to invi
 - **G4:** Peak's teasing ("lạch bạch", "Chỗ lại rộng rồi") is aimed at Paws, never at the person.
 - **G10, form:** every line is short, finished and has no emoji.
 - **G11, address:** Peak uses mình/bạn, Paws uses tôi/bạn. Neither uses a forbidden word.
-- **Canon:** Paws is a dog, Peak's dog, a self-appointed butler who visits, as on the website and in ADR-0164 (but see choice A).
+- **Canon:** Paws is a dog, Peak's dog, a self-appointed butler who visits, as on the website and in ADR-0164 (choice A: the persona now says so too).
 
-## 10. Choices for Vinh (multiple choice; C4's pick first)
+## 10. Choices for Vinh: decided 2026-12-23
+
+Vinh approved option 1, C4's pick, for all four ("Duyệt cả bốn"). The options are kept below for the record.
 
 **A. Where Paws lives, in the persona file.** `paws-voice.md` begins "a small, eager dog who **lives in the corner of the user's screen** beside a cat named Peak". ADR-0164, ADR-0200 and the website have Paws only *visiting*. This copy follows the visit model.
-1. **(C4's pick)** Change the persona's first sentence to "a small, eager dog who **drops by the user's screen when invited**, to visit a cat named Peak". It matches the product and the website, so the model's lines stop implying that Paws is always there.
+1. **(decided)** Change the persona's first sentence to "a small, eager dog who **drops by the user's screen when invited**, to visit a cat named Peak". It matches the product and the website, so the model's lines stop implying that Paws is always there.
 2. Keep the persona as it is. The model may then say things like "I live here in the corner", which contradicts the invitation.
 3. Decide later, after a test build, by reading model lines.
 
 **B. "Paws vào" in the send-in table (ADR-0179).** The arrival row is "Paws vào", yet typing "Paws vào" today sends Paws away.
-1. **(C4's pick)** Remove "Paws vào" (and "paws vao") from the send-in wordings, so "vào" always means coming in. This is a small amendment to ADR-0179.
+1. **(decided; all three languages, section 1a)** Remove "Paws vào" (and "paws vao") from the send-in wordings, so "vào" always means coming in. This is a small amendment to ADR-0179.
 2. Keep it, and change the arrival row to "Paws tới" so "vào" keeps meaning "go back in".
 3. Keep both as they are (a known contradiction).
 
 **C. "Paws ơi" as an invitation while Paws is out.**
-1. **(C4's pick)** Not an invitation (this copy): a greeting is easy to type by chance.
+1. **(decided)** Not an invitation (this copy): a greeting is easy to type by chance.
 2. An invitation, as in C4's first proposal of 2026-12-12.
 
 **D. Paws's Japanese goodbye.**
-1. **(C4's pick)** 「またね」 ("bye"; ordinary, no plea).
+1. **(decided)** 「またね」 ("bye"; ordinary, no plea).
 2. 「さようなら」 (no hint of a next time, but colder).
 
 ## Not verified
@@ -170,4 +193,5 @@ The second sentence keeps the "two grammars" of ADR-0200 visible: no `@` to invi
 - **No native speaker has read the Japanese.** Every Japanese line here is C4's own and unverified, including the tone of Paws's lines and 「詰めてあげる」, 「トコトコ」, 「気をつけ」.
 - The English has not been read by a native speaker.
 - None of these lines has been seen in the real bubble, box or tray menu, or timed against C5's sequence.
-- The matcher rules in section 3 are a specification, not code. Their edge cases (particles in a row, "Peak ơi" with no comma, full-width text) need the tests of `duo-command.test.ts` when C3 implements them.
+- The persona's new first sentence is in `paws-voice.md`, but **no model line written with it has been read**.
+- The matcher rules in sections 1a and 3 are a specification, not code. Their edge cases (particles in a row, "Peak ơi" with no comma, full-width text) need the tests of `duo-command.test.ts` when C3 implements them.
