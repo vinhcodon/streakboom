@@ -88,7 +88,7 @@ function Press([string]$p) {
 
 function Handle([string]$c) {
   if ($c -like "press:*") { Press $c.Substring(6) }
-  elseif ($c -eq "type:@paws hi") {
+  elseif ($c -eq "type:call Paws") {
     $S.gen++; $g = $S.gen
     Log "entry g=${g}: committed"; if ($Fault -ne "nobox") { $box.Show(); SetFront (Hwnd $box) }; $S.visit = $true
     Log "entry g=${g}: the box shown and focused at the commit"

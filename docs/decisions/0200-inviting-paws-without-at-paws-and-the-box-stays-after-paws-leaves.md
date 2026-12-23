@@ -64,3 +64,11 @@ The invitation should not look like a chat application's mention in Peak's own b
 
 ## Not verified
 Nothing is built. All the costs above are from reading the code (ADR-0164 to ADR-0167, `duo.rs`, `lib.rs`, `+page.svelte`), not from a run.
+
+## Implementation notes (coordinator defaults, 2026-12-23; not the author's decisions)
+
+- Messages waiting when Paws leaves stay queued and Peak answers them. A waiting message addressed only to Paws goes back to the box's field, unsent.
+- The box's slash item for sending Paws home carries the tray's words. Neither pin item is listed while nothing fades (chat-member mode). Removing `/pin` for good is the author's choice, after T4.
+- The fade is retired for chat-member visits; the portrait and walking modes keep it. T3a's live fade cases therefore do not apply to a chat-member visit.
+- The shortcut never hides the box (ADR-0159). The optional Peak line after Paws leaves is not built.
+- A draft in the box stays in the box when it is closed. For the author to notice in T4: the next chat opens in the bubble, where that draft is not seen.

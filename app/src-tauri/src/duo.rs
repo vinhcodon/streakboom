@@ -1215,7 +1215,10 @@ fn box_session(app: &AppHandle, open: bool) -> bool {
 fn end_box_session(app: &AppHandle) {
     let was = box_session(app, false);
     let tucked = portrait_dismiss(app);
-    if was && !tucked && chat_member() { let _ = app.emit_to("main", "duo-visit-ended", ()); }
+    if was && !tucked && chat_member() {
+        log(app, "visit ended with the chat: the box session ended after Paws had left");
+        let _ = app.emit_to("main", "duo-visit-ended", ());
+    }
 }
 
 /// ADR-0200 decision 2, the two calls of the tray (C3): they return at once; the pet page does the work and owns the lines.

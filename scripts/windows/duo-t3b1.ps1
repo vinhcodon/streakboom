@@ -470,7 +470,7 @@ try {
   if ($list -contains "visit" -or $list -contains "ending") {
     Note "CASE" "visit: an invitation enters, then every press gives the box the keyboard"
     WaitIdle # the box takes the keyboard at the entry only when Windows allows it (T3a's first live check)
-    $t = Cmd "type:@paws hi"
+    $t = Cmd "type:call Paws"
     $c = WaitLine $t '^entry g=\d+: committed' 10000
     $f = WaitLine $t '^entry g=\d+: (the box shown and focused at the commit|not focused)' 10000
     if (-not $c) { VoidErr "visit: Paws did not join (no commit in 10 s)" }
@@ -643,11 +643,19 @@ try {
 
   if ($list -contains "boxlost") {
     Note "CASE" "boxlost (row 30a): the box destroyed, then reloaded, in a visit: the visit ends once and the unsent draft is the bubble input's draft at its next opening"
-    foreach ($aid in @("boxdestroy", "boxreload")) {
+    # the third run: Paws has left and the box stayed (ADR-0200); a lost box then does the same
+    foreach ($run in @("boxdestroy", "boxreload", "boxdestroy after Paws left")) {
+      $aid = ($run -split " ")[0]
       WaitIdle
-      $t = Cmd "type:@paws hi"
-      if (-not (WaitShown $BOX $true 8000)) { VoidErr "boxlost ($aid): the box did not show: no visit" }
+      $t = Cmd "type:call Paws"
+      if (-not (WaitShown $BOX $true 8000)) { VoidErr "boxlost ($run): the box did not show: no visit" }
       Start-Sleep -Seconds 3
+      if ($run -ne $aid) {
+        $l = Cmd "pawsleave"
+        if (-not (WaitLine $l "paws left the chat" 5000)) { VoidErr "boxlost ($run): Paws did not leave" }
+        Start-Sleep -Seconds 2
+        if (-not (Shown $BOX)) { VoidErr "boxlost ($run): the box did not stay" }
+      }
       $want = "unsent words for $aid"
       [void](Cmd "draft:$want")
       Start-Sleep -Seconds 1
@@ -672,7 +680,7 @@ try {
   if ($list -contains "body") {
     Note "CASE" "body (row 29): sleep and an outside hide of Peak during a visit keep the visit, and a line of Paws does not reveal Peak (touch, drag, push and leaving are by hand)"
     WaitIdle
-    [void](Cmd "type:@paws hi")
+    [void](Cmd "type:call Paws")
     if (-not (WaitShown $BOX $true 8000)) { VoidErr "body: the box did not show: no visit" }
     [void](Cmd "pinbox")
     Start-Sleep -Seconds 4
@@ -700,7 +708,7 @@ try {
   if ($list -contains "scale") {
     Note "CASE" "scale (row 31, by hand): the box shows; the PERSON changes the display scale; the harness reads only the box's rectangle"
     WaitIdle
-    [void](Cmd "type:@paws hi")
+    [void](Cmd "type:call Paws")
     if (-not (WaitShown $BOX $true 8000)) { VoidErr "scale: the box did not show" }
     [void](Cmd "pinbox")
     Start-Sleep -Seconds 4
