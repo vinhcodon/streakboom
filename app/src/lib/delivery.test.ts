@@ -126,14 +126,14 @@ for (const [kind, said] of [
     const c = fakeClock();
     const { q, log } = pageQueue(c, (t) => (t === "A" ? said : null));
     assert.equal(q.send("A", 0), "now");
-    assert.equal(q.send("@paws hi", 1), "queued");
+    assert.equal(q.send("gọi Paws", 1), "queued");
     assert.equal(q.send("C", 2), "queued");
     await flush();
     assert.deepEqual(log, ["dispatch A @0", `presented ${said} @0`]);
     await c.advance(readBeat(said) - 1);
     assert.equal(log.length, 2, "B waits through A's whole read beat");
     await c.advance(1);
-    assert.deepEqual(log.slice(2), [`dispatch @paws hi @${readBeat(said)}`, `dispatch C @${readBeat(said)}`], "B first, then C");
+    assert.deepEqual(log.slice(2), [`dispatch gọi Paws @${readBeat(said)}`, `dispatch C @${readBeat(said)}`], "B first, then C");
   });
 }
 
@@ -152,13 +152,13 @@ test("ADR-0176: an invitation sent after A's call settled, while A's line is sti
   q.send("A", 0);
   await flush();
   await c.advance(1000); // A was answered and is being read; nothing is being handled
-  assert.equal(q.send("@paws hi", 1000), "queued", "held, not sent");
-  assert.deepEqual(q.waiting().map((w) => w.text), ["@paws hi"], "it shows as waiting");
+  assert.equal(q.send("gọi Paws", 1000), "queued", "held, not sent");
+  assert.deepEqual(q.waiting().map((w) => w.text), ["gọi Paws"], "it shows as waiting");
   assert.equal(q.send("C", 1001), "queued", "a message behind it waits behind it");
   await c.advance(readBeat(ANSWER) - 1000 - 1);
   assert.equal(log.length, 2);
   await c.advance(1);
-  assert.deepEqual(log.slice(2), [`dispatch @paws hi @${readBeat(ANSWER)}`, `dispatch C @${readBeat(ANSWER)}`]);
+  assert.deepEqual(log.slice(2), [`dispatch gọi Paws @${readBeat(ANSWER)}`, `dispatch C @${readBeat(ANSWER)}`]);
 });
 
 test("ADR-0176: a plain B queued before an invitation C goes as before; C waits for A's and B's deliveries", async () => {
@@ -167,13 +167,13 @@ test("ADR-0176: a plain B queued before an invitation C goes as before; C waits 
   const { q, log } = pageQueue(c, (t) => (t === "A" ? ANSWER : t === "B" ? B_LINE : null));
   q.send("A", 0);
   q.send("B", 1);
-  q.send("@paws hi", 2);
+  q.send("gọi Paws", 2);
   await flush();
   assert.deepEqual(log, ["dispatch A @0", `presented ${ANSWER} @0`, "dispatch B @0", `presented ${B_LINE} @0`], "B is not held");
   await c.advance(readBeat(ANSWER));
   assert.equal(log.length, 4, "A's line ended, B's is still read: C still waits");
   await c.advance(readBeat(B_LINE) - readBeat(ANSWER));
-  assert.deepEqual(log.slice(4), [`dispatch @paws hi @${readBeat(B_LINE)}`]);
+  assert.deepEqual(log.slice(4), [`dispatch gọi Paws @${readBeat(B_LINE)}`]);
 });
 
 test("rows 4 and 5 with an invitation that waits only on a delivery: it counts as queued; a close takes it with what is behind it, Quiet keeps it", async () => {
@@ -183,9 +183,9 @@ test("rows 4 and 5 with an invitation that waits only on a delivery: it counts a
     const { q, log } = pageQueue(c, (t) => (t === "A" ? ANSWER : null));
     q.send("A", 0);
     await flush();
-    q.send("@paws hi", 100); // held on A's delivery only
+    q.send("gọi Paws", 100); // held on A's delivery only
     q.send("C", 101);
-    assert.deepEqual(q.takeFrom((t) => isInvitation(t, { peak: true, paws: false })), ["@paws hi", "C"]);
+    assert.deepEqual(q.takeFrom((t) => isInvitation(t, { peak: true, paws: false })), ["gọi Paws", "C"]);
     await c.advance(readBeat(ANSWER) + 10);
     assert.deepEqual(log, ["dispatch A @0", `presented ${ANSWER} @0`], "neither is sent after the delivery ends");
     assert.equal(q.send("D", 5000), "now", "the queue is free again");
@@ -196,12 +196,12 @@ test("rows 4 and 5 with an invitation that waits only on a delivery: it counts a
     const { q, log } = pageQueue(c, (t) => (t === "A" ? ANSWER : null));
     q.send("A", 0);
     await flush();
-    q.send("@paws hi", 100);
+    q.send("gọi Paws", 100);
     q.send("C", 101);
     assert.deepEqual(q.keepOnly((t) => isInvitation(t, { peak: true, paws: false })), ["C"]);
-    assert.deepEqual(q.waiting().map((w) => w.text), ["@paws hi"]);
+    assert.deepEqual(q.waiting().map((w) => w.text), ["gọi Paws"]);
     await c.advance(readBeat(ANSWER));
-    assert.deepEqual(log.slice(2), [`dispatch @paws hi @${readBeat(ANSWER)}`], "the kept invitation goes once A is read; C is never sent");
+    assert.deepEqual(log.slice(2), [`dispatch gọi Paws @${readBeat(ANSWER)}`], "the kept invitation goes once A is read; C is never sent");
   }
 });
 
@@ -214,7 +214,7 @@ async function heldInvitation() {
   pq.q.send("A", 0);
   await flush();
   await c.advance(500); // A's call settled; its line is being read
-  assert.equal(pq.q.send("@paws come", 500), "queued");
+  assert.equal(pq.q.send("call Paws", 500), "queued");
   await flush();
   return { c, ...pq };
 }
@@ -222,7 +222,7 @@ const dispatched = (log: string[]) => log.filter((l) => l.startsWith("dispatch "
 
 test("a close takes the held invitation (row 4): a plain message sent next goes at once, before A's read beat ends, not after it", async () => {
   const { c, q, log } = await heldInvitation();
-  assert.deepEqual(q.takeFrom((t) => isInvitation(t, { peak: true, paws: false })), ["@paws come"]);
+  assert.deepEqual(q.takeFrom((t) => isInvitation(t, { peak: true, paws: false })), ["call Paws"]);
   assert.equal(q.send("plain", 600), "now", "nothing is ahead of it any more");
   await flush();
   assert.deepEqual(dispatched(log), ["dispatch A @0", "dispatch plain @500"], "dispatched at once (the fake clock has not moved)");
@@ -235,7 +235,7 @@ test("a close takes the held invitation (row 4): a plain message sent next goes 
 
 test("the end of a visit takes everything (takeAll): a plain message sent next goes at once", async () => {
   const { c, q, log } = await heldInvitation();
-  assert.deepEqual(q.takeAll(), ["@paws come"]);
+  assert.deepEqual(q.takeAll(), ["call Paws"]);
   assert.equal(q.send("plain", 600), "now");
   await flush();
   assert.deepEqual(dispatched(log), ["dispatch A @0", "dispatch plain @500"]);
@@ -246,14 +246,14 @@ test("the end of a visit takes everything (takeAll): a plain message sent next g
 test("after the take, a new invitation sent while A is still read waits again, and goes once A's read beat ends", async () => {
   const { c, q, log } = await heldInvitation();
   q.takeFrom((t) => isInvitation(t, { peak: true, paws: false }));
-  assert.equal(q.send("@paws again", 600), "queued");
+  assert.equal(q.send("gọi Paws đi", 600), "queued");
   assert.equal(q.send("behind it", 601), "queued", "a plain message behind the new invitation waits behind it");
   await flush();
   assert.deepEqual(dispatched(log), ["dispatch A @0"]);
   await c.advance(readBeat(ANSWER) - 500 - 1);
   assert.deepEqual(dispatched(log), ["dispatch A @0"]);
   await c.advance(1);
-  assert.deepEqual(dispatched(log), ["dispatch A @0", `dispatch @paws again @${readBeat(ANSWER)}`, `dispatch behind it @${readBeat(ANSWER)}`], "in order, each once");
+  assert.deepEqual(dispatched(log), ["dispatch A @0", `dispatch gọi Paws đi @${readBeat(ANSWER)}`, `dispatch behind it @${readBeat(ANSWER)}`], "in order, each once");
 });
 
 test("Quiet keeps the held invitation (row 5): it keeps waiting until A is read; what Quiet gave back never goes", async () => {
@@ -263,7 +263,7 @@ test("Quiet keeps the held invitation (row 5): it keeps waiting until A is read;
   await flush();
   assert.deepEqual(dispatched(log), ["dispatch A @0"], "still held after the list changed");
   await c.advance(readBeat(ANSWER));
-  assert.deepEqual(dispatched(log), ["dispatch A @0", `dispatch @paws come @${readBeat(ANSWER)}`]);
+  assert.deepEqual(dispatched(log), ["dispatch A @0", `dispatch call Paws @${readBeat(ANSWER)}`]);
 });
 
 test("the hold is only for an invitation: with Paws already in the group a bare @paws is an ordinary message and is not held", async () => {
@@ -294,16 +294,16 @@ test("row 4: a close with an invitation queued gives back the invitation and eve
   const out = { peak: true, paws: false };
   q.send("A", 0); // being handled
   q.send("X", 1); // a solo message before the invitation
-  q.send("@paws come and see", 2);
+  q.send("call Paws please", 2);
   q.send("C", 3);
   const delivered: { id: string; text: string }[] = [];
   const restorer = new Restorer(async (id, text) => { delivered.push({ id, text }); });
   const back = q.takeFrom((t) => isInvitation(t, out)); // the page, on chatbox-closed, outside an entry
-  assert.deepEqual(back, ["@paws come and see", "C"]);
+  assert.deepEqual(back, ["call Paws please", "C"]);
   restorer.give(back);
   const inbox = new RestoreInbox();
   const first = inbox.apply("half a sent", delivered[0].id, delivered[0].text);
-  assert.equal(first.draft, "half a sent\n@paws come and see\nC", "the existing draft first, then the returned messages in order");
+  assert.equal(first.draft, "half a sent\ncall Paws please\nC", "the existing draft first, then the returned messages in order");
   assert.equal(inbox.apply(first.draft, delivered[0].id, delivered[0].text).applied, false, "a second delivery of the same return changes nothing");
   hold();
   await flush();
@@ -344,15 +344,15 @@ test("row 5: Quiet with an invitation queued keeps the invitation; every other u
 test("row 7: during an entry, other messages and invitations queue in order (FIFO)", async () => {
   const sent: string[] = [];
   let hold: () => void = () => {};
-  const q = new SendQueue(async (t) => { sent.push(t); if (t === "@paws hi") await new Promise<void>((r) => { hold = r; }); }, async () => {});
-  q.send("@paws hi", 0); // the entry is in progress while its dispatch is pending
+  const q = new SendQueue(async (t) => { sent.push(t); if (t === "gọi Paws") await new Promise<void>((r) => { hold = r; }); }, async () => {});
+  q.send("gọi Paws", 0); // the entry is in progress while its dispatch is pending
   q.send("B", 1);
-  q.send("@paws again", 2);
+  q.send("gọi Paws đi", 2);
   q.send("C", 3);
-  assert.deepEqual(q.waiting().map((w) => w.text), ["B", "@paws again", "C"]);
+  assert.deepEqual(q.waiting().map((w) => w.text), ["B", "gọi Paws đi", "C"]);
   hold();
   await flush();
-  assert.deepEqual(sent, ["@paws hi", "B", "@paws again", "C"]);
+  assert.deepEqual(sent, ["gọi Paws", "B", "gọi Paws đi", "C"]);
 });
 
 test("row 7 and ADR-0167 decision 3: with Paws in the group, a repeated bare @paws is no invitation (no member added) but an ordinary message to Paws", () => {
@@ -361,8 +361,8 @@ test("row 7 and ADR-0167 decision 3: with Paws in the group, a repeated bare @pa
   assert.deepEqual(summons("@paws", inGroup), [], "it calls nobody out");
   assert.deepEqual(addressees("@paws", inGroup), ["paws"], "it is addressed to Paws");
   const solo = { peak: true, paws: false };
-  assert.equal(isInvitation("@paws", solo), true);
-  assert.equal(isInvitation("@paws what do you think", solo), true);
+  assert.equal(isInvitation("@paws", solo), false, "ADR-0200 decision 1: @paws no longer invites");
+  assert.equal(isInvitation("@paws what do you think", solo), false);
   assert.equal(isInvitation("gọi Paws ra", solo), true);
   assert.equal(isInvitation("call Paws", solo), true);
   assert.equal(isInvitation("@peak hi", solo), false);
@@ -548,14 +548,14 @@ for (const [kind, outcome] of [
       const q = new SendQueue(async (m) => { sent.push(`${m}@${c.now()}`); if (m === "A") void sayAlone(d, st.s, text, "A"); }, async () => {}, () => {},
         { holds: (m) => isInvitation(m, { peak: true, paws: false }), delivering: () => d.pending() > 0, delivered: () => d.idle() });
       q.send("A", 0);
-      q.send("@paws hi", 1);
+      q.send("gọi Paws", 1);
       await flush();
       nat.box.shift()!.release(false);
       await flush();
       if (cancelIt) {
         st.cancel(); d.cutAll(); // a clear while the bubble is placed
         await flush();
-        assert.deepEqual(sent, ["A@0", "@paws hi@0"], "the invitation is released at once");
+        assert.deepEqual(sent, ["A@0", "gọi Paws@0"], "the invitation is released at once");
         nat.bubble.shift()!.release(true);
         await flush();
         nat.box.shift()?.release(false);
@@ -570,7 +570,7 @@ for (const [kind, outcome] of [
         await c.advance(readBeat(text) - 1);
         assert.deepEqual(sent, ["A@0"], "held through the read beat");
         await c.advance(1);
-        assert.deepEqual(sent, ["A@0", `@paws hi@${readBeat(text)}`]);
+        assert.deepEqual(sent, ["A@0", `gọi Paws@${readBeat(text)}`]);
       }
     }
   });

@@ -88,3 +88,14 @@ test("a damaged or empty file is still safe", () => {
   assert.doesNotThrow(() => parseMemory("[1,2,3]"));
   assert.equal(parse(null, NOW).mood, defaultData(NOW).mood);
 });
+
+test("ADR-0200 decision 2c: pawsIntroduced is added with a default; an older memory.json reads as not introduced, and a true value is kept", () => {
+  assert.equal(defaultMemory().pawsIntroduced, false);
+  const old = JSON.parse(JSON.stringify(defaultMemory())) as Record<string, any>;
+  delete old.pawsIntroduced;
+  assert.equal(parseMemory(JSON.stringify(old)).pawsIntroduced, false, "a file from before the field");
+  assert.equal(parseMemory(JSON.stringify({ ...old, pawsIntroduced: "yes" })).pawsIntroduced, false, "only true counts");
+  const m = parseMemory(JSON.stringify({ ...old, pawsIntroduced: true }));
+  assert.equal(m.pawsIntroduced, true);
+  assert.deepEqual(parseMemory(JSON.stringify(m)), m, "read back the same");
+});

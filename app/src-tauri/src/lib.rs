@@ -109,6 +109,10 @@ struct AppState {
     quiet_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     /// The other tray items, so that their text can follow the language (`set_tray_labels`).
     tray_items: Mutex<Option<[MenuItem<tauri::Wry>; 3]>>,
+    /// ADR-0200 decision 2a: the tray's one Paws item (with the experiment and Paws as a chat member only), and its two texts [invite, see out] in the
+    /// app's language; the text follows Paws's presence (`tray_paws_changed`).
+    paws_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    paws_labels: Mutex<[String; 2]>,
     /// Which part of the settings window to scroll to when it opens ("brain"). A window URL
     /// with a query string is not reliable across dev and release, so the page asks for it.
     settings_section: Mutex<Option<String>>,
@@ -947,10 +951,17 @@ fn open_settings_async(app: &AppHandle) {
 }
 
 /// The text of the tray menu in the app's language (the page sends it at start and whenever the language changes):
-/// [Show / Hide, Settings, Quiet mode, Quit]. An empty or missing entry keeps the English default.
+/// [Show / Hide, Settings, Quiet mode, Quit, Invite Paws in, See Paws out]. An empty or missing entry keeps the English default.
 #[tauri::command]
-fn set_tray_labels(state: State<AppState>, labels: Vec<String>) {
+fn set_tray_labels(app: AppHandle, state: State<AppState>, labels: Vec<String>) {
     let pick = |i: usize| labels.get(i).map(|s| s.trim()).filter(|s| !s.is_empty()).map(str::to_string);
+    // ADR-0200 decision 2a: the Paws item's two texts, applied at once for the current presence
+    {
+        let mut pl = state.paws_labels.lock().unwrap();
+        if let Some(t) = pick(4) { pl[0] = t; }
+        if let Some(t) = pick(5) { pl[1] = t; }
+    }
+    if duo::chat_member() { tray_paws_changed(&app, duo::paws_in(&app)); }
     if let Some([toggle, settings, quit]) = state.tray_items.lock().unwrap().as_ref() {
         if let Some(t) = pick(0) {
             let _ = toggle.set_text(t);
@@ -966,6 +977,17 @@ fn set_tray_labels(state: State<AppState>, labels: Vec<String>) {
         if let Some(item) = state.quiet_item.lock().unwrap().as_ref() {
             let _ = item.set_text(t);
         }
+    }
+}
+
+/// ADR-0200 decision 2a: the tray's Paws item follows Paws's presence: "Invite Paws in" while Paws is not in the room, "See Paws out" while Paws is (the
+/// texts in the app's language, `set_tray_labels`). C2's duo code calls it on every change of presence, at start included; it only sets a text, so it is
+/// safe from any thread and returns at once. Without the item (no experiment, or Paws not a chat member) it does nothing.
+pub(crate) fn tray_paws_changed(app: &AppHandle, in_room: bool) {
+    let state = app.state::<AppState>();
+    let text = state.paws_labels.lock().unwrap()[if in_room { 1 } else { 0 }].clone();
+    if let Some(item) = state.paws_item.lock().unwrap().as_ref() {
+        let _ = item.set_text(text);
     }
 }
 
@@ -1977,6 +1999,15 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     // with the duo flag the menu is only Quiet mode, Settings and Quit: a click on the icon opens the chat, and the pets are called in the chat (ADR-0160)
     let menu = if duo::enabled() { Menu::with_items(app, &[&settings, &quiet_item, &quit])? } else { Menu::with_items(app, &[&toggle, &settings, &quiet_item, &quit])? };
+    // ADR-0200 decision 2a: with Paws as a chat member the menu opens with one Paws item, whose text follows Paws's presence; it works without AI and goes
+    // through the one entry path (duo::paws_invite) or the one leave path (duo::paws_leave), decided by Paws's presence when it is chosen
+    if duo::chat_member() {
+        let in_room = duo::paws_in(app);
+        let label = app.state::<AppState>().paws_labels.lock().unwrap()[if in_room { 1 } else { 0 }].clone();
+        let paws_item = MenuItem::with_id(app, "paws", label, true, None::<&str>)?;
+        menu.insert(&paws_item, 0)?;
+        *app.state::<AppState>().paws_item.lock().unwrap() = Some(paws_item);
+    }
     // a developer build and every Preview build, never a Stable one (ADR-0116): show what Peak believes about the screen
     if overlay_allowed() {
         menu.append(&MenuItem::with_id(app, "overlay", "Terrain overlay (Preview)", true, None::<&str>)?)?;
@@ -1993,6 +2024,7 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "toggle" => toggle_visibility(app), // not in the menu with the duo flag (ADR-0160)
             "settings" => open_settings_async(app),
+            "paws" => { if duo::paws_in(app) { duo::paws_leave(app) } else { duo::paws_invite(app) } } // ADR-0200 2a: both return at once (C2's contract)
             "quiet" => set_quiet(app, quiet_ref.is_checked().unwrap_or(false)),
             "quit" => quit_app(app),
             "picture" => {
@@ -2103,6 +2135,8 @@ pub fn run() {
                 bubble: Mutex::new(BubbleState::default()),
                 quiet_item: Mutex::new(None),
                 tray_items: Mutex::new(None),
+                paws_item: Mutex::new(None),
+                paws_labels: Mutex::new(["Invite Paws in".to_string(), "See Paws out".to_string()]),
                 settings_section: Mutex::new(None),
                 bubble_gen: AtomicU64::new(0),
                 bubble_anchor: Mutex::new("main".to_string()),
