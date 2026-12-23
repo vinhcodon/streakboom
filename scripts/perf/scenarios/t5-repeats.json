@@ -1,0 +1,17 @@
+{
+  "name": "t5-repeats",
+  "build": "t5",
+  "about": "OPTIONAL second T5 segment, only if the first shows private memory rising over its five visits (see cpu-method.md, T5 run list): twenty visits in a row, then teardown, to see whether the rise levels off. Same build and flags as t5-duo.",
+  "env": { "STREAKBOOM_DUO": "1", "STREAKBOOM_DUO_FAKE": "1", "STREAKBOOM_PAWS_CHAT": "1" },
+  "warmupSec": 30,
+  "commandGapSec": 5,
+  "sampleSec": 1,
+  "phases": [
+    { "name": "1_solo_idle", "intervals": 2, "intervalSec": 15 },
+    { "group": "5_repeated_visits", "repeat": 20, "phases": [
+      { "name": "5a_repeat_visit", "commands": [{ "cmd": "type:@paws hi", "expect": "^entry g=\\d+: committed", "timeoutMs": 10000 }], "settleSec": 8, "during": ["type:hello again"], "intervals": 1, "intervalSec": 15 },
+      { "name": "5b_repeat_after", "commands": [{ "cmd": "press:tray", "expect": "^visit ended with the chat", "timeoutMs": 5000 }], "settleSec": 25, "intervals": 1, "intervalSec": 15 }
+    ] },
+    { "name": "6_teardown", "settleSec": 60, "intervals": 2, "intervalSec": 15 }
+  ]
+}

@@ -1,0 +1,109 @@
+# The dry suite of perf-run.ps1 (T5): offline, no Streakboom program, no live lock, no app data. Each check runs the real perf-run.ps1 with -Dry on
+# t3b1-fakeprogram.ps1 (a PowerShell stand-in that reads the same command file and writes the same log lines) in a scratch folder with a scratch lock.
+# live-lock: not-live it drives perf-run.ps1 -Dry only: scratch data, scratch lock, the fake program; the live refusals it checks stop before anything starts
+# Run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\perf-run-dry.ps1 [-TimeScale 0.1] [-Full]   (-Full: segment 1 at the given scale)
+param([double]$TimeScale = 0.1, [switch]$Full, [string]$Scratch = (Join-Path $env:TEMP ("perf-dry-" + (Get-Date -Format "yyyyMMdd-HHmmss"))))
+$ErrorActionPreference = "Stop"
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = Split-Path -Parent (Split-Path -Parent $here)
+. (Join-Path $here "live-lock.ps1")
+$run = Join-Path $here "perf-run.ps1"
+$sc = Join-Path $repo "scripts\perf\scenarios"
+$fails = 0
+function Check([bool]$ok, [string]$what) { if ($ok) { "ok   $what" } else { "FAIL $what"; $script:fails++ } }
+New-Item -ItemType Directory -Force $Scratch | Out-Null
+function Fresh([string]$name) {
+  $d = Join-Path $Scratch $name; New-Item -ItemType Directory -Force (Join-Path $d "data") | Out-Null
+  Set-Content (Join-Path $d "data\pet.json") '{"name":"dry"}' -Encoding utf8 # a file that must come back byte for byte
+  New-Item -ItemType Directory -Force (Join-Path $d "data\sub") | Out-Null; Set-Content (Join-Path $d "data\sub\memory.json") '{"m":1}' -Encoding utf8
+  $lock = Join-Path $d "live.lock"
+  @{ dir = $d; data = (Join-Path $d "data"); lock = $lock; root = (Join-Path $d "run") }
+}
+function Hashes([string]$dir) { @(Get-ChildItem $dir -Recurse -File | ForEach-Object { "{0} {1}" -f $_.FullName.Substring($dir.Length), (Get-FileHash $_.FullName).Hash } | Sort-Object) -join "|" }
+function Invoke-Run($f, [string]$lease, [string[]]$plan, [string[]]$extra = @()) {
+  $ErrorActionPreference = "Continue" # the run's own exit code is the result; its error stream is kept as text
+  $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root $f.root -Plan ($plan -join ",") -Data $f.data -LockFile $f.lock -Dry -TimeScale $TimeScale @extra 2>&1
+  @{ code = $LASTEXITCODE; out = (($out | Out-String) -replace "\r?\n", "") } # the console wraps long errors: lines are joined before matching
+}
+function Invoke-Raw([scriptblock]$sb) { $ErrorActionPreference = "Continue"; ((& $sb) | Out-String) -replace "\r?\n", "" }
+$small = @("$sc\baseline-solo.json=1", "$sc\t5-duo.json=1")
+
+# 1. a full pass: every phase sampled, every Paws move seen in the fake program's log, the data restored by hash, the lock released, the summaries written
+$f = Fresh "pass"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
+$plan = if ($Full) { @("$sc\baseline-solo.json=3", "$sc\t5-duo.json=3", "$sc\baseline-solo.json=3") } else { $small }
+$t0 = Get-Date; $r = Invoke-Run $f $lease $plan; $took = ((Get-Date) - $t0).TotalSeconds
+Check ($r.code -eq 0) "pass: exit 0 ($($r.code)) in $([int]$took) s at time scale $TimeScale"
+Check ((Hashes $f.data) -eq $h0) "pass: the data folder is back, every hash the same (the fake program's log and command files are gone)"
+Check (-not (Test-Path $f.lock)) "pass: the lease is released after the restore"
+Check (Test-Path (Join-Path $f.root "done.txt")) "pass: done.txt"
+$ph = if (Test-Path (Join-Path $f.root "phases.csv")) { Import-Csv (Join-Path $f.root "phases.csv") } else { @() }
+$ev = if (Test-Path (Join-Path $f.root "events.csv")) { @(Get-Content (Join-Path $f.root "events.csv")) } else { @() }
+Check (@($ev | Where-Object { $_ -match '^b1\.1,env,.*STREAKBOOM_TEST_NO_BRAIN=1' }).Count -eq 1) "pass: the baseline launch (no DUO_FAKE) runs with STREAKBOOM_TEST_NO_BRAIN=1 (C2: no provider is contacted)"
+Check (@($ev | Where-Object { $_ -match '^b2\.1,env,.*STREAKBOOM_DUO_FAKE=1' -and $_ -notmatch 'NO_BRAIN' }).Count -eq 1) "pass: the T5 launch has DUO_FAKE=1, which blocks already, and no extra variable"
+$want = @("b1/0_baseline_idle", "b2/1_solo_idle", "b2/2_visit_idle", "b2/3_visit_talk", "b2/4_after_dismiss", "b2/5a_repeat_visit", "b2/5b_repeat_after", "b2/6_teardown")
+foreach ($w in $want) { Check ([bool]($ph | Where-Object { $_.phase -eq $w -and [int]$_.valid -ge 1 })) "pass: phase $w has valid intervals" }
+$ev = if (Test-Path (Join-Path $f.root "events.csv")) { Import-Csv (Join-Path $f.root "events.csv") } else { @() }
+Check (@($ev | Where-Object { $_.kind -eq "expected" }).Count -eq 12) "pass: 12 Paws moves confirmed by the program's own line (6 in, 6 out): $(@($ev | Where-Object { $_.kind -eq 'expected' }).Count)"
+Check (@($ev | Where-Object { $_.kind -eq "received" -and $_.cmd -like "type:*" -and $_.cmd -notlike "type:@paws*" }).Count -ge 10) "pass: the scripted talk lines were taken by the program"
+Check (@($ev | Where-Object { $_.kind -in @("timeout", "missing", "void") }).Count -eq 0) "pass: no timeout, no missing line, no VOID"
+$tr = if (Test-Path (Join-Path $f.root "trend.csv")) { Import-Csv (Join-Path $f.root "trend.csv") } else { @() }
+Check ([bool]($tr | Where-Object { $_.phase -eq "b2/5b_repeat_after" -and [int]$_.intervals -eq 5 })) "pass: trend.csv has the five repeated visits"
+$smp = Import-Csv (Join-Path $f.root "samples.csv")
+Check (@($smp | Where-Object { $_.in_job -eq "0" }).Count -eq 0) "pass: every sampled process of the fake program is in the job"
+Check (@($smp | Select-Object -ExpandProperty job_cpu_s -Unique).Count -gt 2) "pass: the job's CPU counter moves"
+Check ([bool](Select-String -Path (Join-Path $f.root "runner.txt") -Pattern "every hash matches; lock: released" -SimpleMatch)) "pass: runner.txt records the restore and the release"
+
+# 2. VOID: a tray press outside a visit (the program hides Peak and writes no 'visit ended' line): the run stops, the data is restored, the lock released
+$f = Fresh "void"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
+$bad = Join-Path $f.dir "bad.json"
+'{"name":"bad","build":"t5","env":{"STREAKBOOM_DUO":"1"},"warmupSec":60,"commandGapSec":5,"phases":[{"name":"x","commands":[{"cmd":"press:tray","expect":"^visit ended with the chat","timeoutMs":3000}],"intervals":1,"intervalSec":10}]}' | Set-Content $bad -Encoding ascii
+$r = Invoke-Run $f $lease @("$bad=1")
+Check ($r.code -eq 2) "void: exit 2 when the expected line does not come ($($r.code))"
+Check ((Hashes $f.data) -eq $h0 -and -not (Test-Path $f.lock)) "void: the data is restored and the lock released"
+Check ([bool](Select-String -Path (Join-Path $f.root "runner.txt") -Pattern "VOID: after 'press:tray'" -SimpleMatch)) "void: runner.txt says why"
+
+# 2b. VOID: the same scenario without STREAKBOOM_DUO: the program never reads its command file (as the real one), the run says so and stops
+$f = Fresh "noenv"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
+$bad2 = Join-Path $f.dir "noenv.json"; (Get-Content $bad -Raw) -replace '"env":\{[^}]*\}', '"env":{}' | Set-Content $bad2 -Encoding ascii
+$r = Invoke-Run $f $lease @("$bad2=1")
+Check ($r.code -eq 2 -and (Hashes $f.data) -eq $h0 -and -not (Test-Path $f.lock) -and [bool](Select-String -Path (Join-Path $f.root "runner.txt") -Pattern "did not take 'press:tray'" -SimpleMatch)) "void: a program that does not read its command file (no STREAKBOOM_DUO) stops the run, restored and released"
+
+# 3. refusals before anything is touched: another lease, an expired lease, a plan over 85 minutes, a dry run on an app's data folder, a live run on scratch data
+$f = Fresh "wronglease"; $null = New-LiveLease $f.lock "dry" "#9" "someone else" 60
+$r = Invoke-Run $f ([guid]::NewGuid().ToString()) $small
+Check ($r.code -ne 0 -and $r.out -match "held by another lease" -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: another lease (nothing created, the lock untouched)"
+$f = Fresh "expired"; $id = [guid]::NewGuid().ToString(); $n = [DateTimeOffset]::UtcNow
+(@{ lease = $id; owner = "dry"; ticket = "#9"; purpose = "x"; started = $n.AddMinutes(-80).ToString("o"); expires = $n.AddMinutes(-1).ToString("o") } | ConvertTo-Json) | Set-Content $f.lock -Encoding utf8
+$r = Invoke-Run $f $id $small
+Check ($r.code -ne 0 -and $r.out -match "expired" -and -not (Test-Path $f.root)) "refused: an expired lease"
+$f = Fresh "short"; $id = [guid]::NewGuid().ToString(); $n = [DateTimeOffset]::UtcNow
+(@{ lease = $id; owner = "dry"; ticket = "#9"; purpose = "x"; started = $n.ToString("o"); expires = $n.AddMinutes(2).ToString("o") } | ConvertTo-Json) | Set-Content $f.lock -Encoding utf8
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $id -Exe "C:\dry\streakboom.exe" -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock -Dry -TimeScale 1 2>&1 }
+Check ($r -match "min left and the run needs" -and -not (Test-Path $f.root)) "refused: a lease with fewer minutes left than the segment needs"
+$f = Fresh "long"; $lease = New-LiveLease $f.lock "dry" "#9" "x" 60
+$r = Invoke-Run $f $lease @("$sc\t5-duo.json=7")
+Check ($r.code -ne 0 -and $r.out -match "ADR-0192 allows at most 85" -and -not (Test-Path $f.root)) "refused: a segment over 85 minutes (7 launches of t5-duo)"
+$f = Fresh "appdata"; $lease = New-LiveLease $f.lock "dry" "#9" "x" 60
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root $f.root -Plan ($small -join ",") -Data "$env:APPDATA\com.streakboom.duospike" -LockFile $f.lock -Dry 2>&1 }
+Check ($r -match "scratch -Data" -and -not (Test-Path $f.root)) "refused: a dry run on the test data folder"
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root $f.root -Plan ($small -join ",") -Data $f.data -Dry 2>&1 }
+Check ($r -match "scratch -LockFile" -and -not (Test-Path $f.root)) "refused: a dry run on the live lock"
+$dummy = Join-Path $f.dir "streakboom.exe"; Set-Content $dummy "not a program STREAKBOOM_TEST_NO_BRAIN provider blocked: " -Encoding ascii # exists and carries the guard texts, so the identity check is what refuses
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $dummy -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock 2>&1 }
+Check (($r -match "not an approved test identifier" -or $r -match "a streakboom program is running") -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: a live run on a scratch folder, before any backup (exe identity or a running program)"
+# the provider guard (C1, 2026-12-23): a build without it is refused before anything; the run's log is scanned for a request
+. (Join-Path $here "lib\provider-guard.ps1")
+$noguard = Join-Path $f.dir "noguard.exe"; Set-Content $noguard "com.streakboom.duospike STREAKBOOM_TEST_NO_BRAIN" -Encoding ascii
+$guarded = Join-Path $f.dir "guarded.exe"; Set-Content $guarded "com.streakboom.duospike STREAKBOOM_TEST_NO_BRAIN ... provider blocked: ..." -Encoding ascii
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $noguard -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock 2>&1 }
+Check ($r -match "lacks the provider guard" -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: a live run on a build without the provider guard (main before a1868eb), before any backup"
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $guarded -BaselineExe $noguard -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock 2>&1 }
+Check ($r -match "noguard.exe lacks the provider guard" -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: a baseline build without the provider guard, even when the T5 build has it"
+$ok = $true; try { Assert-ProviderGuard $guarded } catch { $ok = $false }
+Check $ok "the guard check accepts a build that carries both texts"
+$u = Get-ProviderUse @("1798000000000 provider blocked: brain_chat", "1798000000001 brain peak provider=groq model=x", "1798000000002 entry g=1: committed")
+Check ($u.requests -eq 1 -and $u.refused -eq 1) "the log scan counts one request and one refusal"
+$pr = if (Test-Path (Join-Path (Join-Path $Scratch "pass") "run\runner.txt")) { Get-Content (Join-Path (Join-Path $Scratch "pass") "run\runner.txt") -Raw } else { "" }
+Check ($pr -match "provider: 0 requests, \d+ refused") "pass: runner.txt states the provider count"
+""
+if ($fails) { "$fails check(s) FAILED (scratch: $Scratch)"; exit 1 } else { "all checks passed (scratch: $Scratch)"; Remove-Item $Scratch -Recurse -Force -ErrorAction SilentlyContinue; exit 0 }

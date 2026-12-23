@@ -1,0 +1,140 @@
+# The resource measurement method (issue #9) and the report template
+
+**Status:** built by Claude Core (C3) on 2026-12-06 as ADR-0191 decision 2 ordered. It was brought to T5 on 2026-12-23 (`claude/t5-measure`, from `claude/t3b1-entry-points@8d4216c`), with the guards of `run-t3b1.ps1` and segments of at most 85 minutes (ADR-0192). Its arithmetic, its plan and its Windows job were tested offline, and the whole runner was dry-run on the T3b1 stand-in program. **It has not been run against a Streakboom program.** The first live segment needs the coordinator's booked slot, the lease and Vinh's go (ADR-0190).
+
+## What was wrong before, and what replaces it
+| #3 method (Codex, 2026-11-23) | This method |
+|---|---|
+| CPU = the sum of the live processes' lifetime CPU at two moments, subtracted. A process that exits in between loses its CPU. | Three figures side by side, per interval. **Job:** the Windows job's own counter, which keeps the CPU of exited processes; the harness starts the program suspended inside a new job. **Stable:** per-process deltas of processes alive at both ends. An interval with any start or exit is marked *churn* and gives no stable figure. **lastSeen:** every process from its value at the start (or zero if it started inside) to its last sample, with the most it can have lost stated (exits × sample period × logical cores). |
+| A reused process id could be added to the wrong process. | Every process is keyed by its id **and** its creation time. |
+| Latency from the script writing its command to a `line` log row. | From the **app's receipt** (the moment the app takes the command file, which it deletes) to the first and last `line` row. This is named **dispatch to queue**: it is not on-screen time. The command channel's own delay is reported apart as `channel_ms`. |
+| `line` rows counted as model calls. | The app's own `call` row, written when a request is issued after its charge is saved (`+page.svelte`, duo line). |
+| Three consecutive intervals in one launch, called runs; a nominal interval length. | **Launches** (independent starts of the program) and **intervals** (consecutive within a launch) are kept apart. Every interval's wall time is measured. |
+| A debug build of another session was running during the measurement. | The machine's other load is measured: all cores' busy time minus the app's, in % of one core, per interval. A run with a high `machine_other_pct` is reported as such or redone. |
+| Memory counter not named against ADR-0005. | Private committed bytes (`PrivatePageCount` of `Win32_Process`, the same counter as `PrivateMemorySize64`) and working set, summed over the tree per sample, never mixed. |
+
+## The pieces
+- `scripts/windows/lib/proc-sample.ps1` provides two things:
+  - The job. It creates the job, starts the program suspended, assigns it to the job, resumes it, and reads the job's counter. The job is kill-on-close, so a crashed harness leaves no program running.
+  - One `Win32_Process` query per sample for the program's tree. Membership is sticky: a process stays followed after its parent exits. Each process is marked in or out of the job.
+
+  It reads only the process counters of the program's own tree.
+- `scripts/windows/test-proc-sample.ps1` tests the job offline on a harmless tree of PowerShell processes. It starts no Streakboom program and needs no lock.
+- `scripts/perf/plan.mjs` turns scenario files into one segment's flat steps and minutes. It is pure and tested by `plan.test.mjs`.
+  - It checks each scenario. A command that moves Paws must name the program's own log line that confirms it (`expect`). It may not sit in the scripted talk, because a tray press outside a visit hides Peak.
+  - It expands the repeated visits.
+  - It pads the estimate and refuses a segment over 85 minutes (ADR-0192).
+- `scripts/windows/perf-run.ps1` is the runner, one segment per call. It is **live** and uses the guards of `run-t3b1.ps1`:
+  - The exact lease (`-Lease`, through `live-lock.ps1`) is checked before the process check, the backup and any data use, with the minutes the plan needs.
+  - The lease is checked again before every interval. Under 3 minutes left, the segment stops early and still restores.
+  - The build must match the data folder (`exe-identity.ps1`): only `%APPDATA%\com.streakboom.duospike`, never `com.streakboom.app`.
+  - The data folder is backed up and restored, checked by a SHA-256 of every file. Nothing of the data is touched while a program of the run is alive.
+  - It stops only its own program: the job's processes, then any process whose path is one of the run's builds. A pid is matched with its creation time.
+  - It releases the lease only after a matching restore, and only if the lease id still matches. Otherwise the lock stays and is reported.
+  - A command not taken within 3 s, or a missing `expect` line, makes the segment VOID (exit 2). It writes `samples.csv`, `events.csv`, `duo-log.txt` (the program's lines of the run), `meta.json` and `runner.txt`.
+- `scripts/windows/perf-run-dry.ps1` is the dry suite: 30 checks on the stand-in program `t3b1-fakeprogram.ps1`, in a scratch folder with a scratch lock. It covers:
+  - a full pass;
+  - two VOIDs: a tray press outside a visit, and a program that never reads its command file;
+  - seven refusals before anything is created: another lease, an expired lease, too few minutes left, a segment over 85 minutes, a dry run on the test data, a dry run on the live lock, and a live run on scratch data.
+- `scripts/perf/summarise.mjs` does the arithmetic and writes `intervals.csv`, `phases.csv`, `trend.csv` (memory from the first to the last of the repeated visits, per launch) and `latency.csv`. It is pure and tested by `summarise.test.mjs`.
+- `scripts/perf/scenarios/`:
+  - `baseline-solo.json`: Peak alone, idle, no duo flag.
+  - `t5-duo.json`: T5's scenario (below).
+  - `t5-repeats.json`: the optional second segment.
+
+## T5: the run list (ADR-0165 T5, #9)
+Each segment is one booked slot with its own lease, at most 85 minutes (ADR-0192). The figures are given per segment. "Minutes" is the planner's padded estimate; the lease must have that plus 3 minutes left when the segment starts.
+
+| # | Segment | Command (`-Plan`) | Minutes | Lease | Needed? |
+|---|---|---|---|---|---|
+| 1 | A/B: baseline x3, T5 x3, baseline x3 | `baseline-solo.json=3,t5-duo.json=3,baseline-solo.json=3` | 60 | 63 of 90 | **yes**: this is T5 |
+| 2 | Twenty visits in a row x2 | `t5-repeats.json=2` | 60 | 63 of 90 | only if segment 1's `trend.csv` shows private memory rising over its five visits in at least two of the three launches by more than the spread of `6_teardown` |
+
+How a segment is run:
+1. The coordinator books the slot and the holder creates the lease. No release builds or heavy tests run on the laptop meanwhile (ADR-0190).
+2. Check that the machine is quiet: no other Streakboom program, other sessions' builds paused, on AC. Note the power plan.
+3. Prepare the exact T3 build (duospike identifier) and, if available, main's duospike build. Their SHA-256s go into `runner.txt` and `events.csv`.
+4. Run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\perf-run.ps1 -Lease <id> -Exe <T3 build> [-BaselineExe <main build>] -Root <new folder> -Plan <as in the table>`. Hands off the machine for the segment.
+5. Read the last line of `runner.txt`: programs stopped, the data restored with every hash matching, the lock released. Then read `phases.csv`, `trend.csv` and `latency.csv`, and fill in the template below.
+
+One T5 launch (`t5-duo.json`) has these phases, in order. Sampling is every 1 s, in intervals of 15 s.
+- 30 s warm-up, so the start is not measured.
+- `1_solo_idle`: 4 intervals.
+- `2_visit_idle`: Paws invited, then 10 s and 4 intervals.
+- `3_visit_talk`: 4 intervals, with three canned messages in each.
+- `4_after_dismiss`: Paws sent home by the tray press, then 25 s (past the box's 20 s fade) and 4 intervals.
+- `5_repeated_visits`: five cycles. Each cycle is a visit (8 s, 1 interval with one message), then sent home (25 s, 1 interval).
+- `6_teardown`: 60 s more after the last visit, then 4 intervals.
+
+A launch is about 13.3 minutes and a baseline launch about 1.8. Why these numbers:
+- **Launches.** Three launches per block are the fewest that give a spread. Independent starts differ more than intervals within one start.
+- **Intervals.** Four intervals per phase give a median and a range per launch, and twelve values per phase over the block.
+- **Baseline blocks.** The two baseline blocks show drift. If they differ by more than T5's difference from them, the run is reported as not conclusive rather than redone longer.
+- **Not longer.** A longer segment would not show a trend of hours: ADR-0192 says such a trend is not claimed.
+
+**The baseline build.** Every build of a live run must carry the provider guard (below), or the run is refused before anything starts. Two baselines qualify:
+- **Recommended: the T5 build with the duo flags off** (no `-BaselineExe`; `runner.txt` says so). One binary for both arms, so the comparison isolates what the experiment costs while it runs; build differences cannot leak in. Its cost: the baseline includes whatever the duo code costs while switched off (its idle listeners and timers, the larger binary), so the difference understates the full change against main. That is the question T5 asks (#9: what a visit costs), so this is the default.
+- **Main plus the guard commit** (`-BaselineExe`, main with C2's `a1868eb` and built with the duospike identifier). It answers "against what ships today". Its cost: one more build to make and keep, and the guard commit may not apply cleanly to main. Two binaries also differ in more than the experiment (other commits, build settings), so a difference is the whole branch, not the visit. Use it only if Vinh or the coordinator asks for that number.
+
+**No provider is contacted.** Every launch that does not set `STREAKBOOM_DUO_FAKE=1` runs with `STREAKBOOM_TEST_NO_BRAIN=1`. Only a duospike build with C2's guard (`a1868eb` on) honours it; a build without it, main included, would ignore the variable and could call a provider with the stored key. So before a live start, `lib/provider-guard.ps1` reads each build and refuses one that does not carry both `STREAKBOOM_TEST_NO_BRAIN` and `provider blocked: `. After the run, the copied `duo-log.txt` is scanned: a request line (`brain peak provider=` or `brain paws provider=`) makes the run an error (exit 3), and `runner.txt` gives the number of requests and of refusals. Each launch's `STREAKBOOM_*` variables are written to `events.csv` as an `env` event.
+
+**The invite package.** If T5 is run on the invite build of ADR-0200, `@paws` no longer invites. The enter command becomes `type:call Paws` (the typed call). Its `expect` stays `^entry g=\d+: committed`, which the duo engineer confirms. The tray press still ends a visit until decision 3 (the box stays) is built. After that, the after-dismiss phase must also close the box, and the scenario changes.
+
+**Timing.** In the dry run at full speed (no time scale, the stand-in program), one baseline launch and one T5 launch took 14.2 minutes (849 s, exit 0, 34 of 34 intervals valid). The planner gave 16.1 minutes unpadded and 19 padded, so it overestimates on the stand-in. The real program, with WebView2 and a heavier sampling query, has not been timed.
+
+## What stays unknown until the first live segment
+- **WebView2 and the job.** Whether WebView2's processes stay inside the job or break away (Chromium makes its own nested jobs). `samples.csv` marks `in_job` per process and `phases.csv` counts `procs_outside_job`. If any process is outside, the job figure is partial, and only the stable and lastSeen figures stand.
+- **The command file under the job start.** Whether the real build reads its command file when started by `CreateProcess` (suspended, no inherited handles) instead of `Start-Process`. The 2026-12-10 run of T3b1 showed that the start path matters (`duo-t3b1.ps1`, `StartProgram`). If it does not, the first command is not taken within 3 s and the segment is VOID within its first minute. Nothing is measured wrong.
+- **Five visits in a row.** Whether the real program accepts them about 40 s apart (an entry cooldown or the dispatch quota of T2d). A refused entry is a VOID at its `expect`. The quota might only shorten the talk, which `latency.csv` shows as fewer lines.
+- **The planner's costs** (`COST` in `plan.mjs`) against the real program: the time per command and per interval of sampling on this laptop with WebView2's processes. The lease check before every interval stops a slow segment early instead of running past its lease.
+- **On-screen time.** Latency is dispatch to queue, from the program's receipt to its `line` rows, not to presentation.
+- **Not covered.** Other machines, monitors, DPI, battery, Windows 11, real providers (they need keys), and trends of hours (ADR-0192).
+
+## Offline evidence so far (2026-12-06, this laptop, no Streakboom program)
+- `test-proc-sample.ps1`: a parent PowerShell process started two children that each burnt about 1.5 s of CPU and exited.
+  - The job reported 4.59 s of CPU, 5 processes, 4 exited.
+  - The per-process samples (taken every 0.3 s) had last seen 2.88 s for the children.
+  - So the job keeps CPU that sampling loses at exits. That is why the job figure is primary and lastSeen is a lower bound.
+  - Closing the job ended the tree.
+- **Not yet known:** whether WebView2's processes stay inside the job. Chromium makes its own nested jobs and could break away. `perf-run.ps1` records `in_job` per process, and the summary counts `procs_outside_job`. If any process is outside, the job figure is partial and the report must say so (lastSeen and stable remain).
+
+- **Dry run of the T5 runner (2026-12-23, this laptop, no Streakboom program).** `perf-run-dry.ps1` passed all 30 checks at time scale 0.1 on the stand-in program:
+  - every phase had valid intervals;
+  - the 12 Paws moves were confirmed by the stand-in's own lines;
+  - the data folder came back with every hash the same, and the lease was released;
+  - the two VOIDs and the seven refusals behaved as built.
+
+## Report template
+Copy this into the report of a run. Leave nothing blank: write "not measured" where needed.
+
+```
+# <what was measured> (<ticket>)
+Status: measured <date> by <who>, lease <id>; a measurement, not a recommendation (budget decisions are the author's, #10).
+
+## Setup
+- Build(s): <branch@sha>, <tauri config>, exe SHA-256 <hash>; flags <env>; canned replies (no key).
+- Baseline: <branch@sha> solo build, exe SHA-256 <hash>.
+- Machine: <CPU, cores/threads, RAM>, <OS build>, <monitors, resolution, DPI>, power plan <...>, <AC/battery>.
+- Machine's other load (median machine_other_pct per phase): <...>; anything else running: <...>.
+- Method: cpu-method.md at <revision>; sample period <s>; <n> launches x <m> intervals of <s> per phase; warm-up <s>.
+- Counters: private committed bytes and working set (summed over the tree); CPU in % of ONE logical core over measured wall time.
+
+## Results (median of valid intervals; [min-max]; n)
+| Phase | Launches | Intervals (valid / churn) | CPU job % | CPU stable % | CPU lastSeen % (loss bound) | Private MB | Working set MB | Processes outside job |
+|---|---|---|---|---|---|---|---|---|
+
+## Latency and calls (canned provider; dispatch to queue, NOT on-screen)
+| Message | channel ms | first line ms | last line ms | lines | calls |
+|---|---|---|---|---|---|
+
+## Baseline drift
+Baseline block 1 vs block 2: <difference per figure>.
+
+## Measured / inferred / not measured
+- Measured: ...
+- Inferred (hypotheses, marked): ...
+- Not measured: other machines, monitors, DPI, battery, Windows 11, real providers (needs keys), on-screen latency, long runs, ...
+
+## Decision needed (if any)
+<options for the author; none chosen here>
+```

@@ -1,0 +1,12 @@
+{
+  "name": "baseline-solo",
+  "build": "baseline",
+  "about": "The A/B baseline for T5: Peak alone, idle, with no duo flag. The build is -BaselineExe (main built with the duospike identifier) when given, otherwise the T5 build itself with the duo flags off, and the report says which. No commands: the solo build has no developer channel to rely on.",
+  "env": {},
+  "warmupSec": 30,
+  "commandGapSec": 5,
+  "sampleSec": 1,
+  "phases": [
+    { "name": "0_baseline_idle", "intervals": 4, "intervalSec": 15 }
+  ]
+}

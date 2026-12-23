@@ -1,0 +1,20 @@
+{
+  "name": "t5-duo",
+  "build": "t5",
+  "about": "T5 (ADR-0165, #9): the group visit on the T3 build (claude/t3b1-entry-points@8d4216c), canned replies, no key. Solo idle; Paws invited (type:@paws hi, the T3b1 harness's invitation); the visit idle and talking; Paws sent home by the tray (T3b1's ending path) and 25 s more (past the box's 20 s fade); five visits in a row; the last 60 s of teardown. The invitation changes with the invite package (ADR-0200): update the enter command and its expect then.",
+  "env": { "STREAKBOOM_DUO": "1", "STREAKBOOM_DUO_FAKE": "1", "STREAKBOOM_PAWS_CHAT": "1" },
+  "warmupSec": 30,
+  "commandGapSec": 5,
+  "sampleSec": 1,
+  "phases": [
+    { "name": "1_solo_idle", "intervals": 4, "intervalSec": 15 },
+    { "name": "2_visit_idle", "commands": [{ "cmd": "type:@paws hi", "expect": "^entry g=\\d+: committed", "timeoutMs": 10000 }], "settleSec": 10, "intervals": 4, "intervalSec": 15 },
+    { "name": "3_visit_talk", "during": ["type:how are you both", "type:one word each", "type:a short one"], "intervals": 4, "intervalSec": 15 },
+    { "name": "4_after_dismiss", "commands": [{ "cmd": "press:tray", "expect": "^visit ended with the chat", "timeoutMs": 5000 }], "settleSec": 25, "intervals": 4, "intervalSec": 15 },
+    { "group": "5_repeated_visits", "repeat": 5, "phases": [
+      { "name": "5a_repeat_visit", "commands": [{ "cmd": "type:@paws hi", "expect": "^entry g=\\d+: committed", "timeoutMs": 10000 }], "settleSec": 8, "during": ["type:hello again"], "intervals": 1, "intervalSec": 15 },
+      { "name": "5b_repeat_after", "commands": [{ "cmd": "press:tray", "expect": "^visit ended with the chat", "timeoutMs": 5000 }], "settleSec": 25, "intervals": 1, "intervalSec": 15 }
+    ] },
+    { "name": "6_teardown", "settleSec": 60, "intervals": 4, "intervalSec": 15 }
+  ]
+}
