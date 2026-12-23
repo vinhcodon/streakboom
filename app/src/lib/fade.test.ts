@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { HOLD_ACTS_ON_FADE, HoldReporter, answerFadeDone, held, type Pending } from "./fade.ts";
 import { SendQueue } from "./send-queue.ts";
-import { soloIsStable, SoloGate } from "./delivery.ts";
+import { soloIsStable, SoloGate, fakeSoloReply } from "./delivery.ts";
 
 const PAGE = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 function slice(from: string, to: string): string {
@@ -152,7 +152,7 @@ function pageDispatch(soloPanel = "none", startPhase = "compose") {
     return { sendChat, sendQueue, fadePending, fadeDone, phase: () => chatPhase, giveBack: () => soloGiveBack };`;
   const stubs: Record<string, unknown> = {
     SendQueue, $state: (v: unknown) => v,
-    panel: soloPanel, pawsOutNow: false, soloIsStable, SoloGate, // the box's own sends (not the bubble's chat): the queue, as these tests exercise
+    panel: soloPanel, pawsOutNow: false, soloIsStable, SoloGate, fakeSoloReply, pause: async () => {}, // the box's own sends (not the bubble's chat): the queue, as these tests exercise
     duoOn: true, duoFake: true, pawsMode: "chat", canChat: true, noBrain: false, quiet: false, away: false, ui: {}, duoQuota: {},
     invoke: (cmd: string, args: { line?: string; round?: number; held?: boolean }) => {
       if (cmd === "duo_log") log.push(String(args.line)); else log.push(`${cmd} ${args.round ?? ""}`.trim());

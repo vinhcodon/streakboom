@@ -18,7 +18,7 @@
   import { parseCallMe } from "$lib/callme";
   import { Presenter } from "$lib/presentation";
   import { SendQueue } from "$lib/send-queue";
-  import { Deliveries, SoloGate, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, viewIsCurrent, type Placement, type SoloStage } from "$lib/delivery";
+  import { Deliveries, SoloGate, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, viewIsCurrent, fakeSoloReply, type Placement, type SoloStage } from "$lib/delivery";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
   import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
@@ -3380,7 +3380,8 @@
     } else data = recordAi(data, "chat", Date.now());
     if (duoOn && duoFake) {
       // developer channel: Peak's own chat answers with a canned line too, after the same gate and charge, so that a test never calls the model with the person's key
-      const line = "Fine, as usual.";
+      const { line, holdMs } = fakeSoloReply(text);
+      if (holdMs > 0) await pause(holdMs); // test aid only (`[fake:slow]`): the reply is held so that further submits can be made
       mirrorPeak(text, line);
       void invoke("duo_log", { line: `line peak say to=person ${line}` }).catch(() => {});
       if (panel === "chat") { chatUser = text; chatReply = line; chatPhase = "reply"; } // the bubble's own question and answer (the log is not shown alone, ADR-0199)

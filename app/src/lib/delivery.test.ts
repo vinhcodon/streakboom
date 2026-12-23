@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Deliveries, SoloGate, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, viewIsCurrent, restoreDraft, applyGiveBack, type Placement, type SoloStage } from "./delivery.ts";
+import { Deliveries, SoloGate, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, viewIsCurrent, restoreDraft, applyGiveBack, fakeSoloReply, type Placement, type SoloStage } from "./delivery.ts";
 import { stripTypeScriptTypes } from "node:module";
 import { presentAfterPlacing } from "./conversation.ts";
 import { SendQueue } from "./send-queue.ts";
@@ -747,4 +747,16 @@ test("Codex fix4 on #28: sent or deleted given-back text never comes back; only 
   const bub = readFileSync(new URL("../routes/bubble/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const sendFn = bub.slice(bub.indexOf("  function send() {"), bub.indexOf("  function submitInput"));
   assert.ok(sendFn.includes('givenBack = ""'), "send() resets what was given back");
+});
+
+test("the canned-reply test aid: an ordinary message is unchanged; [fake:slow] holds; [fake:long] is 45 numbered words; only the canned branch uses it", () => {
+  assert.deepEqual(fakeSoloReply("chao"), { line: "Fine, as usual.", holdMs: 0 });
+  assert.deepEqual(fakeSoloReply("one [fake:slow]"), { line: "Fine, as usual.", holdMs: 6000 });
+  const long = fakeSoloReply("[fake:long] p1");
+  assert.equal((long.line.match(/w\d\d/g) ?? []).length, 45);
+  assert.equal(long.holdMs, 0);
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.equal(src.split("fakeSoloReply(").length, 2, "used in one place");
+  const i = src.indexOf("fakeSoloReply(text)");
+  assert.ok(src.lastIndexOf("if (duoOn && duoFake) {", i) > i - 400, "inside the experiment's canned branch");
 });

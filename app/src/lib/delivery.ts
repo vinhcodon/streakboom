@@ -202,3 +202,11 @@ export function applyGiveBack(last: number, draft: string, given: string, items:
   const nextGiven = [keep.trim(), ...fresh.map((x) => x.text)].filter(Boolean).join(" ");
   return { last: fresh[fresh.length - 1].n, given: nextGiven, draft: rest ? nextGiven + " " + rest : nextGiven };
 }
+
+/** TEST AID, used only on the developer channel with canned replies (STREAKBOOM_DUO=1 and STREAKBOOM_DUO_FAKE=1): Peak's solo canned reply. A message with
+ *  `[fake:long]` gets 45 numbered words, so that its reveal can be watched while the person types; one with `[fake:slow]` holds the reply for 6 s, so that
+ *  further submits arrive while the first is unsettled. Any other message gets the old line at once. */
+export function fakeSoloReply(text: string): { line: string; holdMs: number } {
+  const line = text.includes("[fake:long]") ? Array.from({ length: 45 }, (_, i) => "w" + String(i + 1).padStart(2, "0")).join(" ") + "." : "Fine, as usual.";
+  return { line, holdMs: text.includes("[fake:slow]") ? 6000 : 0 };
+}
