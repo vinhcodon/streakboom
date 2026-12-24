@@ -1,7 +1,7 @@
 // node --test "scripts/perf/*.test.mjs"   (CI runs it). Made-up samples only; see summarise.mjs for the method.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { KINDS, cardSpans, groupIntervals, latency, launchTotals, markCards, markDestroy, markRemarks, markReplies, markTalk, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
+import { KINDS, windowOf, cardSpans, groupIntervals, latency, launchTotals, markCards, markDestroy, markRemarks, markReplies, markTalk, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
 
 const MB = 1048576;
 /** Builds raw rows: procs is { "pid@start": [cpu_s at each sample] } (null where the process is absent). */
@@ -340,4 +340,25 @@ test("destroy.csv names the processes that ended in the gap and the box's render
     assert.deepEqual([c.in_gap, c.box_renderer, c.box_renderer_pid, c.box_renderer_mb, c.ended_in_gap],
       [0, "not identified: no box destroy in the gap", "", "", "3:renderer:32.6"], `one renderer ended but no box destroy in the gap (${other[0] ?? "no line"}): not the box's`);
   }
+});
+
+test("destroy.csv ties the destroy to its window: hidden-to-destroy time, an early destroy and a rebuild that is not newer are flagged; an old log gives empty figures (C1 on #9)", () => {
+  const iv = (phase, t0, t1) => ({ launch: "L", phase, interval: "1", t0_ms: t0, t1_ms: t1, valid: true });
+  const ivs = [iv("b2/5a_closed_kept", 5000, 36000), iv("b2/5b_after_destroy", 57000, 88000)];
+  const row = (log) => markDestroy(ivs, log).rows[0];
+  const good = row(["1000 box hidden (window 2)", "1500 box hidden (window 3)", "2000 box hidden (window 2)", "47100 box destroyed after 45 s hidden (window 2)", "60000 box built (window 4)"]);
+  assert.deepEqual([good.destroyed_window, good.built_window, good.window_step, good.hidden_ms, good.hidden_to_destroy_ms, good.note],
+    [2, 4, 2, 2000, 45100, ""], "the last hidden line of the same window; a number used up by a failed build is no flag");
+  const early = row(["10000 box hidden (window 2)", "30000 box destroyed after 45 s hidden (window 2)", "60000 box built (window 3)"]);
+  assert.match(early.note, /early destroy: 20000 ms after the box was hidden/);
+  assert.match(early.note, /inside 5a/, "the gap note stays first");
+  const same = row(["1000 box hidden (window 2)", "47000 box destroyed after 45 s hidden (window 2)", "60000 box built (window 2)"]);
+  assert.match(same.note, /the rebuild's window 2 is not greater than the destroyed 2/);
+  const nohide = row(["47000 box destroyed after 45 s hidden (window 2)"]);
+  assert.match(nohide.note, /no "box hidden" line of window 2/);
+  assert.equal(nohide.built_window, "");
+  const old = row(["1000 box hidden", "47000 box destroyed after 45 s hidden", "60000 box built"]);
+  assert.deepEqual([old.destroyed_window, old.built_window, old.hidden_ms, old.hidden_to_destroy_ms, old.note], ["", "", "", "", ""], "no window numbers: empty, no flag");
+  assert.equal(windowOf("box built (window 12)"), 12);
+  assert.equal(windowOf("box built"), null);
 });

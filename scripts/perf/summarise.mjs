@@ -277,6 +277,28 @@ export function launchTotals(intervals, events, logLines) {
  * two apart. Other intervals are left as they are.
  */
 export const DESTROY_LINE = "box destroyed after 45 s hidden";
+export const IDLE_DESTROY_MS = 45000;
+/** The window number a line ends with ("... (window N)"), or null for a log written before the builds numbered their windows. */
+export function windowOf(text) { const m = /\(window (\d+)\)\s*$/.exec(text); return m ? Number(m[1]) : null; }
+/**
+ * C1 on #9: the destroy tied to its window. The last "box hidden (window N)" of the destroyed window before the destroy gives hidden_ms and
+ * hidden_to_destroy_ms (under 45 s is an early destroy); the rebuild's number must be greater than the destroyed one (a failed build may use one up,
+ * so only greater, with the difference). A log without window numbers gives empty figures and no flag.
+ */
+function windowFigures(log, d, built) {
+  const empty = { destroyed_window: "", built_window: "", window_step: "", hidden_ms: "", hidden_to_destroy_ms: "" };
+  if (!d) return { ...empty, flags: [] };
+  const dw = windowOf(d.text);
+  if (dw === null) return { ...empty, flags: [] };
+  const hidden = log.filter((l) => l.text.startsWith("box hidden") && windowOf(l.text) === dw && l.t <= d.t).at(-1);
+  const bw = built ? windowOf(built.text) : null;
+  const flags = [];
+  const gap = hidden ? d.t - hidden.t : null;
+  if (gap !== null && gap < IDLE_DESTROY_MS) flags.push(`early destroy: ${gap} ms after the box was hidden`);
+  if (!hidden) flags.push(`no "box hidden" line of window ${dw} before the destroy`);
+  if (bw !== null && bw <= dw) flags.push(`the rebuild's window ${bw} is not greater than the destroyed ${dw}`);
+  return { destroyed_window: dw, built_window: bw ?? "", window_step: bw !== null ? bw - dw : "", hidden_ms: hidden ? hidden.t : "", hidden_to_destroy_ms: gap ?? "", flags };
+}
 export function markDestroy(intervals, logLines, sampleRows = []) {
   const log = parseLog(logLines);
   const rows = [];
@@ -305,9 +327,11 @@ export function markDestroy(intervals, logLines, sampleRows = []) {
       : endedR.length === 1
       ? { box_renderer_pid: endedR[0].pid, box_renderer_mb: mb(endedR[0]), box_renderer: "identified" }
       : { box_renderer_pid: "", box_renderer_mb: "", box_renderer: endedR.length ? "not identified: more than one renderer ended" : "no renderer ended in the gap" };
-    rows.push({ launch, gap_from_ms: from, gap_to_ms: to, destroyed_ms: d ? d.t : "", in_gap: inGap ? 1 : 0, built_ms: built ? built.t : "",
+    const { flags, ...wf } = windowFigures(log, d, built);
+    const base = !d ? "no destroy line: 5b is not after a destroy" : inGap ? "" : d.t < from ? "the destroy came before the gap (inside 5a): 5b is not called after-destroy" : "the destroy came after the gap (inside 5b): 5b is not called after-destroy";
+    rows.push({ launch, gap_from_ms: from, gap_to_ms: to, destroyed_ms: d ? d.t : "", in_gap: inGap ? 1 : 0, built_ms: built ? built.t : "", ...wf,
       ...(sampleRows.length ? { ended_in_gap: list(ended), ...box } : {}),
-      note: !d ? "no destroy line: 5b is not after a destroy" : inGap ? "" : d.t < from ? "the destroy came before the gap (inside 5a): 5b is not called after-destroy" : "the destroy came after the gap (inside 5b): 5b is not called after-destroy" });
+      note: [base, ...flags].filter(Boolean).join("; ") });
   }
   return { intervals: intervals.map((iv) => String(iv.phase).endsWith("/5b_after_destroy") && flag.has(iv.launch) ? { ...iv, after_destroy: flag.get(iv.launch) } : iv), rows };
 }
