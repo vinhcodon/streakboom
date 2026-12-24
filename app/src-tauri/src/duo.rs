@@ -1321,6 +1321,8 @@ fn end_reloaded_box(app: &AppHandle, serial: u64) {
     box_lost(app); // before the window is marked: a retired window's session is not ended
     let Some(win) = app.get_webview_window(BOX_LABEL) else { return };
     BOX_RETIRED.store(serial, Ordering::SeqCst); // its end is not a second loss, and a showing waits for it and builds the next
+    // destroy() fails only when the event loop no longer takes messages (C3 reading tauri-runtime-wry): the program is ending, so no hidden window with a page
+    // nobody knows stays behind
     if win.destroy().is_err() {
         BOX_RETIRED.store(0, Ordering::SeqCst);
         log(app, "box page loaded again: the destroy was refused");
