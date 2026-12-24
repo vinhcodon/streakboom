@@ -412,6 +412,7 @@ export class BoxMirror {
   private reported = false; // the current page has said what is in its field
   private fenced = 0; // the window the pet page agreed to let go: nothing more is sent to it
   private fencedAsk = 0; // the question that agreement answered
+  private keptAsk = 0; // the newest question the program has said "kept" to
   private last = { draft: "", applied: [] as string[] };
   private lost = { draft: "", applied: [] as string[] };
   /** The draft of the page that is current, with the returns already applied into it. A page that is not current (not ready yet, or retired) is ignored,
@@ -447,11 +448,14 @@ export class BoxMirror {
     this.fenced = 0;
     this.last = { draft: "", applied: [] };
   }
+  /** The program has already given its word on this question or a later one. */
+  over(ask: number): boolean { return ask <= this.keptAsk; }
   /** The current page of window `win` has reported an empty field. */
   emptyIn(win: number): boolean { return this.current !== null && this.win === win && this.reported && this.last.draft.trim() === ""; }
   fence(win: number, ask: number) { this.fenced = win; this.fencedAsk = ask; }
   /** The window stays (the program said "kept", or said nothing within the bound): the fence of that question is lifted. True: send what waits. */
   lift(ask: number): boolean {
+    this.keptAsk = Math.max(this.keptAsk, ask); // also when it comes before the question itself: that question then fences nothing
     if (this.fenced === 0 || this.fencedAsk !== ask) return false;
     this.fenced = 0;
     return true;
@@ -470,7 +474,7 @@ export class BoxMirror {
  *  (from its first moment, before any entry exists), no return to the box, and an empty field reported by that window's own page; a yes fences that window: no
  *  return is sent to it any more, it waits for the next window. */
 export function answerIdle(box: BoxMirror, ask: number, win: number, work: { pending: boolean; inviting: boolean; returns: boolean }): boolean {
-  if (work.pending || work.inviting || work.returns || !box.emptyIn(win)) return false;
+  if (box.over(ask) || work.pending || work.inviting || work.returns || !box.emptyIn(win)) return false;
   box.fence(win, ask);
   return true;
 }

@@ -64,24 +64,46 @@ pub fn answer_for(stored: (u64, u64, bool), ask: u64, window: u64) -> Option<boo
 /// How long a kept box is left alone before it is looked at again.
 pub const RETRY_MS: u64 = 5_000;
 
+/// The pauses after a question the pet page did not answer: the box's lock is held while it is waited for, so it is asked ever more rarely.
+const NO_ANSWER_MS: [u64; 3] = [2_000, 10_000, 45_000];
+
 /// The watcher's memory of a hidden box: which hide generation, since when, and when to look next.
 #[derive(Default)]
-pub struct Idle { hidden: Option<(u64, u64)>, again: u64 }
+pub struct Idle { hidden: Option<(u64, u64)>, again: u64, unanswered: usize }
 impl Idle {
     pub fn showing(&mut self) { self.hidden = None; }
     /// The box is hidden at generation `seen`. `(first, due)`: `first` when this hide was not seen before (the 45 s start again); `due`: the time it has been
     /// hidden, when it is time to try the destroy.
     pub fn hidden(&mut self, seen: u64, now: u64) -> (bool, Option<u64>) {
-        let (first, since) = match self.hidden { Some((g, at)) if g == seen => (false, at), _ => { self.hidden = Some((seen, now)); self.again = 0; (true, now) } };
+        let (first, since) = match self.hidden { Some((g, at)) if g == seen => (false, at), _ => { self.hidden = Some((seen, now)); self.again = 0; self.unanswered = 0; (true, now) } };
         let age = now.saturating_sub(since);
         let due = age >= IDLE_MS && now >= self.again;
         if due { self.again = now + RETRY_MS; }
         (first, due.then_some(age))
     }
+    /// The try made at `now` ended with no answer from the pet page (`false`: it was answered).
+    pub fn answered(&mut self, answered: bool, now: u64) {
+        if answered { self.unanswered = 0; return; }
+        self.again = now + NO_ANSWER_MS[self.unanswered.min(NO_ANSWER_MS.len() - 1)];
+        self.unanswered += 1;
+    }
 }
+
+/// Whether a word about the box that had to wait for the lock (a blur, the pointer's rest) still stands: the same window, still on the screen, and no showing or
+/// close since it was said (`said` and `now`: the box's composition generation, which every showing and close moves).
+pub fn still_stands(same_window: bool, visible: bool, closing: bool, said: u64, now: u64) -> bool { same_window && visible && !closing && said == now }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_blur_that_waited_does_not_bring_a_closed_box_back() {
+        assert!(super::still_stands(true, true, false, 4, 4));
+        assert!(!super::still_stands(true, false, false, 4, 4), "closed and hidden meanwhile");
+        assert!(!super::still_stands(true, true, true, 4, 4), "closing: still on the screen");
+        assert!(!super::still_stands(true, true, false, 4, 5), "a close or a new showing came between");
+        assert!(!super::still_stands(false, true, false, 4, 4), "another window");
+    }
+
     #[test]
     fn a_refused_box_is_left_alone_and_a_new_hide_starts_the_time_again() {
         let mut idle = super::Idle::default();
@@ -95,6 +117,21 @@ mod tests {
         assert_eq!(idle.hidden(2, 96_100).1, Some(45_000));
         idle.showing();
         assert_eq!(idle.hidden(2, 96_200), (true, None));
+    }
+
+    #[test]
+    fn a_silent_pet_page_is_asked_ever_more_rarely() {
+        let mut idle = super::Idle::default();
+        idle.hidden(1, 0);
+        let mut now = 45_000;
+        for pause in [2_000, 10_000, 45_000, 45_000] {
+            assert!(idle.hidden(1, now).1.is_some());
+            idle.answered(false, now);
+            assert_eq!(idle.hidden(1, now + pause - 1).1, None);
+            now += pause;
+        }
+        idle.hidden(2, now);
+        assert!(idle.hidden(2, now + 45_000).1.is_some(), "a new hide starts over");
     }
 
     #[test]

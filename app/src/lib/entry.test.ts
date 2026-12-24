@@ -1116,10 +1116,14 @@ test("ADR-0203: the box is let go only on a fresh empty and idle answer for its 
   assert.equal(m.lift(8), false, "an earlier question's word");
   assert.equal(m.lift(9), true);
   assert.equal(m.retiring(), false);
-  answerIdle(m, 9, 1, idle);
+  assert.equal(answerIdle(m, 9, 1, idle), false, "a question already said kept to");
+  m.lift(11); // the word comes before its question
+  assert.equal(answerIdle(m, 11, 1, idle), false);
+  assert.equal(m.retiring(), false, "no fence is left behind");
+  answerIdle(m, 12, 1, idle);
   m.arrive("b", 2);
   assert.equal(m.retiring(), false, "the next window takes the returns");
-  assert.equal(answerIdle(m, 9, 2, idle), false, "the old page's report does not count for the new one");
+  assert.equal(answerIdle(m, 13, 2, idle), false, "the old page's report does not count for the new one");
 });
 
 test("ADR-0203: after a yes the returned text reaches the living box when the window stays, and the new one when an invitation started after the yes", async () => {
