@@ -299,7 +299,10 @@ export function markDestroy(intervals, logLines, sampleRows = []) {
     const endedR = ended.filter((r) => r.kind === "renderer");
     const mb = (r) => round(num(r.private_b) / 1048576, 1);
     const list = (a) => a.map((r) => `${r.pid}:${r.kind || "unknown"}:${mb(r)}`).join(";");
-    const box = !sampleRows.length ? {} : endedR.length === 1
+    // only with the box's destroy line in the gap: else a renderer that ended there (the bubble's own idle destroy) would be named as the box's
+    const box = !sampleRows.length ? {} : !inGap
+      ? { box_renderer_pid: "", box_renderer_mb: "", box_renderer: "not identified: no box destroy in the gap" }
+      : endedR.length === 1
       ? { box_renderer_pid: endedR[0].pid, box_renderer_mb: mb(endedR[0]), box_renderer: "identified" }
       : { box_renderer_pid: "", box_renderer_mb: "", box_renderer: endedR.length ? "not identified: more than one renderer ended" : "no renderer ended in the gap" };
     rows.push({ launch, gap_from_ms: from, gap_to_ms: to, destroyed_ms: d ? d.t : "", in_gap: inGap ? 1 : 0, built_ms: built ? built.t : "",

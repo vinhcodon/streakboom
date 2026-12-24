@@ -63,11 +63,12 @@ $d5b = @($ph | Where-Object { $_.phase -eq "b2/5b_after_destroy" })
 $want5b = if ($dc.Count -eq 1 -and $dc[0].in_gap -eq "1") { "yes" } else { "no" }
 Check ($dc.Count -eq 1 -and $dc[0].PSObject.Properties.Name -contains "box_renderer" -and $dc[0].box_renderer -ne "") "pass: destroy.csv says what ended in the gap and whether the box's renderer is identified ($($dc[0].box_renderer))"
 Check ($dc.Count -eq 1 -and $d5b.Count -eq 1 -and $d5b[0].after_destroy -eq $want5b) "pass: destroy.csv has the T5 launch and 5b's after_destroy agrees with it (in_gap $($dc[0].in_gap), 5b $($d5b[0].after_destroy); $($dc[0].note))"
-$d5b = @($ph | Where-Object { $_.phase -eq "b2/5b_after_destroy" })
+# the positive case: at scale 1 a stand-in that destroys the box must do it in the gap and the next visit rebuild it; at other scales the gap is
+# not scaled exactly (the runner's own overheads are not), so where the destroy fell is only reported (C1 on #9)
 if ($TimeScale -eq 1) {
-  Check ($dc.Count -eq 1 -and $dc[0].in_gap -eq "1" -and $dc[0].built_ms -ne "" -and @($d5b | Where-Object { $_.after_destroy -eq "yes" }).Count -eq 1) "pass: the destroy fell in the 5a to 5b gap and the next visit rebuilt the box (destroy.csv, 5b after_destroy yes)"
-} else {
-  Check ($dc.Count -eq 1 -and $dc[0].in_gap -eq "0" -and $dc[0].note -match "no destroy line" -and @($d5b | Where-Object { $_.after_destroy -eq "yes" }).Count -eq 0 -and @($d5b | Where-Object { $_.after_destroy -eq "no" }).Count -eq 1) "pass: at time scale $TimeScale no destroy came, and 5b is not called after-destroy (destroy.csv, 5b after_destroy no)"
+  Check ($dc.Count -eq 1 -and $dc[0].in_gap -eq "1" -and $dc[0].built_ms -ne "") "pass: at time scale 1 the destroy fell in the 5a to 5b gap and the next visit rebuilt the box (destroyed $($dc[0].destroyed_ms), built $($dc[0].built_ms))"
+} elseif ($dc.Count -eq 1) {
+  "info at time scale ${TimeScale}: in_gap $($dc[0].in_gap), destroyed $($dc[0].destroyed_ms), gap $($dc[0].gap_from_ms)-$($dc[0].gap_to_ms), box renderer: $($dc[0].box_renderer); $($dc[0].note)"
 }
 $talk = $ph | Where-Object { $_.phase -eq "b2/3_visit_talk" }
 Check ($talk -and [int]$talk.talk_intended -eq 12 -and [int]$talk.talk_issued -ge 1 -and [int]$talk.talk_issued -le 12) "pass: phases.csv says the talk phase planned 12 lines and how many were written ($($talk.talk_intended), $($talk.talk_issued); at a shortened time scale lines can stay queued, which is what the count is for)"

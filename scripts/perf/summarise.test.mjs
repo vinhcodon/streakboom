@@ -335,4 +335,9 @@ test("destroy.csv names the processes that ended in the gap and the box's render
   const none = markDestroy(ivs, log, one.filter((x) => x.pid !== "3")).rows[0];
   assert.equal(none.box_renderer, "no renderer ended in the gap");
   assert.equal(markDestroy(ivs, log).rows[0].box_renderer, undefined, "without samples the columns are left out");
+  for (const other of [[], ["30000 box destroyed after 45 s hidden"], ["90000 box destroyed after 45 s hidden"]]) {
+    const c = markDestroy(ivs, other, one).rows[0];
+    assert.deepEqual([c.in_gap, c.box_renderer, c.box_renderer_pid, c.box_renderer_mb, c.ended_in_gap],
+      [0, "not identified: no box destroy in the gap", "", "", "3:renderer:32.6"], `one renderer ended but no box destroy in the gap (${other[0] ?? "no line"}): not the box's`);
+  }
 });
