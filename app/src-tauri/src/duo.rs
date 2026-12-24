@@ -1195,7 +1195,8 @@ static FADE: Mutex<crate::fade::FadeClock> = Mutex::new(crate::fade::FadeClock {
 fn fade_reset() { FADE.lock().unwrap().reset(); }
 static BOX_FADE_PERMILLE: AtomicU64 = AtomicU64::new(1000); // the opacity the page was last told (1000 = whole)
 static BOX_ENGAGED: AtomicBool = AtomicBool::new(false);
-static BOX_CUR_H: AtomicU64 = AtomicU64::new(120); // the height the page asked for (logical px): the window is as tall as the stack
+const BOX_START_H: u64 = 120;
+static BOX_CUR_H: AtomicU64 = AtomicU64::new(BOX_START_H); // the height the page asked for (logical px): the window is as tall as the stack
 static BOX_DRAFT_EMPTY: AtomicBool = AtomicBool::new(true); // the page tells: the field is empty (the pointer leaving may then take the box back to reading)
 static BOX_HAS_CONTENT: AtomicBool = AtomicBool::new(false); // the page tells: something is showing (the pointer resting on an empty window engages nothing)
 const HOVER_IN_MS: u64 = 250; // the pointer must rest this long on the box to engage it (ADR-0147)
@@ -1482,7 +1483,7 @@ fn entry_focus_effect(app: &AppHandle) -> Result<(), String> {
         };
         if !(win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win)) { show_box(app, &win); } else { keep_box(app); }
         Ok::<_, String>(win)
-    })?;
+    }).ok_or_else(|| "the box window is still being destroyed".to_string())??;
     for _ in 0..50 {
         if win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win) { return Ok(()); }
         std::thread::sleep(Duration::from_millis(20));
@@ -1514,11 +1515,11 @@ pub async fn duo_entry_disarm() { ENTRY.disarm(); }
 pub fn duo_entry_show(app: AppHandle, g: u64) {
     if !enabled() { return; }
     std::thread::spawn(move || {
-        let done = ENTRY.guarded(g, false, || with_box(&app, |w| match w {
+        let done = ENTRY.guarded(g, false, || { with_box(&app, |w| match w {
             // also for a box still on the screen as the faded log or in a close's fade: a new entry's showing has to be known to the close
             Some(win) => { fade_reset(); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) || !BOX_ENGAGED.load(Ordering::SeqCst) { show_ambient(&app, &win); } else { keep_box(&app); } }
             None => make_box(&app, false),
-        }));
+        }); });
         if !done { log(&app, &format!("entry g={g}: the box is not shown, the entry ended")); }
     });
 }
@@ -1848,6 +1849,23 @@ enum CompositionEnd { Idle, Settled, Close(u64, u64) }
 
 /// ADR-0203: the closed box's destroy timer among everything else that happens to the box, in every order of up to six events, with the real composition state.
 #[cfg(test)]
+mod forget_box_page_tests {
+    use super::*;
+
+    #[test]
+    fn the_next_page_starts_from_the_same_figures_as_the_first() {
+        BOX_CUR_H.store(440, Ordering::SeqCst);
+        BOX_HAS_CONTENT.store(true, Ordering::SeqCst);
+        BOX_FADE_PERMILLE.store(0, Ordering::SeqCst);
+        BOX_ENGAGED.store(true, Ordering::SeqCst);
+        forget_box_page();
+        assert_eq!(BOX_CUR_H.load(Ordering::SeqCst), BOX_START_H);
+        assert!(!BOX_HAS_CONTENT.load(Ordering::SeqCst) && !BOX_ENGAGED.load(Ordering::SeqCst) && BOX_DRAFT_EMPTY.load(Ordering::SeqCst));
+        assert_eq!(BOX_FADE_PERMILLE.load(Ordering::SeqCst), 1000);
+    }
+}
+
+#[cfg(test)]
 mod box_destroy_order_tests {
     use super::{BoxComposition, CompositionEnd};
     use crate::boxlife::{may_destroy, BoxState, IDLE_MS};
@@ -1904,7 +1922,7 @@ mod box_destroy_order_tests {
                 let composing = w.comp.active || w.comp.pending_hide.is_some();
                 let ok = may_destroy(BoxState {
                     chat_member: true, visible: w.visible, hidden_ms: w.hidden_ms, session_open: w.session, paws_in: w.paws, entry: w.entry,
-                    composing, draft_empty: !w.draft, page_busy: false,
+                    composing, draft_empty: !w.draft, pinned: false, page_busy: false,
                 }).is_ok();
                 if ok {
                     assert!(w.closed_by_person && !w.draft && !composing && !w.session && !w.paws && !w.entry, "destroyed too soon after {path:?}");
@@ -2328,10 +2346,19 @@ fn leave_engaged(app: &AppHandle, win: &tauri::WebviewWindow) {
 /// ADR-0203: every showing or building of the box goes through this lock, and so does the idle destroy, so that a showing never lands on a window that is on its
 /// way out: it waits for the destroy and then builds. Never taken on the main thread (the destroy waits for the event loop).
 static BOX_LOCK: Mutex<()> = Mutex::new(());
-fn with_box<R>(app: &AppHandle, f: impl FnOnce(Option<tauri::WebviewWindow>) -> R) -> R {
+/// `None` (nothing shown, said in the log) when a destroy that was sent has still not finished after the bound: a showing must never land on that window.
+fn with_box<R>(app: &AppHandle, f: impl FnOnce(Option<tauri::WebviewWindow>) -> R) -> Option<R> {
     let _l = BOX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    f(app.get_webview_window(BOX_LABEL))
+    let dying = || crate::boxlife::slot(app.get_webview_window(BOX_LABEL).is_some(), BOX_RETIRED.load(Ordering::SeqCst), BOX_SERIAL.load(Ordering::SeqCst)) == crate::boxlife::Slot::Dying;
+    let end = Instant::now() + BOX_GONE_BOUND;
+    while dying() && Instant::now() < end { std::thread::sleep(Duration::from_millis(20)); }
+    if dying() { log(app, "box not shown: its destroy has not finished"); return None; }
+    Some(f(app.get_webview_window(BOX_LABEL)))
 }
+const BOX_GONE_BOUND: Duration = Duration::from_secs(5);
+/// The number of the retired window whose end the pet page has been told (`chatbox-retired`): the destroy waits for it, so that the word of the old page reaches
+/// the pet page before a new one can exist.
+static BOX_RETIRE_TOLD: AtomicU64 = AtomicU64::new(0);
 /// Which window of the box this is (each build takes the next number), and the one the program itself destroyed: its end is not a loss.
 static BOX_SERIAL: AtomicU64 = AtomicU64::new(0);
 static BOX_RETIRED: AtomicU64 = AtomicU64::new(0);
@@ -2360,6 +2387,18 @@ fn box_gap(app: &AppHandle) {
     say(&format!("done: a new window: {}", if new_handle != 0 && new_handle != old_handle { "yes" } else { "no" }));
 }
 
+/// ADR-0203: what the program remembers of the box's page goes back to its start values with the page, so that the next one is not placed, engaged or faded by the
+/// old one's figures.
+fn forget_box_page() {
+    fade_reset();
+    BOX_FADE_PERMILLE.store(1000, Ordering::SeqCst);
+    BOX_ENGAGED.store(false, Ordering::SeqCst);
+    BOX_CUR_H.store(BOX_START_H, Ordering::SeqCst);
+    BOX_HAS_CONTENT.store(false, Ordering::SeqCst);
+    BOX_DRAFT_EMPTY.store(true, Ordering::SeqCst);
+    BOX_CLOSING.store(false, Ordering::SeqCst);
+}
+
 /// ADR-0203: the box has been hidden for `hidden_ms` with nothing showing it since generation `seen`: destroy its window if nothing speaks for keeping it. The
 /// conditions are read here, under the lock, at the moment of the destroy. Returns the reason when it is kept.
 fn destroy_idle_box(app: &AppHandle, seen: u64, hidden_ms: u64) -> Result<(), &'static str> {
@@ -2376,15 +2415,18 @@ fn destroy_idle_box(app: &AppHandle, seen: u64, hidden_ms: u64) -> Result<(), &'
             composing,
             draft_empty: BOX_DRAFT_EMPTY.load(Ordering::SeqCst),
             page_busy: BOX_PAGE_BUSY.load(Ordering::SeqCst),
+            pinned: BOX_PINNED.load(Ordering::SeqCst),
         })?;
         BOX_RETIRED.store(BOX_SERIAL.load(Ordering::SeqCst), Ordering::SeqCst);
         if win.destroy().is_err() { BOX_RETIRED.store(0, Ordering::SeqCst); return Err("the destroy was refused"); }
         drop(win);
-        let end = Instant::now() + Duration::from_secs(5);
-        while app.get_webview_window(BOX_LABEL).is_some() && Instant::now() < end { std::thread::sleep(Duration::from_millis(20)); }
+        let serial = BOX_RETIRED.load(Ordering::SeqCst);
+        let end = Instant::now() + BOX_GONE_BOUND;
+        while (app.get_webview_window(BOX_LABEL).is_some() || BOX_RETIRE_TOLD.load(Ordering::SeqCst) != serial) && Instant::now() < end { std::thread::sleep(Duration::from_millis(20)); }
         log(app, if app.get_webview_window(BOX_LABEL).is_none() { "box destroyed after 45 s hidden" } else { "box destroy sent, the window is still recorded" });
         Ok(())
     })
+    .unwrap_or(Err("its destroy has not finished"))
 }
 
 /// Make the window of the box (hidden), set its blur rule, and show it (`engaged`: for the person to write in; else as the ambient log). Called when it does not
@@ -2408,9 +2450,9 @@ fn make_box(app: &AppHandle, engaged: bool) {
         if let tauri::WindowEvent::Destroyed = e {
             // ADR-0203: the program's own idle destroy of a closed box is not a loss: the page only forgets the page that is gone
             if BOX_RETIRED.load(Ordering::SeqCst) == serial {
-                fade_reset();
-                BOX_ENGAGED.store(false, Ordering::SeqCst);
+                forget_box_page();
                 let _ = app2.emit_to("main", "chatbox-retired", ());
+                BOX_RETIRE_TOLD.store(serial, Ordering::SeqCst);
                 return;
             }
             let _ = app2.emit_to("main", "chatbox-lost", ());

@@ -10,7 +10,7 @@
 #   noline      a typed command never brings a reply line (no stimulus);   lateline  the line comes 2.5 s late, after the typing;
 #   nopresent   the reply line is logged but never presented in the bubble (no `shown` line, no change);   latepresent  it is presented 2.5 s late
 #   latepress   a shortcut in the box's hide-out is routed 600 ms late (outside the 0.3 s);   nobox  an invitation commits without showing the box
-param([Parameter(Mandatory = $true)][string]$Data, [string]$Fault = "none", [switch]$Second, [int]$DestroySec = 3)
+param([Parameter(Mandatory = $true)][string]$Data, [string]$Fault = "none", [switch]$Second, [int]$DestroySec = 3, [double]$BoxSec = 3)
 $ErrorActionPreference = "Stop"
 $cmdFile = Join-Path $Data "duo-cmd.txt"; $logFile = Join-Path $Data "duo-log.txt"; $frontFile = Join-Path $Data "dry-front.txt"; $keyFile = Join-Path $Data "dry-key.txt"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -46,7 +46,7 @@ function BoxIdle($g) {
   $script:kept = $boxField.Text; $box.Close(); $script:boxGone = $true; Log "box destroyed after 45 s hidden"
   if ($Fault -eq "lostbox") { Log "box lost" }
 }
-function BoxShowing { $script:boxGen++; if ($script:boxGone) { NewBox; $script:boxGone = $false; if ($Fault -eq "nobuild") { $script:box = NewWindow "not the box" 0 0 10 10 } else { Log "box built" } } }
+function BoxShowing { $script:boxGen++; if ($script:boxGone) { NewBox; $script:boxGone = $false; if ($Fault -eq "nobuild" -and -not $script:brokeOnce) { $script:brokeOnce = $true; $script:box = NewWindow "not the box" 0 0 10 10 } else { Log "box built" } } }
 function BubbleWin {
   if (-not $script:bubble) {
     $script:bubble = NewWindow "Streakboom bubble" 560 380 260 90
@@ -125,7 +125,7 @@ function Handle([string]$c) {
     Log "${c}: yes"; $script:returned = $boxField.Text; $boxField.Text = ""
     if ($Fault -ne "noend") { $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "visit ended with the chat: paws is no longer a member" }
   }
-  elseif ($c -eq "boxclose") { $was = $box.IsVisible; $box.Hide(); $S.visit = $false; if ($was) { Log "box session ends"; $g = ++$script:boxGen; Later ($DestroySec * 1000) { param($g) BoxIdle $g } $g } } # as the app's end_box_session (C3 for T5: its expect)
+  elseif ($c -eq "boxclose") { $was = $box.IsVisible; $box.Hide(); $S.visit = $false; if ($was) { Log "box session ends"; $g = ++$script:boxGen; Later ([int]($BoxSec * 1000)) { param($g) BoxIdle $g } $g } } # as the app's end_box_session (C3 for T5: its expect)
   elseif ($c -eq "say:paws:a line while peak is hidden") { # Peak was hidden by the harness from outside; the real program repairs that by itself (ADR-0158)
     $repair = { Log "sync_fix peak state_out=true"; $peak.Hide(); $peak.Show() }
     if ($Fault -eq "bodyearly") { & $repair }

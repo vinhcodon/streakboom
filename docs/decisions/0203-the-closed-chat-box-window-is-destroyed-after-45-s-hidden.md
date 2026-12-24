@@ -8,7 +8,7 @@
 The T5 measurement on build `76039f7` (private MB of the whole process tree, three launches) found that after a visit is over and the box is closed, the program keeps about 45 to 50 MB more than in solo (about 110 before, 160 to 165 after). ADR-0005's target is about 120 MB. Codex confirmed the retention from the raw data, not its cause. The reading of the code and of the per-process samples: closing the box only hides it, so its renderer process stays (about 40 MB of the 50; which process is the box is an inference until the proof run). Paws has no window of its own in the group chat.
 
 ## Decision
-1. **The hidden box's window is destroyed after 45 s hidden with nothing showing it since** (the bubble's idle time), only in the group chat, and only when nothing speaks for keeping it: no box session, Paws not in, no entry in progress, no composition and no close waiting for one, an empty field, and nothing waiting on the pet page for the box (an entry, a queued message, a returned text not acknowledged). The conditions are read again under the lock at the moment of the destroy (`boxlife.rs`, `may_destroy`).
+1. **The hidden box's window is destroyed after 45 s hidden with nothing showing it since** (the bubble's idle time), only in the group chat, and only when nothing speaks for keeping it: no box session, Paws not in, no entry in progress, no composition and no close waiting for one, an empty field, not pinned, and nothing pending on the pet page (an entry, a queued or dispatched message, a reply being asked for or presented, a returned text not acknowledged). The conditions are read again under the lock at the moment of the destroy (`boxlife.rs`, `may_destroy`).
 2. **One lock** covers every showing and building of the box and the destroy. A showing asked while the window is being destroyed waits and then builds a new one. The main thread never takes it.
 3. **The program's own destroy is not a loss.** It does not run the lost path of ADR-0186 decision 4 (no visit end, no draft handed to Peak's bubble); the page only forgets the old box page. A real loss still runs it.
 4. The next showing builds the window again. It costs about 150 ms more than a kept window (one sample in the T5 log), and the talk's rows appear as at the first opening of the box.
@@ -20,5 +20,6 @@ The T5 measurement on build `76039f7` (private MB of the whole process tree, thr
 
 ## Consequences
 - A draft in the field keeps the box, and its memory, until the field is empty.
-- A page-only state of the box is lost with the window: the scroll position. The log, the draft (never destroyed with one) and the returns are held outside the page.
+- A page-only state of the box is lost with the window: the scroll position. A pinned box is kept (a new page would clear the pin).
+- If a destroy is not finished within 5 s, a showing asked then is dropped with a log line and never lands on the dying window; an invitation then fails by its own deadline and gives its words back. The log, the draft (never destroyed with one) and the returns are held outside the page.
 - To verify live: the five T3b1 runs on the new build, the `reopen` case, then the T5 memory segment. The case of a composition that keeps the box has only the unit test.

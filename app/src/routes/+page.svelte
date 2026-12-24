@@ -4168,7 +4168,7 @@
       const holdTimer = setInterval(() => {
         if (!duoOn) return;
         holdReporter.report(fadeHeld(fadePending()));
-        const busy = entries.busy() || sendQueue.waiting().length > 0 || restorer.waitsForBox();
+        const busy = fadeHeld(fadePending()) || restorer.waitsForBox(); // a reply still on its way counts too
         if (busy !== boxBusy) { boxBusy = busy; void invoke("chatbox_keep", { busy }).catch(() => {}); }
       }, 200);
       cleanups.push(() => clearInterval(holdTimer));
