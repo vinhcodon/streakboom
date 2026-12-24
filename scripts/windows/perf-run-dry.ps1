@@ -59,15 +59,16 @@ Check ($ki.Count -gt 0 -and $kBad.Count -eq 0) "pass: in every valid interval th
 # ADR-0203: destroy.csv says per launch whether the stand-in's destroy line fell in the 5a to 5b gap, and 5b is called after-destroy exactly when it did
 # (whichever stand-in runs: with no destroy, or one at another delay, the rows must still agree)
 $dc = if (Test-Path (Join-Path $f.root "destroy.csv")) { @(Import-Csv (Join-Path $f.root "destroy.csv")) } else { @() }
+if ($dc.Count -eq 0) { $dc = @([pscustomobject]@{ in_gap = ""; box_renderer = ""; note = "no destroy.csv"; destroyed_ms = ""; gap_from_ms = ""; gap_to_ms = ""; built_ms = "" }) ; $dcMissing = $true } else { $dcMissing = $false } # a VOID run writes none: the checks fail, the suite goes on
 $d5b = @($ph | Where-Object { $_.phase -eq "b2/5b_after_destroy" })
 $want5b = if ($dc.Count -eq 1 -and $dc[0].in_gap -eq "1") { "yes" } else { "no" }
-Check ($dc.Count -eq 1 -and $dc[0].PSObject.Properties.Name -contains "box_renderer" -and $dc[0].box_renderer -ne "") "pass: destroy.csv says what ended in the gap and whether the box's renderer is identified ($($dc[0].box_renderer))"
-Check ($dc.Count -eq 1 -and $d5b.Count -eq 1 -and $d5b[0].after_destroy -eq $want5b) "pass: destroy.csv has the T5 launch and 5b's after_destroy agrees with it (in_gap $($dc[0].in_gap), 5b $($d5b[0].after_destroy); $($dc[0].note))"
+Check (-not $dcMissing -and $dc.Count -eq 1 -and $dc[0].PSObject.Properties.Name -contains "box_renderer" -and $dc[0].box_renderer -ne "") "pass: destroy.csv says what ended in the gap and whether the box's renderer is identified ($($dc[0].box_renderer))"
+Check (-not $dcMissing -and $dc.Count -eq 1 -and $d5b.Count -eq 1 -and $d5b[0].after_destroy -eq $want5b) "pass: destroy.csv has the T5 launch and 5b's after_destroy agrees with it (in_gap $($dc[0].in_gap), 5b $($d5b[0].after_destroy); $($dc[0].note))"
 # the positive case: at scale 1 a stand-in that destroys the box must do it in the gap and the next visit rebuild it; at other scales the gap is
 # not scaled exactly (the runner's own overheads are not), so where the destroy fell is only reported (C1 on #9)
 if ($TimeScale -eq 1) {
-  Check ($dc.Count -eq 1 -and $dc[0].in_gap -eq "1" -and $dc[0].built_ms -ne "") "pass: at time scale 1 the destroy fell in the 5a to 5b gap and the next visit rebuilt the box (destroyed $($dc[0].destroyed_ms), built $($dc[0].built_ms))"
-} elseif ($dc.Count -eq 1) {
+  Check (-not $dcMissing -and $dc.Count -eq 1 -and $dc[0].in_gap -eq "1" -and $dc[0].built_ms -ne "") "pass: at time scale 1 the destroy fell in the 5a to 5b gap and the next visit rebuilt the box (destroyed $($dc[0].destroyed_ms), built $($dc[0].built_ms))"
+} elseif (-not $dcMissing -and $dc.Count -eq 1) {
   "info at time scale ${TimeScale}: in_gap $($dc[0].in_gap), destroyed $($dc[0].destroyed_ms), gap $($dc[0].gap_from_ms)-$($dc[0].gap_to_ms), box renderer: $($dc[0].box_renderer); $($dc[0].note)"
 }
 $talk = $ph | Where-Object { $_.phase -eq "b2/3_visit_talk" }
