@@ -24,7 +24,7 @@ test("the T5 scenario on the T4 build: a visit is invite, talk, Paws home with t
   const s = load("t5-duo.json");
   const st = steps(s);
   const phases = [...new Set(st.filter((x) => x.kind === "interval").map((x) => x.phase))];
-  assert.deepEqual(phases, ["1_solo_idle", "2_visit_idle", "3_visit_talk", "4_box_open_paws_gone", "5_after_close", "6a_repeat_visit", "6b_repeat_paws_gone", "6c_repeat_after_close", "7_teardown"]);
+  assert.deepEqual(phases, ["1_solo_idle", "2_visit_idle", "3_visit_talk", "4_box_open_paws_gone", "5a_closed_kept", "5b_after_destroy", "6a_repeat_visit", "6b_repeat_paws_gone", "6c_repeat_after_close", "7_teardown"]);
   const cmds = st.filter((x) => x.kind === "cmd");
   for (const c of ["pawsinvite", "pawsleave", "boxclose"]) assert.equal(cmds.filter((x) => x.cmd === c).length, 6, `${c}: one visit, then five`);
   assert.ok(cmds.every((c) => c.expect), "every command that moves Paws or the box waits for the program's own line");
@@ -33,6 +33,16 @@ test("the T5 scenario on the T4 build: a visit is invite, talk, Paws home with t
   assert.equal(seq, Array(6).fill("pawsinvite pawsleave boxclose").join(" "));
   assert.deepEqual(st.filter((x) => x.phase === "6c_repeat_after_close").map((x) => x.label), ["1.1", "2.1", "3.1", "4.1", "5.1"]);
   assert.equal(load("t5-repeats.json").phases[1].phases.map((p) => p.commands[0].cmd).join(" "), "pawsinvite pawsleave boxclose", "the optional segment repeats the same visit");
+  // ADR-0203 (C1 on #9): the destroy 45 s after the first close falls between 5a and 5b with a margin on both sides, at the planner's own costs
+  const i = st.findIndex((x) => x.kind === "cmd" && x.cmd === "boxclose");
+  let t = 0, end5a = 0, start5b = 0;
+  for (const x of st.slice(i + 1)) {
+    if (x.kind === "interval" && x.phase === "5b_after_destroy" && !start5b) start5b = t;
+    t += x.kind === "cmd" ? COST.commandS : x.kind === "wait" ? x.sec : x.sec + COST.intervalOverheadS;
+    if (x.kind === "interval" && x.phase === "5a_closed_kept") end5a = t;
+    if (x.kind === "interval" && x.phase === "6a_repeat_visit") break;
+  }
+  assert.ok(end5a <= 45 - 5 && start5b >= 45 + 5, `5a ends ${end5a} s and 5b starts ${start5b} s after the close: the 45 s destroy needs 5 s on each side`);
 });
 
 test("validate names the problems", () => {

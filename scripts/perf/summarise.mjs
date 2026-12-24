@@ -145,7 +145,7 @@ export function summariseInterval(iv, { cores = 1, periodS = 1 } = {}) {
  */
 export function summarisePhases(intervals) {
   const phases = new Map();
-  for (const iv of intervals) { const k = `${iv.phase}|${iv.power ?? ""}|${iv.power_plan ?? ""}`; if (!phases.has(k)) phases.set(k, []); phases.get(k).push(iv); }
+  for (const iv of intervals) { const k = `${iv.phase}|${iv.power ?? ""}|${iv.power_plan ?? ""}|${iv.after_destroy ?? ""}`; if (!phases.has(k)) phases.set(k, []); phases.get(k).push(iv); }
   return [...phases].map(([, all]) => {
     const phase = all[0].phase;
     const ok = all.filter((x) => x.valid);
@@ -153,7 +153,7 @@ export function summarisePhases(intervals) {
       const v = ok.map((x) => x[key]).filter((x) => x !== "" && Number.isFinite(x));
       return v.length ? { n: v.length, median: round(median(v), 1), min: round(Math.min(...v), 1), max: round(Math.max(...v), 1) } : { n: 0, median: "", min: "", max: "" };
     };
-    const row = { phase, power: all[0].power ?? "", power_plan: all[0].power_plan ?? "", launches: new Set(all.map((x) => x.launch)).size, intervals: all.length, valid: ok.length, churn_intervals: ok.filter((x) => x.churn).length, card_intervals: all.filter((x) => x.card).length, remark_intervals: ok.filter((x) => x.remark).length };
+    const row = { phase, power: all[0].power ?? "", power_plan: all[0].power_plan ?? "", after_destroy: all[0].after_destroy ?? "", launches: new Set(all.map((x) => x.launch)).size, intervals: all.length, valid: ok.length, churn_intervals: ok.filter((x) => x.churn).length, card_intervals: all.filter((x) => x.card).length, remark_intervals: ok.filter((x) => x.remark).length };
     // the scripted messages: planned and actually written, over all intervals of the phase (a shortfall means the interval ended with lines queued)
     const talked = all.filter((x) => x.intended_msgs !== "" && x.intended_msgs !== undefined);
     row.talk_intended = talked.length ? sum(talked.map((x) => x.intended_msgs)) : "";
@@ -249,6 +249,34 @@ export function launchTotals(intervals, events, logLines) {
 }
 
 /**
+ * ADR-0203 in T5 (C1 on #9): the closed box's window is destroyed 45 s after it was hidden, and 5a_closed_kept / 5b_after_destroy sit on either side of that
+ * moment. Per launch with both phases: the gap from the end of the last 5a interval to the start of the first 5b interval, the time of the build's
+ * "box destroyed after 45 s hidden" (the first from 10 s before 5a to the end of 5b), whether it fell in the gap, and the first "box built" after it.
+ * The 5b intervals get after_destroy "yes" only when it did, else "no" (never called after-destroy without the line in the gap); phases.csv keeps the
+ * two apart. Other intervals are left as they are.
+ */
+export const DESTROY_LINE = "box destroyed after 45 s hidden";
+export function markDestroy(intervals, logLines) {
+  const log = parseLog(logLines);
+  const rows = [];
+  const flag = new Map(); // launch -> "yes" | "no"
+  for (const launch of [...new Set(intervals.map((x) => x.launch))]) {
+    const of = (name) => intervals.filter((x) => x.launch === launch && String(x.phase).endsWith("/" + name) && Number.isFinite(num(x.t0_ms)) && Number.isFinite(num(x.t1_ms)));
+    const a = of("5a_closed_kept"), b = of("5b_after_destroy");
+    if (!a.length || !b.length) continue;
+    const from = Math.max(...a.map((x) => num(x.t1_ms))), to = Math.min(...b.map((x) => num(x.t0_ms)));
+    const lo = Math.min(...a.map((x) => num(x.t0_ms))) - 10000, hi = Math.max(...b.map((x) => num(x.t1_ms)));
+    const d = log.find((l) => l.text.startsWith(DESTROY_LINE) && l.t >= lo && l.t <= hi);
+    const built = d ? log.find((l) => l.text.startsWith("box built") && l.t > d.t) : undefined;
+    const inGap = Boolean(d) && d.t >= from && d.t < to;
+    flag.set(launch, inGap ? "yes" : "no");
+    rows.push({ launch, gap_from_ms: from, gap_to_ms: to, destroyed_ms: d ? d.t : "", in_gap: inGap ? 1 : 0, built_ms: built ? built.t : "",
+      note: !d ? "no destroy line: 5b is not after a destroy" : inGap ? "" : d.t < from ? "the destroy came before the gap (inside 5a): 5b is not called after-destroy" : "the destroy came after the gap (inside 5b): 5b is not called after-destroy" });
+  }
+  return { intervals: intervals.map((iv) => String(iv.phase).endsWith("/5b_after_destroy") && flag.has(iv.launch) ? { ...iv, after_destroy: flag.get(iv.launch) } : iv), rows };
+}
+
+/**
  * The scripted messages of each interval: the runner writes one "talk" event per interval with "<phase>|<interval>|<intended>|<issued>", since
  * Sample-Interval can end with lines still queued (Codex on #9). Intervals get intended_msgs and issued_msgs ("" when the interval had none planned).
  */
@@ -312,7 +340,7 @@ function mean(a) { return a.length ? sum(a) / a.length : NaN; }
 function median(a) { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
 function round(v, d) { if (!Number.isFinite(v)) return ""; const f = 10 ** d; return Math.round(v * f) / f; }
 
-// CLI: node scripts/perf/summarise.mjs <run folder>  (reads samples.csv, events.csv, duo-log.txt, meta.json; writes intervals.csv, phases.csv, trend.csv, latency.csv, launches.csv)
+// CLI: node scripts/perf/summarise.mjs <run folder>  (reads samples.csv, events.csv, duo-log.txt, meta.json; writes intervals.csv, phases.csv, trend.csv, latency.csv, launches.csv, destroy.csv)
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = process.argv[2];
   const read = (f) => readFileSync(join(dir, f), "utf8").replace(/^\uFEFF/, ""); // PowerShell 5.1 writes UTF-8 with a BOM
@@ -327,10 +355,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   if (existsSync(join(dir, "events.csv"))) intervals = markTalk(intervals, parseCsv(read("events.csv")));
   if (existsSync(join(dir, "duo-log.txt"))) intervals = markReplies(intervals, read("duo-log.txt").split("\n"));
+  let destroyRows = null;
+  if (existsSync(join(dir, "duo-log.txt"))) { const m = markDestroy(intervals, read("duo-log.txt").split("\n")); intervals = m.intervals; destroyRows = m.rows; }
   writeFileSync(join(dir, "intervals.csv"), toCsv(intervals));
   writeFileSync(join(dir, "phases.csv"), toCsv(summarisePhases(intervals)));
   writeFileSync(join(dir, "phases-no-remark.csv"), toCsv(summarisePhases(intervals.filter((x) => !x.remark)))); // the same, without the intervals with a remark
   writeFileSync(join(dir, "trend.csv"), toCsv(trend(intervals)));
+  if (destroyRows && destroyRows.length) writeFileSync(join(dir, "destroy.csv"), toCsv(destroyRows)); // ADR-0203: whether 5b is after the destroy, per launch
   if (existsSync(join(dir, "events.csv")) && existsSync(join(dir, "duo-log.txt"))) {
     writeFileSync(join(dir, "latency.csv"), toCsv(latency(parseCsv(read("events.csv"))))); // write to receipt only
     writeFileSync(join(dir, "launches.csv"), toCsv(launchTotals(intervals, parseCsv(read("events.csv")), read("duo-log.txt").split("\n"))));

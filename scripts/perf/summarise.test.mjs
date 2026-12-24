@@ -1,7 +1,7 @@
 // node --test "scripts/perf/*.test.mjs"   (CI runs it). Made-up samples only; see summarise.mjs for the method.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardSpans, groupIntervals, latency, launchTotals, markCards, markRemarks, markReplies, markTalk, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
+import { cardSpans, groupIntervals, latency, launchTotals, markCards, markDestroy, markRemarks, markReplies, markTalk, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
 
 const MB = 1048576;
 /** Builds raw rows: procs is { "pid@start": [cpu_s at each sample] } (null where the process is absent). */
@@ -278,4 +278,26 @@ test("power: phases.csv never pools intervals of different power; each state, an
     [["talk", "battery", "g", 2, 2, 2], ["talk", "mixed", "g", 1, 1, 0], ["talk", "AC", "g", 1, 2, 2]]);
   const t = trend([mk("b2.3", "1.1", "battery", 0), mk("b2.3", "5.1", "AC", 9000)].map((x) => ({ ...x, phase: "6a" })));
   assert.equal(t[0].power, "mixed", "a trend whose first and last intervals differ in power says so");
+});
+
+test("ADR-0203: 5b is called after the destroy only when the build's destroy line fell in the 5a to 5b gap, per launch; phases.csv keeps the two apart", () => {
+  const iv = (launch, phase, interval, t0, t1) => ({ launch, phase, interval, t0_ms: t0, t1_ms: t1, valid: true, private_mb_mean: 100 });
+  const ivs = [
+    // launch 1: gap 36000 to 57000, destroyed at 45000 -> yes; rebuilt at 70000
+    iv("b2.1", "b2/5a_closed_kept", "1", 5000, 20000), iv("b2.1", "b2/5a_closed_kept", "2", 21000, 36000),
+    iv("b2.1", "b2/5b_after_destroy", "1", 57000, 72000), iv("b2.1", "b2/5b_after_destroy", "2", 73000, 88000),
+    // launch 2: destroyed inside 5a -> no; launch 3: no line -> no; launch 4: destroyed inside 5b -> no
+    iv("b2.2", "b2/5a_closed_kept", "1", 105000, 120000), iv("b2.2", "b2/5a_closed_kept", "2", 121000, 136000), iv("b2.2", "b2/5b_after_destroy", "1", 157000, 172000),
+    iv("b2.3", "b2/5a_closed_kept", "1", 205000, 220000), iv("b2.3", "b2/5b_after_destroy", "1", 257000, 272000),
+    iv("b2.4", "b2/5a_closed_kept", "1", 305000, 320000), iv("b2.4", "b2/5b_after_destroy", "1", 357000, 372000),
+    iv("b1.1", "b1/0_baseline_idle", "1", 0, 15000),
+  ];
+  const log = ["45000 box destroyed after 45 s hidden", "70000 box built", "125000 box destroyed after 45 s hidden", "360000 box destroyed after 45 s hidden", "x"];
+  const m = markDestroy(ivs, log);
+  assert.deepEqual(m.rows.map((r) => [r.launch, r.destroyed_ms, r.in_gap, r.built_ms]), [["b2.1", 45000, 1, 70000], ["b2.2", 125000, 0, ""], ["b2.3", "", 0, ""], ["b2.4", 360000, 0, ""]]);
+  assert.match(m.rows[1].note, /before the gap/); assert.match(m.rows[2].note, /no destroy line/); assert.match(m.rows[3].note, /after the gap/);
+  assert.deepEqual(m.intervals.filter((x) => x.phase.endsWith("5b_after_destroy")).map((x) => [x.launch, x.after_destroy]), [["b2.1", "yes"], ["b2.1", "yes"], ["b2.2", "no"], ["b2.3", "no"], ["b2.4", "no"]]);
+  assert.equal(m.intervals.find((x) => x.phase.startsWith("b1")).after_destroy, undefined, "other phases are left as they are");
+  const ph = summarisePhases(m.intervals).filter((r) => r.phase.endsWith("5b_after_destroy"));
+  assert.deepEqual(ph.map((r) => [r.after_destroy, r.launches, r.intervals]), [["yes", 1, 2], ["no", 3, 3]]);
 });

@@ -36,7 +36,7 @@
   - a full pass;
   - two VOIDs: a tray press outside a visit, and a program that never reads its command file;
   - seven refusals before anything is created: another lease, an expired lease, too few minutes left, a segment over 85 minutes, a dry run on the test data, a dry run on the live lock, and a live run on scratch data.
-- `scripts/perf/summarise.mjs` does the arithmetic and writes `intervals.csv`, `phases.csv`, `trend.csv` (memory from the first to the last of the repeated visits, per launch), `latency.csv` (the command channel per message only) and `launches.csv` (planned and written messages, line and call totals per launch). It is pure and tested by `summarise.test.mjs`.
+- `scripts/perf/summarise.mjs` does the arithmetic and writes `intervals.csv`, `phases.csv`, `trend.csv` (memory from the first to the last of the repeated visits, per launch), `latency.csv` (the command channel per message only) and `launches.csv` (planned and written messages, line and call totals per launch) and `destroy.csv` (ADR-0203: whether 5b is after the destroy, per launch). It is pure and tested by `summarise.test.mjs`.
 - `scripts/perf/scenarios/`:
   - `baseline-solo.json`: Peak alone, idle, no duo flag.
   - `t5-duo.json`: T5's scenario (below).
@@ -63,13 +63,14 @@ One T5 launch (`t5-duo.json`) has these phases, in order. Sampling is every 1 s,
 - `2_visit_idle`: Paws invited by the tray's path (`pawsinvite`, expect `paws joined the chat`), then 10 s and 4 intervals.
 - `3_visit_talk`: 4 intervals, with three canned messages in each.
 - `4_box_open_paws_gone`: Paws sent home by the tray's path (`pawsleave`, expect `paws left the chat`); the box stays open as Peak's chat (ADR-0200), a state of its own. 10 s, then 4 intervals.
-- `5_after_close`: the person's close (`boxclose`, expect `box session ends`), then 10 s and 4 intervals of solo idle.
-- `6_repeated_visits`: five whole cycles. Each is an invitation (8 s, 1 interval with one message), Paws home with the box open (5 s, 1 interval), then the close (10 s, 1 interval).
-- `7_teardown`: 60 s more after the last visit, then 4 intervals.
+- `5a_closed_kept`: the person's close (`boxclose`, expect `box session ends`), then 5 s and 2 intervals of solo idle with the closed box still kept.
+- `5b_after_destroy`: 20 s, then 2 intervals. ADR-0203 destroys the closed box's window 45 s after it was hidden; at the planner's costs the gap between 5a and 5b runs from about 36 s to 57 s after the close, so the destroy falls in it with margin on both sides (`plan.test.mjs` checks 5 s each side). The build logs `box destroyed after 45 s hidden` and `box built`; `summarise.mjs` writes `destroy.csv` per launch (the gap, the destroy's time, whether it fell in the gap, the next build), and a 5b interval is called after-destroy (`after_destroy` yes, its own row in `phases.csv`) only when it did. Otherwise 5b is `no`, and the report does not call it after a destroy.
+- `6_repeated_visits`: five whole cycles. Each is an invitation (8 s, 1 interval with one message), Paws home with the box open (5 s, 1 interval), then the close (10 s, 1 interval). Cycle 1 comes after the destroy and re-creates the box (`box built`); cycles 2 to 5 come less than 45 s after a close and reuse the kept box, so `trend.csv` from cycle 1 to 5 compares a re-created box with kept ones, and the report says so.
+- `7_teardown`: 60 s more after the last visit, then 4 intervals: all after the last close's destroy.
 
 The developer commands and their log lines are C2's, read in `duo.rs` and the pet page on `claude/t4-integration@c342179`: `pawsinvite` and `pawsleave` are what the tray's two items call, and `boxclose` is the box's own close. The stand-in program logs `box session ends` on `boxclose` as the app does. Recheck all three on the final T4 pin before a live segment.
 
-A launch is about 13.3 minutes and a baseline launch about 1.8. Why these numbers:
+A launch is about 15.2 minutes and a baseline launch about 1.8 (segment 1: 66 min, lease 69). Why these numbers:
 - **Launches.** Three launches per block are the fewest that give a spread. Independent starts differ more than intervals within one start.
 - **Intervals.** Four intervals per phase give a median and a range per launch, and twelve values per phase over the block.
 - **Baseline blocks.** The two baseline blocks show drift. If they differ by more than T5's difference from them, the run is reported as not conclusive rather than redone longer.

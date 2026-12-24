@@ -40,7 +40,7 @@ $ph = if (Test-Path (Join-Path $f.root "phases.csv")) { Import-Csv (Join-Path $f
 $ev = if (Test-Path (Join-Path $f.root "events.csv")) { @(Get-Content (Join-Path $f.root "events.csv")) } else { @() }
 Check (@($ev | Where-Object { $_ -match '^b1\.1,env,.*STREAKBOOM_TEST_NO_BRAIN=1' }).Count -eq 1) "pass: the baseline launch runs with STREAKBOOM_TEST_NO_BRAIN=1 (C2: no provider is contacted)"
 Check (@($ev | Where-Object { $_ -match '^b2\.1,env,.*STREAKBOOM_DUO_FAKE=1' -and $_ -match 'STREAKBOOM_TEST_NO_BRAIN=1' }).Count -eq 1) "pass: the T5 launch has STREAKBOOM_TEST_NO_BRAIN=1 too, set explicitly beside the fake flag (Codex on #9)"
-$want = @("b1/0_baseline_idle", "b2/1_solo_idle", "b2/2_visit_idle", "b2/3_visit_talk", "b2/4_box_open_paws_gone", "b2/5_after_close", "b2/6a_repeat_visit", "b2/6b_repeat_paws_gone", "b2/6c_repeat_after_close", "b2/7_teardown")
+$want = @("b1/0_baseline_idle", "b2/1_solo_idle", "b2/2_visit_idle", "b2/3_visit_talk", "b2/4_box_open_paws_gone", "b2/5a_closed_kept", "b2/5b_after_destroy", "b2/6a_repeat_visit", "b2/6b_repeat_paws_gone", "b2/6c_repeat_after_close", "b2/7_teardown")
 foreach ($w in $want) { Check ([bool]($ph | Where-Object { $_.phase -eq $w -and [int]$_.valid -ge 1 })) "pass: phase $w has valid intervals" }
 $ev = if (Test-Path (Join-Path $f.root "events.csv")) { Import-Csv (Join-Path $f.root "events.csv") } else { @() }
 Check (@($ev | Where-Object { $_.kind -eq "expected" }).Count -eq 18) "pass: 18 moves confirmed by the program's own line (6 invitations, 6 Paws home, 6 closes): $(@($ev | Where-Object { $_.kind -eq 'expected' }).Count)"
@@ -48,6 +48,15 @@ Check (@($ev | Where-Object { $_.kind -eq "received" -and $_.cmd -like "type:*" 
 Check (@($ev | Where-Object { $_.kind -in @("timeout", "missing", "void") }).Count -eq 0) "pass: no timeout, no missing line, no VOID"
 $tr = if (Test-Path (Join-Path $f.root "trend.csv")) { Import-Csv (Join-Path $f.root "trend.csv") } else { @() }
 Check ([bool]($tr | Where-Object { $_.phase -eq "b2/6c_repeat_after_close" -and [int]$_.intervals -eq 5 })) "pass: trend.csv has the five repeated visits"
+# ADR-0203: destroy.csv says per launch whether the stand-in's destroy (45 s after the close, real time, not scaled) fell in the 5a to 5b gap; only at time
+# scale 1 can it; at a shortened scale the next visit comes first, so there is no destroy line and 5b must not be called after-destroy
+$dc = if (Test-Path (Join-Path $f.root "destroy.csv")) { @(Import-Csv (Join-Path $f.root "destroy.csv")) } else { @() }
+$d5b = @($ph | Where-Object { $_.phase -eq "b2/5b_after_destroy" })
+if ($TimeScale -eq 1) {
+  Check ($dc.Count -eq 1 -and $dc[0].in_gap -eq "1" -and $dc[0].built_ms -ne "" -and @($d5b | Where-Object { $_.after_destroy -eq "yes" }).Count -eq 1) "pass: the destroy fell in the 5a to 5b gap and the next visit rebuilt the box (destroy.csv, 5b after_destroy yes)"
+} else {
+  Check ($dc.Count -eq 1 -and $dc[0].in_gap -eq "0" -and $dc[0].note -match "no destroy line" -and @($d5b | Where-Object { $_.after_destroy -eq "yes" }).Count -eq 0 -and @($d5b | Where-Object { $_.after_destroy -eq "no" }).Count -eq 1) "pass: at time scale $TimeScale no destroy came, and 5b is not called after-destroy (destroy.csv, 5b after_destroy no)"
+}
 $talk = $ph | Where-Object { $_.phase -eq "b2/3_visit_talk" }
 Check ($talk -and [int]$talk.talk_intended -eq 12 -and [int]$talk.talk_issued -ge 1 -and [int]$talk.talk_issued -le 12) "pass: phases.csv says the talk phase planned 12 lines and how many were written ($($talk.talk_intended), $($talk.talk_issued); at a shortened time scale lines can stay queued, which is what the count is for)"
 Check (@($ph | Where-Object { [int]$_.valid -gt 0 -and [int]$_.job_complete -ne [int]$_.valid }).Count -eq 0) "pass: phases.csv carries the job coverage; every valid interval of the stand-in is complete"
