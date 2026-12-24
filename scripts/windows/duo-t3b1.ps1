@@ -194,6 +194,21 @@ function RawLog {
 }
 function Count-Line([string]$raw, [string]$text) { [regex]::Matches($raw, "(?m)^\d{13} " + [regex]::Escape($text) + "\r?$").Count }
 $BodyHandled = "box shows: no bubble for paws"; $BodyRepair = "sync_fix peak state_out=true"
+# Codex on #29: the accept line's bubble and the box. $samples, in time order: {ms, bubble, box} (the windows as read); $said: when the page logged the line. The
+# window must be seen with the line and without the box, and then be gone beside the box while the line's own time (4000 ms at least) still runs. A bubble still
+# up 500 ms after the box was first read is beside it.
+function Judge-Beside($samples, [long]$said) {
+  $first = @($samples | Where-Object { $_.box }) | Select-Object -First 1
+  if (-not $first) { return @{ verdict = "void"; why = "the box was never read on screen"; seen = "no box in $(@($samples).Count) reads" } }
+  $before = @($samples | Where-Object { $_.ms -ge $said -and $_.ms -lt $first.ms -and $_.bubble -and -not $_.box })
+  $seen = "bubble read before the box $($before.Count) times; box first read $($first.ms - $said) ms after the line"
+  if (-not $before.Count) { return @{ verdict = "void"; why = "the bubble window was not seen before the box took over"; seen = $seen } }
+  if (@($samples | Where-Object { $_.box -and $_.bubble -and $_.ms -ge $first.ms + 500 }).Count) { return @{ verdict = "fail"; why = "the bubble stayed up beside the box"; seen = $seen } }
+  $gone = @($samples | Where-Object { $_.box -and -not $_.bubble -and $_.ms - $said -lt 4000 }) | Select-Object -First 1
+  if (-not $gone) { return @{ verdict = "void"; why = "the box was not read without the bubble while the line's own time ran"; seen = $seen } }
+  @{ verdict = "pass"; why = ""; seen = "$seen; gone $($gone.ms - $said) ms after the line" }
+}
+
 # Codex on #29 (row 29): the outcome of the line of Paws with Peak hidden from outside. $samples, in time order: {ms, visible, handledBefore (the line's marker was
 # in the log before the window was read), markBefore, markAfter (the program's repair line was in the log before, after that reading)}. $lines: the program's lines
 # since the hide, in the log's order. The program writes its repair line and then shows the window: seen with the line in neither reading is a reveal by something
@@ -633,6 +648,18 @@ try {
     WaitIdle # the box takes the keyboard at the entry only when Windows allows it (T3a's first live check)
     [void](Cmd "peakpose:idle") # held awake: asleep or dozing, Peak says no line and a bubble beside the box could not be seen
     $t = Cmd "type:call Paws"
+    $seenAt = New-Object System.Collections.ArrayList
+    if ($list -contains "visit") {
+      # both windows read from the line's dispatch until the box has been up a moment: the log only says the page decided to show the line
+      $until = (Get-Date).AddSeconds(10); $boxFrom = 0
+      while ((Get-Date) -lt $until) {
+        $at = NowMs; $onBox = [bool](Shown $BOX); $onBubble = [bool](Shown $BUBBLE)
+        [void]$seenAt.Add([pscustomobject]@{ ms = $at; bubble = $onBubble; box = $onBox })
+        if ($onBox -and -not $boxFrom) { $boxFrom = $at }
+        if ($boxFrom -and $at - $boxFrom -ge 800) { break }
+        Start-Sleep -Milliseconds 30
+      }
+    }
     $c = WaitLine $t '^entry g=\d+: committed' 10000
     $f = WaitLine $t '^entry g=\d+: (the box shown and focused at the commit|not focused)' 10000
     if (-not $c) { VoidErr "visit: Paws did not join (no commit in 10 s)" }
@@ -640,11 +667,10 @@ try {
     if ($list -contains "visit") {
       $said = @(LinesAfter $t '^shown peak \d+$') | Select-Object -First 1
       if (-not $said) { VoidErr "visit: Peak said no line at the invitation: the check for a bubble beside the box would prove nothing" }
-      Start-Sleep -Milliseconds 400
-      $visible = [bool](Shown $BUBBLE); $age = (NowMs) - $said.ms
-      Note "INFO" "visit: the bubble read $age ms after Peak's line (the line's own bubble stays at least 4000 ms)"
-      if (-not $visible -and $age -ge 4000) { VoidErr "visit: the bubble was read after the line's own time was over" }
-      Check (-not $visible) "visit: no bubble beside the box after Paws enters"
+      $j = Judge-Beside @($seenAt) $said.ms
+      Note "INFO" "visit: $($j.seen)"
+      if ($j.verdict -eq "void") { VoidErr "visit: $($j.why)" }
+      Check ($j.verdict -eq "pass") "visit: no bubble beside the box after Paws enters$(if ($j.why) { ': ' + $j.why })"
     }
     [void](Cmd "peakpose:release")
     [void](WaitLine $c.ms '^box hold false' 20000); Start-Sleep -Milliseconds 500

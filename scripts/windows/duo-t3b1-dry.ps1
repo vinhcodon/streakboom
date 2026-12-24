@@ -14,6 +14,18 @@ $idle = Join-Path $Scratch "idle.txt"; Set-Content $idle "300000 200000" -Encodi
 $never = Join-Path $Scratch "idle-never.txt"; Set-Content $never "-1 200000" -Encoding ascii
 $data = Join-Path $Scratch "data"
 $results = @()
+# the judgement of the bubble beside the box, on readings no dry run can time (-Only beside)
+if (-not $Only -or $Only -eq "beside") {
+  $src = Get-Content $Harness -Raw; $from = $src.IndexOf("function Judge-Beside"); $to = $src.IndexOf("# Codex on #29 (row 29): the outcome"); Invoke-Expression $src.Substring($from, $to - $from)
+  function Both($ms, $bubble, $box) { [pscustomobject]@{ ms = $ms; bubble = $bubble; box = $box } }
+  function BesideCase($name, $want, $samples) { $j = Judge-Beside $samples 1000; $script:results += $(if ($j.verdict -eq $want) { "PASS beside-$name ($($j.verdict))" } else { "FAIL beside-$name ($($j.verdict) $($j.why), wanted $want)" }) }
+  BesideCase "gone-in-time" "pass" @((Both 1100 $true $false), (Both 2300 $true $true), (Both 2500 $false $true))
+  BesideCase "stays" "fail" @((Both 1100 $true $false), (Both 2300 $true $true), (Both 2900 $true $true))
+  BesideCase "never-seen" "void" @((Both 1100 $false $false), (Both 2300 $false $true))
+  BesideCase "with-the-box-at-once" "void" @((Both 2300 $true $true), (Both 2400 $false $true))
+  BesideCase "after-its-time" "void" @((Both 1100 $true $false), (Both 5200 $false $true))
+  BesideCase "no-box" "void" @((Both 1100 $true $false))
+}
 # the judgement of the body case on readings no dry run can time: no window, no program (-Only judge)
 if (-not $Only -or $Only -eq "judge") {
   $src = Get-Content $Harness -Raw; $from = $src.IndexOf("function Judge-Body"); $to = $src.IndexOf("function Body-Timeline"); Invoke-Expression $src.Substring($from, $to - $from)
@@ -40,7 +52,7 @@ function Case([string]$name, [int]$want, [string[]]$must, [string[]]$a) {
   $bad = @($must | Where-Object { $log -notmatch $_ })
   if ($code -eq $want -and $bad.Count -eq 0) { $script:results += "PASS $name (exit $code)" } else { $script:results += "FAIL $name (exit $code, wanted $want; missing: $($bad -join ' | '))" }
 }
-Case "clean" 0 @("done: 51 passed, 0 failed", "typing: while the reply renders 2 whole, 0 broken; with the reply already shown 2 whole, 0 broken", "ending: the shortcut was routed \d+ ms after the visit ended", "recreate-evidence: idle wait starts; old window handle [1-9]\d*", "recreate-evidence: old window seen gone \d+ ms after the idle start", "recreate-evidence: new window handle [1-9]\d* \(different from the old [1-9]", "recreate-evidence: first editable focus seen \d+ ms after the double click", "recreate-evidence: bubble windows at the idle start: 1 ", "recreate-evidence: bubble windows at the end of the wait: [01] ", "recreate-evidence: bubble windows after the double click: 1 ", "PASS\s+recreate: at most one bubble window after the double click") @("-IdleFile", $idle, "-Trials", "2")
+Case "clean" 0 @("done: 52 passed, 0 failed", "typing: while the reply renders 2 whole, 0 broken; with the reply already shown 2 whole, 0 broken", "ending: the shortcut was routed \d+ ms after the visit ended", "recreate-evidence: idle wait starts; old window handle [1-9]\d*", "recreate-evidence: old window seen gone \d+ ms after the idle start", "recreate-evidence: new window handle [1-9]\d* \(different from the old [1-9]", "recreate-evidence: first editable focus seen \d+ ms after the double click", "recreate-evidence: bubble windows at the idle start: 1 ", "recreate-evidence: bubble windows at the end of the wait: [01] ", "recreate-evidence: bubble windows after the double click: 1 ", "PASS\s+recreate: at most one bubble window after the double click") @("-IdleFile", $idle, "-Trials", "2")
 Case "boxonsolo" 1 @("FAIL\s+dblclick: the box does not show") @("-IdleFile", $idle, "-Fault", "boxonsolo", "-Cases", "dblclick")
 Case "noshow" 1 @("FAIL\s+second: Peak is shown") @("-IdleFile", $idle, "-Fault", "noshow", "-Cases", "second")
 Case "stealfront" 1 @("FAIL\s+passive: the stand-in keeps the keyboard") @("-IdleFile", $idle, "-Fault", "stealfront", "-Cases", "passive")
@@ -63,6 +75,7 @@ Case "asleepinput" 2 @("asleep: there was input between the sleep command and th
 Case "asleepatpress" 2 @("asleep: there was input between the press and its outcome") @("-IdleFile", $idle, "-Fault", "inputatpress", "-Cases", "asleep")
 Case "besidebox" 1 @("FAIL\s+visit: no bubble beside the box after Paws enters") @("-IdleFile", $idle, "-Fault", "besidebox", "-Cases", "visit")
 Case "nopeakline" 2 @("VOID\s+visit: Peak said no line at the invitation") @("-IdleFile", $idle, "-Fault", "nopeakline", "-Cases", "visit")
+Case "unseenbubble" 2 @("VOID\s+visit: the bubble window was not seen before the box took over") @("-IdleFile", $idle, "-Fault", "unseenbubble", "-Cases", "visit")
 Case "nowake" 1 @("FAIL\s+asleep: the page's acts are wake, then open") @("-IdleFile", $idle, "-Fault", "nowake", "-Cases", "asleep")
 Case "gap" 0 @("PASS\s+gap: the pending view renders in the new window with no press", "PASS\s+gap: it is the marked line") @("-IdleFile", $idle, "-Cases", "gap")
 Case "nogapfix" 1 @("FAIL\s+gap: the ensure left a new bubble window") @("-IdleFile", $idle, "-Fault", "nogapfix", "-Cases", "gap")

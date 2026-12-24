@@ -19,6 +19,7 @@
   import { Presenter } from "$lib/presentation";
   import { SendQueue } from "$lib/send-queue";
   import { Deliveries, SoloGate, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, viewIsCurrent, fakeSoloReply, type Placement, type SoloStage } from "$lib/delivery";
+  import { Notices } from "$lib/notices";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { introducePawsOnce, pickLine as pickPaws } from "$lib/invite";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
@@ -503,11 +504,12 @@
     bubbleTimer = setTimeout(() => (bubbleOn = false), Math.max(minMs, 4000 + text.length * 60));
   }
 
-  /** A line that tells the person something (a notice, the result of what they did): a bubble, or a note row in the box while it shows. */
-  function tell(text: string, ms = 0) {
-    if (boxStays) addNote(text);
-    else showBubble(text, ms);
-  }
+  /** A line that tells the person something is seen: a bubble, or a note row while the box shows (lib/notices.ts). */
+  const notices = new Notices({
+    boxStays: () => boxStays, now: () => Date.now(), addRow: (t) => addNote(t),
+    removeRow: (id) => { boxNotes = boxNotes.filter((n) => n.id !== id); syncLog(); }, bubble: (t, ms) => showBubble(t, ms),
+  });
+  const tell = (text: string, ms = 0) => notices.tell(text, ms);
 
   // ------------------------------------------------------- focus-safety (spec/06 section 3, ADR-0029)
   // The cat does not walk and does not speak unprompted while the user is working. The only signals are how
@@ -2540,7 +2542,8 @@
   let boxNotes: { id: number; who: "note"; text: string; at: number }[] = [];
   let saidLast: string | null = null;
   const sayOne = (list: readonly string[]) => (saidLast = pickPaws(list, saidLast));
-  function addNote(text: string) { boxNotes = [...boxNotes, { id: -(boxNotes.length + 1), who: "note", text, at: Date.now() }]; syncLog(); }
+  let noteSeq = 0;
+  function addNote(text: string) { const id = -++noteSeq; boxNotes = [...boxNotes, { id, who: "note", text, at: Date.now() }]; syncLog(); return id; }
   /** A scripted line of a pet in the talk; shown as every line is (the box's row when the box shows, else the bubble). No model, no key. */
   async function scripted(pet: PetId, line: string) {
     talk.room = addTurn(talk.room, { from: pet, to: ["person"], text: line, at: Date.now(), act: "say" }).room;
@@ -2550,7 +2553,7 @@
   /** ADR-0200 decision 2c: Peak introduces Paws once, the first time it joins; in Quiet it stays due. */
   const introducePaws = () => introducePawsOnce({
     memory: () => mem, save: async (m) => { mem = m; await save(); }, quiet: () => quiet,
-    peakSays: (text) => scripted("peak", text), hint: (text) => addNote(text), u: ui,
+    peakSays: (text) => scripted("peak", text), hint: (text) => { addNote(text); }, u: ui,
   });
   // one invitation at a time, held from its first line: a send-home, a close of the box or Quiet during it cancels it
   let invitation: { cancelled: boolean } | null = null;
@@ -2684,7 +2687,7 @@
         if (press === "second-start") void invoke("duo_second_start_resume").catch(() => {}); void invoke("duo_focus_box").catch(() => {});
       },
       log: (line) => void invoke("duo_log", { line }).catch(() => {}),
-    });
+    }).then((r) => { if (r.outcome.startsWith("committed")) notices.done(); return r; });
   }
   const soloWork = new SoloWork(); // the identity of Peak's solo work with the experiment: moved by Quiet, a cancel, a clear, the end of a visit, a tuck, a newer turn
   const sendGate = new SendGate(); // one dispatch per send, also after its visit ended; a send made before the end is not sent after it (R1)
@@ -2757,6 +2760,7 @@
       cancelTalk("clear");
       talk.room = newRoom();
       boxNotes = [];
+      notices.done();
       talk.lastSpoken = null;
       syncLog();
       return;
@@ -3663,7 +3667,7 @@
       mem = resetExtract(addFacts(mem, facts, Date.now(), () => crypto.randomUUID()));
       if (mem.facts.length > before && !mem.aiNotice) {
         mem = { ...mem, aiNotice: true };
-        sayWhenCalm(() => tell(ui.memNotice.replace("{company}", ui.providers[providerInfo.active].company), 9000), 2500);
+        sayWhenCalm(notices.later(ui.memNotice.replace("{company}", ui.providers[providerInfo.active].company), 9000), 2500);
       }
       pushSettings();
     } catch (e) {
@@ -4172,6 +4176,7 @@
         // an explicit close (Esc, the tray, its button) or the end of the fade: an entry in progress ends at this instant (note 3; row 9)
         cancelInvitation();
         endEntry("the box was closed");
+        notices.done();
         bubbleOn = false; // a line that the box covered does not come back when the box is closed
         // row 4 (T2b): in solo, an invitation still queued and every message behind it go back as unsent text (the draft is kept, they follow it); messages
         // before it go as usual. During an entry the entry gives its own text back (T2a)
@@ -4189,7 +4194,7 @@
       cleanups.push(await win.listen<BoxAction>("chatbox-action", (e) => onBoxAction(e.payload)));
       cleanups.push(await win.listen("duo-paws-invite", () => void invitePaws("tray", null))); // ADR-0200: the tray's item
       cleanups.push(await win.listen("duo-paws-leave", () => void sendPawsHome("tray")));
-      cleanups.push(await win.listen<boolean>("duo-box-session", (e) => (boxStays = e.payload)));
+      cleanups.push(await win.listen<boolean>("duo-box-session", (e) => { boxStays = e.payload; if (boxStays) notices.boxOpened(); else notices.boxDropped(); }));
       cleanups.push(await win.listen<string>("bubble-draft", (e) => (bubbleDraft = e.payload)));
       cleanups.push(await win.listen<string>("duo-solo-input", (e) => soloInput(e.payload))); // T3b1: a press routed to Peak's solo input
       cleanups.push(await win.listen<string>("duo-type", (e) => void sendChat(e.payload))); // developer channel: a message typed without the box

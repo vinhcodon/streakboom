@@ -90,11 +90,16 @@ function Press([string]$p) {
 function Handle([string]$c) {
   if ($c -like "press:*") { Press $c.Substring(6) }
   elseif ($c -eq "type:call Paws") {
+    # Peak's accept line first, its bubble on screen for a moment, then the entry: the bubble goes and the box comes
     $S.gen++; $g = $S.gen
-    if ($Fault -ne "nopeakline") { Log "shown peak 31"; (BubbleWin).Show(); if ($Fault -ne "besidebox") { BubbleHide } }
-    Log "entry g=${g}: committed"; if ($Fault -ne "nobox") { $box.Show(); SetFront (Hwnd $box) }; $S.visit = $true
-    Log "entry g=${g}: the box shown and focused at the commit"
-    Later 1200 { Log "box hold false" }
+    if ($Fault -ne "nopeakline") { Log "shown peak 31"; if ($Fault -ne "unseenbubble") { (BubbleWin).Show() } }
+    Later 600 {
+      param($g)
+      if ($Fault -ne "besidebox" -and $script:bubble) { BubbleHide }
+      Log "entry g=${g}: committed"; if ($Fault -ne "nobox") { $box.Show(); SetFront (Hwnd $box) }; $S.visit = $true
+      Log "entry g=${g}: the box shown and focused at the commit"
+      Later 1200 { Log "box hold false" }
+    } $g
   }
   elseif ($c -like "type:*") { Submit $c.Substring(5) }
   elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat"; if ($Fault -eq "reopened") { Log "box session ends"; Log "box session begins"; Log "panel open tour" }; if ($Fault -eq "tourcard") { Later 2000 { Log "panel open consent"; (BubbleWin).Show() }; Later 3000 { BubbleHide } } }

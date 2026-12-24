@@ -346,12 +346,6 @@ test("with the box kept after Paws left, a line of Peak in the talk is a row of 
   assert.deepEqual([turns.map((t) => t.from + " " + t.text), logs, bubbles], [["peak Đây."], ["box shows: no bubble for peak"], []]);
 });
 
-test("a line that tells the person something goes to the box while it shows; a reaction is not said and not used up", () => {
-  const at = PAGE.indexOf("  function tell(");
-  const body = stripTypeScriptTypes(PAGE.slice(at, PAGE.indexOf("\n  }\n", at) + 4));
-  const tell = (boxStays: boolean) => { const ev: string[] = []; new Function("boxStays", "addNote", "showBubble", `${body}; tell("x", 6000);`)(boxStays, () => ev.push("row"), () => ev.push("bubble")); return ev.join(); };
-  assert.equal(tell(true), "row");
-  assert.equal(tell(false), "bubble");
+test("a reaction is not said and not used up while the box shows", () => {
   for (const name of ["say", "memSay"]) assert.match(PAGE, new RegExp(`function ${name}\\([^\\n]*\\{\\n    if \\(boxStays\\) return false;`), name);
-  assert.match(PAGE, /tell\(ui\.memNotice\.replace/); // the notice of what is remembered is shown once: it must be seen
 });
