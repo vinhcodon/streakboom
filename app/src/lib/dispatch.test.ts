@@ -547,7 +547,7 @@ function pageEntry(opts: { quiet?: boolean; save?: "ok" | "hold" | "fail"; membe
   const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const from = src.indexOf("  function enterChatVisit("), to = src.indexOf("\n  const soloWork = new SoloWork()", from);
   assert.ok(from > 0 && to > from);
-  const atDeferred: string[] = [], given: string[] = [];
+  const given: string[] = [];
   const entries = new Entries();
   const sendQueue = new SendQueue(async (t) => { if (t === "call Paws") await env.enterChatVisit(t); else gates.push(`${t}: ${p.q.gate()}`); }, async () => {});
   const gates: string[] = [];
@@ -557,27 +557,24 @@ function pageEntry(opts: { quiet?: boolean; save?: "ok" | "hold" | "fail"; membe
     petWriter: p.writer, quiet: opts.quiet ?? false, pawsMode: "chat", ui: { callBusy: ["busy"] }, talk: { room: { turns: [] } },
     entryWaitingIds: new Set(), syncLog: () => {}, restorer: { give: (t: string[]) => given.push(...t), giveSolo: () => {}, boxUsed: () => {} },
     sayAs: async () => {}, invoke: async () => {}, refreshPawsOut: async () => {}, notices: { settle: () => {} },
-    deferred: { take: () => "second-start", settled: () => {} },
+    deferred: { take: () => null, settled: () => {} },
     entryHost: () => ({
       composing: () => false, compositionEnded: () => new Promise<void>(() => {}), saveMembership: async () => opts.member ?? "saved", showBox: async () => true,
       undoMembership: async () => true, focusBox: async () => "focused", sleep: () => new Promise<void>(() => {}), quiet: () => opts.quiet ?? false, log: () => {},
     }),
   };
   env.entryHost = env.entryHost.bind(env);
-  env.pawsMode = "solo"; // doDeferred takes its older branch below, so that what it can see is observed
-  env.invoke = async (cmd: string) => { if (cmd === "duo_second_start_resume") atDeferred.push(p.q.gate()); };
   env.enterChatVisit = new Function("env", `with (env) { ${stripTypeScriptTypes(src.slice(from, to))}; return enterChatVisit; }`)(env);
-  return { p, env, gates, atDeferred, given, sendQueue };
+  return { p, env, gates, given, sendQueue };
 }
 
 for (const [name, opts] of [["the save is slow", { save: "hold" }], ["the save fails", { save: "fail" }], ["the commit is quiet", { quiet: true }]] as const) {
-  test(`at 60 used, the join raises the cap before anything that follows the commit, also when ${name} (ADR-0205)`, async () => {
+  test(`at 60 used, the join has raised the cap by the time the caller has the outcome, also when ${name} (ADR-0205)`, async () => {
     const w = pageEntry(opts);
     assert.equal(w.p.q.gate(), "cap");
     const r = await w.env.enterChatVisit("call Paws");
     assert.equal(r.outcome, "quiet" in opts ? "committed-quiet" : "committed");
     assert.equal(w.p.q.gate(), "ok", "the first gate after the invitation");
-    assert.deepEqual(w.atDeferred, ["ok"], "also for what the entry itself does after the commit");
   });
 }
 

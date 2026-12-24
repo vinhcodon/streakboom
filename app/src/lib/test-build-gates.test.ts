@@ -133,7 +133,7 @@ test("the lines that carry words go through the one gate, and the gate is shut o
 
 test("the page records Paws's join where every entry ends, for a committed entry only, and writes it (ADR-0205)", () => {
   const enter = page.slice(page.indexOf("function enterChatVisit("), page.indexOf("const soloWork = new SoloWork()"));
-  assert.ok(enter.includes('if (outcome.startsWith("committed")) { data = markPawsJoined(data, Date.now()); void petWriter.save().catch(() => {}); }'));
+  assert.ok(enter.includes('if (r.outcome.startsWith("committed")) { data = markPawsJoined(data, Date.now()); void petWriter.save().catch(() => {}); }'));
   assert.equal(count(page, "markPawsJoined("), 1, "nowhere else: a failed or closed entry is not a join");
   assert.equal(count(page, "entryTurn("), 1, "every entry goes through it");
 });

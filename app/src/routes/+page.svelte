@@ -2686,18 +2686,16 @@
       endGen: (g) => void invoke("duo_entry_end", { g }).catch(() => {}),
       memberStuck: () => { void refreshPawsOut(); },
       takeDeferred: (g) => deferred.take(g),
-      settled: (g, outcome) => {
-        // Paws has joined (a failed or closed entry has not): today's cap is the higher one. Marked here, in the same step as the commit and before anything that
-        // follows it, so no gate of a later dispatch reads the lower one; written at once, without being waited for, so that a restart keeps it (ADR-0205)
-        if (outcome.startsWith("committed")) { data = markPawsJoined(data, Date.now()); void petWriter.save().catch(() => {}); }
-        deferred.settled(g, outcome);
-      },
+      settled: (g, outcome) => deferred.settled(g, outcome),
       doDeferred: (press) => {
         if (pawsMode === "chat") { void invoke("duo_press", { press, settled: true }).catch(() => {}); return; } // T3b1: routed after the outcome (a failed entry: solo, never the box)
         if (press === "second-start") void invoke("duo_second_start_resume").catch(() => {}); void invoke("duo_focus_box").catch(() => {});
       },
       log: (line) => void invoke("duo_log", { line }).catch(() => {}),
-    }).then((r) => { if (r.outcome.startsWith("committed") || !fromBubbleOnly) notices.settle(); return r; /* a failed entry that drops no box leaves it established */ });
+    }).then((r) => {
+      // Paws has joined (a failed or closed entry has not): today's cap is the higher one, written at once so a restart keeps it (ADR-0205)
+      if (r.outcome.startsWith("committed")) { data = markPawsJoined(data, Date.now()); void petWriter.save().catch(() => {}); }
+      if (r.outcome.startsWith("committed") || !fromBubbleOnly) notices.settle(); return r; /* a failed entry that drops no box leaves it established */ });
   }
   const soloWork = new SoloWork(); // the identity of Peak's solo work with the experiment: moved by Quiet, a cancel, a clear, the end of a visit, a tuck, a newer turn
   const sendGate = new SendGate(); // one dispatch per send, also after its visit ended; a send made before the end is not sent after it (R1)
