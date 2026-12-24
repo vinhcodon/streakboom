@@ -1231,11 +1231,19 @@ pub fn paws_in(app: &AppHandle) -> bool { chat_member() && app.try_state::<Duo>(
 /// An invitation that failed leaves no box behind (the page asks only when the box was not open before it).
 #[tauri::command]
 pub fn duo_box_drop(app: AppHandle, g: u64) {
-    // ADR-0203: only the window entry `g` showed: a box built since (after a reload) is left alone, as is a retiring one
-    if !crate::boxlife::drop_stands(*ENTRY_SHOWN.lock().unwrap(), g, BOX_SERIAL.load(Ordering::SeqCst)) { return; }
-    if !chat_member() || paws_in(&app) || BOX_RETIRED.load(Ordering::SeqCst) == BOX_SERIAL.load(Ordering::SeqCst) { return; }
-    box_session(&app, false);
-    if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box(&w, next_close_gen()); }
+    // the count is taken as the request arrives (`named` is a leaf lock, held for a moment): a reloaded page's entry of the same number cannot stand in for it
+    let Some(entry) = ENTRY.count_of(g) else { return };
+    // off the main thread, and one step under the box's lock (the order of the locks: entry gate, not taken here; box; composition), so that no showing comes
+    // between the yes and the hide
+    std::thread::spawn(move || {
+        with_box(&app, |w| {
+            if !chat_member() || paws_in(&app) || BOX_RETIRED.load(Ordering::SeqCst) == BOX_SERIAL.load(Ordering::SeqCst) { return; }
+            // only what entry `g`, and nothing else, has shown since the last close: not a newer entry's box, not one the person or a later message showed
+            let Some(close) = BOX_COMPOSITION.lock().unwrap().drop_for(entry) else { return };
+            box_session(&app, false);
+            if let Some(w) = w { hide_box(&w, close); }
+        });
+    });
 }
 
 /// A single click on the tray (with the flag): after the wait, if no second click came, the box is shown or hidden.
@@ -1456,19 +1464,21 @@ fn take_foreground(win: &tauri::WebviewWindow) {
 /// `armed` also takes, right before the effect: so an effect never lands for an entry that ended, and a close cannot be undone by a worker still running.
 /// The page's commands that change it (`duo_entry_gen`, `_arm`, `_disarm`) are async, so they wait for the lock off the main thread (a worker inside its effect
 /// needs the main thread for its window calls); an explicit close on the main thread marks the end at once without the lock and its hide waits for the lock.
-pub struct EntryGate { lock: Mutex<()>, g: AtomicU64, armed: AtomicU64, effects: AtomicU64, high: AtomicU64, named: AtomicU64 }
+pub struct EntryGate { lock: Mutex<()>, g: AtomicU64, armed: AtomicU64, effects: AtomicU64, high: AtomicU64, named: Mutex<(u64, u64)> }
 impl EntryGate {
-    pub const fn new() -> Self { Self { lock: Mutex::new(()), g: AtomicU64::new(0), armed: AtomicU64::new(0), effects: AtomicU64::new(0), high: AtomicU64::new(0), named: AtomicU64::new(0) } }
+    pub const fn new() -> Self { Self { lock: Mutex::new(()), g: AtomicU64::new(0), armed: AtomicU64::new(0), effects: AtomicU64::new(0), high: AtomicU64::new(0), named: Mutex::new((0, 0)) } }
     pub fn current(&self) -> u64 { self.g.load(Ordering::SeqCst) }
     /// The page's own number of the newest entry it has named (0: none), kept when the entry is over: a loss says which entries it can be about.
-    pub fn named(&self) -> u64 { self.named.load(Ordering::SeqCst) }
+    pub fn named(&self) -> u64 { self.named.lock().unwrap().0 }
+    /// The count here (`highest`) of the page's entry `g`, only while no newer one has been named.
+    pub fn count_of(&self, g: u64) -> Option<u64> { let n = self.named.lock().unwrap(); (g != 0 && n.0 == g).then_some(n.1) }
     /// How many effects have been done (the gate's tests).
     #[cfg(test)]
     pub fn effects(&self) -> u64 { self.effects.load(Ordering::SeqCst) }
     /// The page's entry in progress, or 0 (which also disarms); returns once no worker is inside its effect.
     pub fn set(&self, g: u64) { let _l = self.lock.lock().unwrap(); self.set_now(g); }
     /// The same at once, without waiting (an explicit close on the main thread): a worker that checks after this is refused.
-    pub fn set_now(&self, g: u64) { if g != 0 && self.g.load(Ordering::SeqCst) != g { self.high.fetch_add(1, Ordering::SeqCst); } if g != 0 { self.named.store(g, Ordering::SeqCst); } self.g.store(g, Ordering::SeqCst); if g == 0 { self.armed.store(0, Ordering::SeqCst); } }
+    pub fn set_now(&self, g: u64) { if g != 0 && self.g.load(Ordering::SeqCst) != g { self.high.fetch_add(1, Ordering::SeqCst); } if g != 0 { *self.named.lock().unwrap() = (g, self.high.load(Ordering::SeqCst)); } self.g.store(g, Ordering::SeqCst); if g == 0 { self.armed.store(0, Ordering::SeqCst); } }
     /// Entry `g` is over: forgotten only if it is still the current one.
     pub fn end_if(&self, g: u64) { let _l = self.lock.lock().unwrap(); if self.g.load(Ordering::SeqCst) == g { self.set_now(0); } }
     /// Waits until no worker is inside its effect.
@@ -1544,8 +1554,6 @@ pub async fn duo_entry_arm(g: u64) { ENTRY.arm(g); }
 #[tauri::command]
 pub async fn duo_entry_disarm() { ENTRY.disarm(); }
 
-/// The newest entry that showed the box, and the window it showed.
-static ENTRY_SHOWN: Mutex<(u64, u64)> = Mutex::new((0, 0));
 /// The box shown for entry `g` without taking the keyboard, only if `g` is still the entry in progress when the window is shown; true if it was shown.
 #[tauri::command]
 pub fn duo_entry_show(app: AppHandle, g: u64) {
@@ -1556,7 +1564,7 @@ pub fn duo_entry_show(app: AppHandle, g: u64) {
             // also for a box still on the screen as the faded log or in a close's fade: a new entry's showing has to be known to the close
             Some(win) => { fade_reset(); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) || !BOX_ENGAGED.load(Ordering::SeqCst) { show_ambient(&app, &win); } else { keep_box(&app); } }
             None => make_box(&app, false),
-        }).is_some(); if reached { *ENTRY_SHOWN.lock().unwrap() = (g, BOX_SERIAL.load(Ordering::SeqCst)); } });
+        }).is_some(); });
         if !done { log(&app, &format!("entry g={g}: the box is not shown, the entry ended")); }
         else if !reached { log(&app, &format!("entry g={g}: the box is not shown, its destroy has not finished")); }
     });
@@ -1846,6 +1854,12 @@ impl BoxComposition {
         self.generation
     }
 
+    /// The close of a failed invitation's box: only when entry `entry`, and nothing else, has shown it since the latest close. An entry that showed none closes
+    /// nothing.
+    fn drop_for(&mut self, entry: u64) -> Option<u64> {
+        (entry != 0 && self.since_entry == entry && !self.since_other).then(|| self.drop_now())
+    }
+
     /// An explicit close that cancels every entry up to `cancelled`: its generation, and whether it waits for the composition (`may_wait`: the group chat).
     fn close(&mut self, cancelled: u64, may_wait: bool) -> (u64, bool) {
         let g = self.drop_now();
@@ -2051,6 +2065,38 @@ mod box_destroy_order_tests {
             walk(next, path, depth - 1, destroyed);
             path.pop();
         }
+    }
+
+    #[test]
+    fn a_failed_entry_closes_only_the_box_it_alone_has_shown() {
+        use super::BoxComposition as C;
+        let mut c = C::default();
+        c.show(3);
+        assert!(c.drop_for(3).is_some(), "the control: it closes its own");
+        assert!(c.drop_for(3).is_none(), "already closed");
+        let mut c = C::default();
+        c.show(3);
+        c.show(4);
+        assert!(c.drop_for(3).is_none(), "a late drop after a newer entry's showing");
+        let mut c = C::default();
+        c.show(3);
+        c.show(0);
+        assert!(c.drop_for(3).is_none(), "after the person's or a message's showing");
+        let mut c = C::default();
+        assert!(c.drop_for(3).is_none(), "an entry that showed none");
+        c.show(0);
+        assert!(c.drop_for(3).is_none() && c.drop_for(0).is_none());
+    }
+
+    #[test]
+    fn an_entry_s_count_is_known_only_while_no_newer_one_is_named() {
+        let gate = super::EntryGate::new();
+        gate.set_now(7);
+        assert_eq!(gate.count_of(7), Some(1));
+        gate.set_now(0);
+        assert_eq!(gate.count_of(7), Some(1), "over, and still the newest named");
+        gate.set_now(8);
+        assert_eq!((gate.count_of(7), gate.count_of(8)), (None, Some(2)));
     }
 
     #[test]
@@ -2696,10 +2742,14 @@ pub fn duo_box_ambient(app: AppHandle) {
     // on a thread of its own: making a window from a synchronous command takes the main thread that has to run it, and the program hangs (found when a message
     // arrived before the box had ever been made: nothing answered any more)
     std::thread::spawn(move || {
-        with_box(&app, |w| match w {
-            Some(win) => { fade_reset(); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) { show_ambient(&app, &win); } } // a new message: the box matters again
-            None => make_box(&app, false),
-        });
+        let show = || {
+            with_box(&app, |w| match w {
+                Some(win) => { fade_reset(); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) { show_ambient(&app, &win); } } // a new message: the box matters again
+                None => make_box(&app, false),
+            });
+        };
+        // a row that arrives while an entry is in progress is that entry's: a box it brings up goes with the entry if it fails
+        if !ENTRY.guarded(ENTRY.current(), false, show) { show(); }
     });
 }
 
