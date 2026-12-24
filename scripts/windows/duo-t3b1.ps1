@@ -52,6 +52,7 @@ param([string]$Exe = "", [Parameter(Mandatory = $true)][string]$Out,
       [int]$IdleCapSec = 360, [int]$IdleMarginMs = 10000, [string]$IdleFile = "",
       [switch]$Dry, [string]$Fault = "", [string]$FakeProgram = "", [string]$StandIn = "",
       [string]$Lease = "", [string]$LockFile = "", [int]$NeedMinutes = 25, [int]$MinValid = 0, [int]$HideOutMs = 300,
+      [int]$AsleepTimes = 1, # the asleep case, this many times in one program session, each with its own result line
       [int]$StartBoundSec = 20, [switch]$StartCheck) # -StartCheck: start the program, see Peak, end: no case, no input (the harmless check of the start path)
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path # $PSScriptRoot is empty in a default of PowerShell 5.1
@@ -391,12 +392,20 @@ function IdleNow {
 [DllImport("kernel32.dll")] static extern uint GetTickCount();
 [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, ref uint c, uint d);
 public static long IdleMs() { LII i = new LII(); i.cbSize = (uint)Marshal.SizeOf(i); if (!GetLastInputInfo(ref i)) return -1; return unchecked(GetTickCount() - i.dwTime); }
+public static long LastTick() { LII i = new LII(); i.cbSize = (uint)Marshal.SizeOf(i); if (!GetLastInputInfo(ref i)) return -1; return i.dwTime; }
 public static long LockMs() { uint v = 0; if (!SystemParametersInfo(0x2000, 0, ref v, 0)) return -1; return v; }
 '@
   }
   $idle = [T3Idle.Idle]::IdleMs(); $lock = [T3Idle.Idle]::LockMs()
   if ($idle -lt 0 -or $lock -lt 0) { VoidErr "the idle time or the foreground lock timeout could not be read" }
   [pscustomobject]@{ idle = [long]$idle; timeout = [long]$lock }
+}
+# the stamp of the person's last input (a tick count): two equal readings mean no input between them. In a dry run, the fake's dry-input.txt.
+function LastInput {
+  if ($IdleFile) { $f = Join-Path $Data "dry-input.txt"; if (Test-Path $f) { return [long](Get-Content $f -TotalCount 1) }; return [long]0 }
+  $t = [T3Idle.Idle]::LastTick()
+  if ($t -lt 0) { VoidErr "the time of the last input could not be read" }
+  [long]$t
 }
 function WaitIdle {
   $start = Get-Date; $s = IdleNow; $need = $s.timeout + $IdleMarginMs
@@ -465,7 +474,7 @@ try {
   if (-not $Dry -and (Get-Process streakboom* -ErrorAction SilentlyContinue)) { VoidErr "a streakboom program is running: not touching it" }
   if (-not (Test-Path $Data)) { VoidErr "no data folder $Data (the runner makes it)" }
   CheckNoProvider # the earlier program's log, before it is removed
-  Remove-Item (Join-Path $Data "duo-log.txt"), (Join-Path $Data "duo.json"), (Join-Path $Data "duo-cmd.txt"), (Join-Path $Data "dry-front.txt"), (Join-Path $Data "dry-key.txt") -ErrorAction SilentlyContinue
+  Remove-Item (Join-Path $Data "duo-log.txt"), (Join-Path $Data "duo.json"), (Join-Path $Data "duo-cmd.txt"), (Join-Path $Data "dry-front.txt"), (Join-Path $Data "dry-key.txt"), (Join-Path $Data "dry-input.txt") -ErrorAction SilentlyContinue
   Note "STEP" "starting the test's own stand-in window"
   StartStandIn
   Note "STEP" "stand-in window up"
@@ -577,12 +586,20 @@ try {
   }
 
   if ($list -contains "asleep") {
-    Note "CASE" "asleep: solo, Peak held asleep (test aid), the shortcut wakes it and opens the input"
-    [void](Cmd "peakpose:sleep"); Start-Sleep 1
-    $t = Cmd "press:shortcut"
-    Check ([bool](WaitLine $t '^solo input \(shortcut\): wake, open$' 3000)) "asleep: the page's acts are wake, then open"
-    [void](Cmd "peakpose:release")
-    BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
+    Note "CASE" "asleep: solo, Peak held asleep (test aid), the shortcut wakes it and opens the input$(if ($AsleepTimes -gt 1) { ", $AsleepTimes times" })"
+    WaitIdle # a click on Peak ends the held sleep (run 3 of 2026-12-24 could not tell whether one had)
+    for ($n = 1; $n -le $AsleepTimes; $n++) {
+      $of = if ($AsleepTimes -gt 1) { " ($n of $AsleepTimes)" } else { "" }
+      $before = LastInput
+      [void](Cmd "peakpose:sleep"); Start-Sleep 1
+      $atPress = LastInput
+      Note "INFO" "asleep$($of): last input $before before the sleep command, $atPress before the press"
+      if ($atPress -ne $before) { VoidErr "asleep$($of): there was input between the sleep command and the press: Peak may not have been asleep" }
+      $t = Cmd "press:shortcut"
+      Check ([bool](WaitLine $t '^solo input \(shortcut\): wake, open$' 3000)) "asleep$($of): the page's acts are wake, then open"
+      [void](Cmd "peakpose:release")
+      BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
+    }
   }
 
   if ($list -contains "second") {

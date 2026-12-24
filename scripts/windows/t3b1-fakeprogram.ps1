@@ -127,7 +127,7 @@ function Handle([string]$c) {
     if ($S.panel -ne "chat") { $b = BubbleWin; $g = ++$script:bubbleGen; $script:bubbleLine.Text = $c.Substring(9); $b.Show(); if ($Fault -eq "stealfront") { SetFront (Hwnd $b) }; Later 1500 { param($g) if ($script:bubbleGen -eq $g) { BubbleHide } } $g }
   }
   elseif ($c -like "boxleave:*") { SetFront ([long]$c.Substring(9)) }
-  elseif ($c -eq "peakpose:sleep") { $S.pose = "sleep" }
+  elseif ($c -eq "peakpose:sleep") { if ($Fault -ne "nowake") { $S.pose = "sleep" }; if ($Fault -eq "inputasleep") { [System.IO.File]::WriteAllText((Join-Path $Data "dry-input.txt"), [string](NowMs), [System.Text.Encoding]::ASCII) } }
   elseif ($c -eq "peakpose:release") { $S.pose = "idle" }
   else { Log "unknown command (fake program)" }
 }
