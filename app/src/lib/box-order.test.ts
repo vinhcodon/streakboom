@@ -2,6 +2,8 @@
 // RestoreInbox and the pet page's own handlers (`boxEvents`, `boxSend`, `loseDraft`). Every order keeps each sender's own sequence; the rules are checked
 // after every step, and at the end each text is in exactly one place. The program hands its own words to the pet page in order; a box page's words go through
 // asynchronous commands, so one page's are delivered here in any order.
+// Chosen limit, not a gap (ADR-0203): a loss heard while a page's newest draft or first ready is still on its way saves only what was heard with a known
+// window; the rest is lost. It needs a crash within the time a message takes, like a word still being composed (ADR-0167 decision 2).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BoxMirror, Restorer, RestoreInbox, answerIdle, boxEvents, boxSend, loseDraft } from "./entry.ts";
