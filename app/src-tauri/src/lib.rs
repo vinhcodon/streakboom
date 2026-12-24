@@ -2282,7 +2282,7 @@ pub fn run() {
             duo::chatbox_composition,
             duo::chatbox_pin,
             duo::chatbox_hold,
-            duo::chatbox_keep,
+            duo::chatbox_idle_answer,
             duo::chatbox_end,
             duo::chatbox_mode,
             duo::chatbox_state,

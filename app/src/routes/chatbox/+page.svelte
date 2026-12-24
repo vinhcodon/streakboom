@@ -22,6 +22,7 @@
   let input = $state<HTMLTextAreaElement | null>(null);
   let recallIdx = -1; // arrow up and down: where in the messages sent before (-1: not browsing)
   let slashSel = $state(0);
+  const boxWindow = Number(new URLSearchParams(location.search).get("w") ?? 0); // ADR-0203: which window of the box this page is in
   const pageId = Math.random().toString(36).slice(2); // T3b2: tells the pet page a reload from the same page
   // T3b2 (row 30a): the unsent draft is kept by the pet page too (memory only, never logged), so that a lost or reloaded box does not lose it; not while a word is composed
   $effect(() => { const d = draft; if (!composing) void emitTo("main", "chatbox-draft", { page: pageId, draft: d, applied: restores.ids() }).catch(() => {}); });
@@ -41,7 +42,7 @@
   const items = $derived(groupTurns(view.turns));
   const typingWho = $derived(view.typing);
   // what the program needs to know to treat the pointer (ADR-0147): whether the field is empty (the pointer leaving gives the box back only then)
-  $effect(() => { void invoke("chatbox_state", { empty: draft.trim() === "", content: true }).catch(() => {}); });
+  $effect(() => { void invoke("chatbox_state", { empty: draft.trim() === "", content: true, w: boxWindow }).catch(() => {}); });
   const allItems = $derived(items.filter((i) => i.kind === "group"));
   const shown = $derived(allItems);
   const t = $derived(boxStrings(view.lang));
@@ -223,7 +224,7 @@
       engaged = await invoke<boolean>("chatbox_mode").catch(() => false);
       void invoke("chatbox_pin", { on: pinned });
       offs.push(await listen("chatbox-open", () => { void refreshPresence(); setTimeout(() => input?.focus(), 30); void takePrefill(); }));
-      await emitTo("main", "chatbox-ready", { page: pageId }).catch(() => {});
+      await emitTo("main", "chatbox-ready", { page: pageId, win: boxWindow, draft, applied: restores.ids() }).catch(() => {});
     })();
     // the box is shown before this page has loaded the first time, so the event of opening can be missed: take the focus when the page is ready and whenever the window gets it
     const focusInput = () => input?.focus();

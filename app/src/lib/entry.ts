@@ -408,22 +408,49 @@ export class Restorer {
  *  A second page that says it is ready is a reload. A word being composed is not reported, so it cannot be saved (ADR-0167 decision 2). */
 export class BoxMirror {
   private current: string | null = null;
+  private win = 0; // ADR-0203: the number of the current page's window; a word about an older window changes nothing
+  private reported = false; // the current page has said what is in its field
+  private fenced = 0; // the window the pet page agreed to let go: nothing more is sent to it
   private last = { draft: "", applied: [] as string[] };
   private lost = { draft: "", applied: [] as string[] };
   /** The draft of the page that is current, with the returns already applied into it. A page that is not current (not ready yet, or retired) is ignored,
    *  so a late message cannot bring a lost page's text back. */
-  draft(page: string, text: string, applied: readonly string[] = []) { if (page === this.current) this.last = { draft: text, applied: [...applied] }; }
+  draft(page: string, text: string, applied: readonly string[] = []) { if (page === this.current) { this.last = { draft: text, applied: [...applied] }; this.reported = true; } }
   isCurrent(page: string): boolean { return page === this.current; }
-  /** True when this is a reload: another page was ready before and its window was not reported destroyed. */
-  ready(page: string): boolean {
-    const reloaded = this.current !== null && this.current !== page;
-    if (reloaded) this.keep();
+  /** A page says it is ready. `reload`: another page of the same window was ready before. `stale`: the page of an older window, nothing changes. A newer
+   *  window's page replaces the older one even when the older one's end has not arrived yet; its draft is kept for that end. */
+  ready(page: string, win = this.win): boolean { return this.arrive(page, win) === "reload"; }
+  arrive(page: string, win = this.win): "new" | "reload" | "stale" {
+    if (win < this.win) return "stale";
+    const other = this.current !== null && this.current !== page;
+    const reload = other && win === this.win;
+    if (other) this.keep();
+    if (page !== this.current) this.reported = false;
     this.current = page;
-    return reloaded;
+    this.win = win;
+    this.fenced = 0;
+    return reload ? "reload" : "new";
   }
-  destroyed() { this.keep(); this.current = null; }
-  /** ADR-0203: the program destroyed a closed box with an empty field: the page is forgotten, so the next one is not a reload, and nothing counts as lost. */
-  retired() { this.current = null; this.last = { draft: "", applied: [] }; }
+  /** The window `win` was destroyed without the program meaning it. False: an older window than the current page's (its draft, if kept, is still to be taken). */
+  destroyed(win = this.win): boolean {
+    if (win < this.win) return false;
+    this.keep();
+    this.current = null;
+    this.fenced = 0;
+    return true;
+  }
+  /** ADR-0203: the program destroyed the closed box of window `win`: its page is forgotten and nothing counts as lost. A newer page is left alone. */
+  retired(win = this.win) {
+    if (win !== this.win) return;
+    this.current = null;
+    this.fenced = 0;
+    this.last = { draft: "", applied: [] };
+  }
+  /** The current page of window `win` has reported an empty field. */
+  emptyIn(win: number): boolean { return this.current !== null && this.win === win && this.reported && this.last.draft.trim() === ""; }
+  fence(win: number) { this.fenced = win; }
+  unfence() { this.fenced = 0; }
+  retiring(): boolean { return this.current !== null && this.fenced !== 0 && this.fenced === this.win; }
   /** The draft of the lost page, taken once. */
   take(): { draft: string; applied: string[] } { const t = this.lost; this.lost = { draft: "", applied: [] }; return t; }
   private keep() {
@@ -431,6 +458,15 @@ export class BoxMirror {
     this.lost = this.last;
     this.last = { draft: "", applied: [] };
   }
+}
+
+/** ADR-0203: the pet page's answer, at the moment of the destroy, to "is the box of window `win` empty and idle". Yes only with nothing pending, no invitation
+ *  (from its first moment, before any entry exists), no return to the box, and an empty field reported by that window's own page; a yes fences that window: no
+ *  return is sent to it any more, it waits for the next window. */
+export function answerIdle(box: BoxMirror, win: number, work: { pending: boolean; inviting: boolean; returns: boolean }): boolean {
+  if (work.pending || work.inviting || work.returns || !box.emptyIn(win)) return false;
+  box.fence(win);
+  return true;
 }
 
 /** A return that arrives while a word is being composed waits until the composition settles: applied then, once, and only then acknowledged, so the field that

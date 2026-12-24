@@ -23,7 +23,7 @@
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { introducePawsOnce, pickLine as pickPaws } from "$lib/invite";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
-  import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, BoxMirror, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
+  import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, BoxMirror, answerIdle, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
   import type { BoxAction, BoxView } from "$lib/chatbox";
   import type { PetId } from "$lib/duo";
   import { LEAVE_PACE_PX_S, RETRY_SECS, isLeaveCommand, leaveDeadlineMs, mayLeave, nearerEdge } from "$lib/farewell";
@@ -2520,7 +2520,7 @@
   const entries = new Entries();
   const focusWaiters = new Map<number, (ok: boolean) => void>(); // row 6: the native worker's report of the focus it did (or not), by entry g
   let soloReturns = $state<{ id: string; text: string }[]>([]); // T3b2: returns that go to Peak's bubble input instead of the box
-  const restorer = new Restorer((id, text) => emitTo("chatbox", "chatbox-restore", { id, text }), (list) => (soloReturns = list));
+  const restorer = new Restorer((id, text) => boxMirror.retiring() ? Promise.reject(new Error("the box window is being retired")) : emitTo("chatbox", "chatbox-restore", { id, text }), (list) => (soloReturns = list));
   const boxMirror = new BoxMirror();
   /** T3b2 (row 30a, ADR-0186 decision 3): the box was destroyed or reloaded. The entry in progress ends, and every unsent text goes to Peak's bubble input,
    *  shown the next time it opens; no focus is taken and nothing is sent. The native side ends the visit once. */
@@ -4135,16 +4135,29 @@
       }));
       cleanups.push(await win.listen("duo-touch", () => { if (duoOn) cancelTalk("touch"); })); // a touch on Paws ends the talk, as a touch on Peak does
       void initDuo();
-      cleanups.push(await win.listen<{ page: string }>("chatbox-ready", (e) => {
-        if (boxMirror.ready(e.payload.page)) { boxLost("reloaded"); void invoke("chatbox_lost").catch(() => {}); return; }
+      cleanups.push(await win.listen<{ page: string; win: number; draft: string; applied: string[] }>("chatbox-ready", (e) => {
+        const arrived = boxMirror.arrive(e.payload.page, e.payload.win);
+        if (arrived === "stale") return; // a page of an older window (ADR-0203)
+        if (arrived === "reload") { boxLost("reloaded"); void invoke("chatbox_lost").catch(() => {}); return; }
+        boxMirror.draft(e.payload.page, e.payload.draft, e.payload.applied);
         pushBox(true);
         restorer.retry(); // a return not acknowledged yet goes again, with its id
         // a box made or reloaded has no composition: one that was active in the old page never ends there, so an entry waiting for it must not wait forever
         if (boxComposing) { boxComposing = false; const w = compositionWaiters; compositionWaiters = []; for (const r of w) r(); }
       }));
       cleanups.push(await win.listen<{ page: string; draft: string; applied: string[] }>("chatbox-draft", (e) => boxMirror.draft(e.payload.page, e.payload.draft, e.payload.applied)));
-      cleanups.push(await win.listen("chatbox-lost", () => { boxMirror.destroyed(); boxLost("destroyed"); }));
-      cleanups.push(await win.listen("chatbox-retired", () => boxMirror.retired())); // ADR-0203: a closed box destroyed by the program is not a loss
+      cleanups.push(await win.listen<{ win: number }>("chatbox-lost", (e) => {
+        if (boxMirror.destroyed(e.payload.win)) { boxLost("destroyed"); return; }
+        const old = boxMirror.take(); // the late end of an older window (ADR-0203): only its unsent words come back, nothing of the new box is touched
+        restorer.give([old.draft]);
+      }));
+      // ADR-0203: a closed box destroyed by the program is not a loss; before the destroy the page is asked, and says yes only for an empty and idle box
+      cleanups.push(await win.listen<{ win: number }>("chatbox-retired", (e) => boxMirror.retired(e.payload.win)));
+      cleanups.push(await win.listen<{ ask: number; win: number }>("chatbox-idle-ask", (e) => {
+        const ok = answerIdle(boxMirror, e.payload.win, { pending: fadeHeld(fadePending()), inviting: invitation !== null, returns: restorer.waitsForBox() });
+        void invoke("chatbox_idle_answer", { ask: e.payload.ask, ok }).catch(() => {});
+      }));
+      cleanups.push(await win.listen("chatbox-idle-kept", () => { boxMirror.unfence(); restorer.retry(); }));
       cleanups.push(await win.listen<string>("bubble-restored", (e) => {
         if (!soloReturns.some((r) => r.id === e.payload)) return; // a repeat of one already acknowledged
         restorer.acked(e.payload, "solo");
@@ -4164,13 +4177,7 @@
       }));
       // T3a (rows 16 to 19): the page tells the native clock when its pending work changes, and answers a completed fade for that completion only: end it,
       // or (once the hold acts) hold it, the guards rechecked here in the same step as the answer
-      let boxBusy = false; // ADR-0203: whether the page has something for the box, told to the native side when it changes: then its closed window is not destroyed
-      const holdTimer = setInterval(() => {
-        if (!duoOn) return;
-        holdReporter.report(fadeHeld(fadePending()));
-        const busy = fadeHeld(fadePending()) || restorer.waitsForBox(); // a reply still on its way counts too
-        if (busy !== boxBusy) { boxBusy = busy; void invoke("chatbox_keep", { busy }).catch(() => {}); }
-      }, 200);
+      const holdTimer = setInterval(() => { if (duoOn) holdReporter.report(fadeHeld(fadePending())); }, 200);
       cleanups.push(() => clearInterval(holdTimer));
       cleanups.push(await win.listen<number>("chatbox-fade-done", (e) => {
         const pending = fadeHeld(fadePending());

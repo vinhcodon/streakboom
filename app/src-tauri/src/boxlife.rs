@@ -50,8 +50,35 @@ pub fn slot(recorded: bool, retired: u64, serial: u64) -> Slot {
     }
 }
 
+/// Whether a callback handed on for window number `window` may still act: it is the last built and the program has not sent its destroy.
+pub fn still_that_window(window: u64, serial: u64, retired: u64) -> bool { window == serial && window != retired }
+
+/// What the end of a box window means. `retired`: the program sent that window's destroy (not a loss). `clear`: no newer window has been built, so what the
+/// program remembers of the page may be cleared. Window numbers only grow.
+pub struct End { pub retired: bool, pub clear: bool }
+pub fn end_of(window: u64, serial: u64, retired: u64) -> End { End { retired: window == retired, clear: window == serial } }
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_late_end_of_an_older_window_clears_nothing() {
+        let e = super::end_of(1, 1, 1);
+        assert!(e.retired && e.clear, "the end arrives in time");
+        let late = super::end_of(1, 2, 1);
+        assert!(late.retired && !late.clear, "it arrives after the replacement was built, past the 5 s wait");
+        let lost = super::end_of(1, 2, 0);
+        assert!(!lost.retired && !lost.clear);
+        assert!(super::end_of(2, 2, 1).clear && !super::end_of(2, 2, 1).retired, "a real loss of the new window");
+    }
+
+    #[test]
+    fn a_callback_of_an_older_or_retiring_window_does_nothing() {
+        assert!(super::still_that_window(2, 2, 1));
+        assert!(!super::still_that_window(2, 2, 2), "its destroy was sent");
+        assert!(!super::still_that_window(1, 2, 1), "an old blur after the reopen");
+        assert!(!super::still_that_window(1, 2, 0), "replaced without a retire");
+    }
+
     use super::*;
 
     #[test]

@@ -270,7 +270,7 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
                 "boxclose" => chatbox_hide(app.clone()), // an explicit close of the box (its Esc), without the key (T2a: a close during an entry)
                 "hotall" => tray(&app),
                 // T3a test aids: the box gives the keyboard back as on a blur (the native path), and a draft in the box's own field, without a key
-                "boxleave" => { if let Some(w) = app.get_webview_window(BOX_LABEL) { if w.is_visible().unwrap_or(false) { leave_engaged(&app, &w); } } }
+                "boxleave" => { if app.get_webview_window(BOX_LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) { on_live_box(&app, BOX_SERIAL.load(Ordering::SeqCst), leave_engaged); } }
                 // the faithful form (T3a's second live check: the plain form calls leave_engaged while the box has the keyboard, and the box stays in front):
                 // the box gives the foreground to the test's own stand-in window, and the native blur path runs as when a person goes to another program
                 l if l.starts_with("boxleave:") => leave_to_standin(&app, &l[9..]),
@@ -1669,7 +1669,7 @@ fn spawn_hover(app: AppHandle) {
     std::thread::spawn(move || {
         let (mut inside_since, mut outside_since): (Option<u64>, Option<u64>) = (None, None);
         let mut ticks = 0u32;
-        let (mut hidden, mut kept): (Option<(u64, u64)>, &str) = (None, "");
+        let (mut hidden, mut kept, mut again): (Option<(u64, u64)>, &str, u64) = (None, "", 0);
         loop {
             std::thread::sleep(Duration::from_millis(100));
             let Some(win) = app.get_webview_window(BOX_LABEL) else { hidden = None; continue };
@@ -1677,10 +1677,11 @@ fn spawn_hover(app: AppHandle) {
                 inside_since = None; outside_since = None; fade_reset(); WAS_WHOLE.store(true, Ordering::SeqCst);
                 // ADR-0203: hidden since when, and since which showing or close
                 let (seen, now) = (BOX_COMPOSITION.lock().unwrap().generation, now_ms());
-                let since = match hidden { Some((g, at)) if g == seen => at, _ => { hidden = Some((seen, now)); kept = ""; now } };
-                if chat_member() && now.saturating_sub(since) >= crate::boxlife::IDLE_MS {
+                let since = match hidden { Some((g, at)) if g == seen => at, _ => { hidden = Some((seen, now)); kept = ""; again = 0; if chat_member() { log(&app, &format!("box hidden (window {})", BOX_SERIAL.load(Ordering::SeqCst))); } now } };
+                if chat_member() && now.saturating_sub(since) >= crate::boxlife::IDLE_MS && now >= again {
                     drop(win);
-                    if let Err(why) = destroy_idle_box(&app, seen, now.saturating_sub(since)) { if why != kept { kept = why; log(&app, &format!("box kept: {why}")); } }
+                    again = now + 2000; // a kept box is asked about again, not on every look
+                    if let Err(why) = destroy_idle_box(&app, seen, now.saturating_sub(since), || {}) { if why != kept { kept = why; log(&app, &format!("box kept: {why}")); } }
                 }
                 continue;
             }
@@ -1708,13 +1709,13 @@ fn spawn_hover(app: AppHandle) {
                 outside_since = None;
                 if inside && BOX_HAS_CONTENT.load(Ordering::SeqCst) {
                     let since = *inside_since.get_or_insert(now);
-                    if now.saturating_sub(since) >= HOVER_IN_MS { hover_engage(&app, &win); inside_since = None; }
+                    if now.saturating_sub(since) >= HOVER_IN_MS { on_live_box(&app, BOX_SERIAL.load(Ordering::SeqCst), hover_engage); inside_since = None; }
                 } else { inside_since = None; }
             } else {
                 inside_since = None;
                 if !inside && BOX_DRAFT_EMPTY.load(Ordering::SeqCst) && !has_keyboard(&win) {
                     let since = *outside_since.get_or_insert(now);
-                    if now.saturating_sub(since) >= HOVER_OUT_MS { leave_engaged(&app, &win); outside_since = None; }
+                    if now.saturating_sub(since) >= HOVER_OUT_MS { on_live_box(&app, BOX_SERIAL.load(Ordering::SeqCst), leave_engaged); outside_since = None; }
                 } else { outside_since = None; }
             }
         }
@@ -1752,7 +1753,8 @@ pub fn chatbox_fit(app: AppHandle, h: f64) {
 
 /// What the page knows that the pointer watcher needs: whether the field is empty and whether anything is showing.
 #[tauri::command]
-pub fn chatbox_state(empty: bool, content: bool) {
+pub fn chatbox_state(empty: bool, content: bool, w: u64) {
+    if w != BOX_SERIAL.load(Ordering::SeqCst) { return; } // the late word of an older window's page (ADR-0203)
     BOX_DRAFT_EMPTY.store(empty, Ordering::SeqCst);
     BOX_HAS_CONTENT.store(content, Ordering::SeqCst);
 }
@@ -2352,6 +2354,8 @@ fn leave_to_standin(app: &AppHandle, arg: &str) {
 /// The box loses the keyboard or the pointer has left it: it looks the same, lets the mouse through (pinned, the default), or goes off the screen (not pinned).
 /// If it is still the window in front, it is shown again without the focus so that the keyboard goes back to the program the person was in.
 fn leave_engaged(app: &AppHandle, win: &tauri::WebviewWindow) {
+    // reached through `on_live_box` only
+
     // A tray press can also blur the box. Do not move it or replace a deferred close while the IME owns the field.
     if chat_member() && BOX_COMPOSITION.lock().unwrap().blocks_leave() { return; }
     log(app, "leave_engaged");
@@ -2379,10 +2383,41 @@ static BOX_RETIRE_TOLD: AtomicU64 = AtomicU64::new(0);
 /// Which window of the box this is (each build takes the next number), and the one the program itself destroyed: its end is not a loss.
 static BOX_SERIAL: AtomicU64 = AtomicU64::new(0);
 static BOX_RETIRED: AtomicU64 = AtomicU64::new(0);
-/// The pet page's report: it has something for the box (an entry, a queued message, a returned text not acknowledged).
-static BOX_PAGE_BUSY: AtomicBool = AtomicBool::new(false);
+/// ADR-0203: the question to the pet page at the moment of a destroy (its number) and the page's answer. No answer, or another number's, keeps the box.
+static IDLE_ASK: AtomicU64 = AtomicU64::new(0);
+static IDLE_ANSWER: Mutex<(u64, bool)> = Mutex::new((0, false));
+const IDLE_ANSWER_BOUND: Duration = Duration::from_secs(1);
 #[tauri::command]
-pub fn chatbox_keep(busy: bool) { BOX_PAGE_BUSY.store(busy, Ordering::SeqCst); }
+pub fn chatbox_idle_answer(ask: u64, ok: bool) { *IDLE_ANSWER.lock().unwrap() = (ask, ok); }
+/// `Some`: what the page answered to question `ask` within the bound. Not on the main thread.
+fn ask_idle(app: &AppHandle, window: u64) -> Option<bool> {
+    let ask = IDLE_ASK.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = app.emit_to("main", "chatbox-idle-ask", serde_json::json!({ "ask": ask, "win": window }));
+    let end = Instant::now() + IDLE_ANSWER_BOUND;
+    while Instant::now() < end {
+        let answer = *IDLE_ANSWER.lock().unwrap();
+        if answer.0 == ask { return Some(answer.1); }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
+/// The conditions the program itself knows, read now; `page_busy` is the page's own answer.
+fn box_state(app: &AppHandle, win: &tauri::WebviewWindow, seen: u64, hidden_ms: u64, page_busy: bool) -> Result<(), &'static str> {
+    let composing = { let c = BOX_COMPOSITION.lock().unwrap(); if c.generation != seen { return Err("shown or closed since"); } c.active || c.pending_hide.is_some() };
+    crate::boxlife::may_destroy(crate::boxlife::BoxState {
+        chat_member: chat_member(),
+        visible: win.is_visible().unwrap_or(true),
+        hidden_ms,
+        session_open: BOX_OPEN.load(Ordering::SeqCst),
+        paws_in: paws_in(app),
+        entry: ENTRY.current() != 0,
+        composing,
+        draft_empty: BOX_DRAFT_EMPTY.load(Ordering::SeqCst),
+        page_busy,
+        pinned: BOX_PINNED.load(Ordering::SeqCst),
+    })
+}
 
 /// TEST AID (developer command `boxgap`, duo experiment only): the idle destroy of a closed box is run now, without its 45 s, with the event loop held so that the
 /// moment is certain, and a showing is asked for while the window is still recorded. Each step is logged; what cannot be exercised is said as such.
@@ -2392,11 +2427,17 @@ fn box_gap(app: &AppHandle) {
     if old.is_visible().unwrap_or(true) { return say("skipped: the box is showing"); }
     let old_handle = old.hwnd().map(|h| h.0 as isize).unwrap_or(0);
     drop(old);
-    let _ = app.run_on_main_thread(|| std::thread::sleep(Duration::from_millis(800)));
     let app2 = app.clone();
     let seen = BOX_COMPOSITION.lock().unwrap().generation;
-    let destroyer = std::thread::spawn(move || destroy_idle_box(&app2, seen, crate::boxlife::IDLE_MS));
-    std::thread::sleep(Duration::from_millis(200)); // the destroyer holds the lock and waits for the event loop
+    let (held, is_held) = std::sync::mpsc::channel();
+    let destroyer = std::thread::spawn(move || {
+        let app3 = app2.clone();
+        destroy_idle_box(&app2, seen, crate::boxlife::IDLE_MS, move || {
+            let _ = app3.run_on_main_thread(|| std::thread::sleep(Duration::from_millis(800)));
+            let _ = held.send(());
+        })
+    });
+    if is_held.recv_timeout(Duration::from_secs(3)).is_ok() { std::thread::sleep(Duration::from_millis(200)); } // the destroy is posted and waits for the event loop
     say(&format!("showing asked, the old window still recorded: {}", if app.get_webview_window(BOX_LABEL).is_some() { "yes" } else { "no" }));
     open_box_now(app);
     if let Err(why) = destroyer.join().unwrap_or(Err("the destroyer failed")) { say(&format!("rejected: {why}")); }
@@ -2417,39 +2458,57 @@ fn forget_box_page() {
 }
 
 /// ADR-0203: the box has been hidden for `hidden_ms` with nothing showing it since generation `seen`: destroy its window if nothing speaks for keeping it. The
-/// conditions are read here, under the lock, at the moment of the destroy. Returns the reason when it is kept.
-fn destroy_idle_box(app: &AppHandle, seen: u64, hidden_ms: u64) -> Result<(), &'static str> {
+/// program's conditions and then the pet page's answer are read under the lock, at the moment of the destroy; a showing asked meanwhile waits and builds a new
+/// window. `before` runs between the answer and the destroy (the test aid). Returns the reason when it is kept.
+fn destroy_idle_box(app: &AppHandle, seen: u64, hidden_ms: u64, before: impl FnOnce()) -> Result<(), &'static str> {
     with_box(app, |win| {
         let Some(win) = win else { return Ok(()) };
-        let composing = { let c = BOX_COMPOSITION.lock().unwrap(); if c.generation != seen { return Err("shown or closed since"); } c.active || c.pending_hide.is_some() };
-        crate::boxlife::may_destroy(crate::boxlife::BoxState {
-            chat_member: chat_member(),
-            visible: win.is_visible().unwrap_or(true),
-            hidden_ms,
-            session_open: BOX_OPEN.load(Ordering::SeqCst),
-            paws_in: paws_in(app),
-            entry: ENTRY.current() != 0,
-            composing,
-            draft_empty: BOX_DRAFT_EMPTY.load(Ordering::SeqCst),
-            page_busy: BOX_PAGE_BUSY.load(Ordering::SeqCst),
-            pinned: BOX_PINNED.load(Ordering::SeqCst),
-        })?;
-        BOX_RETIRED.store(BOX_SERIAL.load(Ordering::SeqCst), Ordering::SeqCst);
-        if win.destroy().is_err() { BOX_RETIRED.store(0, Ordering::SeqCst); return Err("the destroy was refused"); }
+        box_state(app, &win, seen, hidden_ms, false)?;
+        let serial = BOX_SERIAL.load(Ordering::SeqCst);
+        let answer = ask_idle(app, serial);
+        let kept = |why: &'static str| { let _ = app.emit_to("main", "chatbox-idle-kept", serde_json::json!({ "win": serial })); Err(why) };
+        match answer {
+            None => return kept("no answer from the pet page"),
+            Some(ok) => if let Err(why) = box_state(app, &win, seen, hidden_ms, !ok) { return kept(why); }
+        }
+        before();
+        BOX_RETIRED.store(serial, Ordering::SeqCst);
+        if win.destroy().is_err() { BOX_RETIRED.store(0, Ordering::SeqCst); return kept("the destroy was refused"); }
         drop(win);
-        let serial = BOX_RETIRED.load(Ordering::SeqCst);
         let end = Instant::now() + BOX_GONE_BOUND;
         while (app.get_webview_window(BOX_LABEL).is_some() || BOX_RETIRE_TOLD.load(Ordering::SeqCst) != serial) && Instant::now() < end { std::thread::sleep(Duration::from_millis(20)); }
-        log(app, if app.get_webview_window(BOX_LABEL).is_none() { "box destroyed after 45 s hidden" } else { "box destroy sent, the window is still recorded" });
+        log(app, &if app.get_webview_window(BOX_LABEL).is_none() { format!("box destroyed after 45 s hidden (window {serial})") } else { format!("box destroy sent, the window is still recorded (window {serial})") });
         Ok(())
     })
     .unwrap_or(Err("its destroy has not finished"))
 }
 
+/// ADR-0203: a showing that is not asked through `with_box` (the pointer resting on the box, the box losing the keyboard) runs only on the window it was meant for
+/// and never beside a destroy. It never waits on the event loop: with the lock held it is handed to a worker, which looks again at the window's number.
+fn on_live_box(app: &AppHandle, window: u64, effect: fn(&AppHandle, &tauri::WebviewWindow)) {
+    let run = move |app: &AppHandle| {
+        if !crate::boxlife::still_that_window(window, BOX_SERIAL.load(Ordering::SeqCst), BOX_RETIRED.load(Ordering::SeqCst)) { return; }
+        if let Some(w) = app.get_webview_window(BOX_LABEL) { effect(app, &w); }
+    };
+    match BOX_LOCK.try_lock() {
+        Ok(_l) => run(app),
+        Err(std::sync::TryLockError::Poisoned(e)) => { let _l = e.into_inner(); run(app) }
+        Err(std::sync::TryLockError::WouldBlock) => {
+            let app = app.clone();
+            let asked = BOX_SHOWN_AT.load(Ordering::SeqCst);
+            std::thread::spawn(move || {
+                let _l = BOX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                if BOX_SHOWN_AT.load(Ordering::SeqCst) == asked { run(&app); } // shown again meanwhile: the old word about it is over
+            });
+        }
+    }
+}
+
 /// Make the window of the box (hidden), set its blur rule, and show it (`engaged`: for the person to write in; else as the ambient log). Called when it does not
 /// exist yet, under the box's lock: this is the one place that builds it.
 fn make_box(app: &AppHandle, engaged: bool) {
-    let built = WebviewWindowBuilder::new(app, BOX_LABEL, WebviewUrl::App("chatbox".into()))
+    let serial = BOX_SERIAL.load(Ordering::SeqCst) + 1; // builds only under the box's lock
+    let built = WebviewWindowBuilder::new(app, BOX_LABEL, WebviewUrl::App(format!("chatbox?w={serial}").into()))
         .title("Streakboom chat")
         .inner_size(BOX_W, BOX_H)
         .decorations(false).transparent(true).always_on_top(true).skip_taskbar(true).resizable(false).shadow(false)
@@ -2458,22 +2517,25 @@ fn make_box(app: &AppHandle, engaged: bool) {
         .additional_browser_args(BROWSER_ARGS)
         .build();
     let Ok(win) = built else { return };
-    let serial = BOX_SERIAL.fetch_add(1, Ordering::SeqCst) + 1;
-    log(app, "box built");
+    BOX_SERIAL.store(serial, Ordering::SeqCst);
+    forget_box_page(); // a new window starts from the start values, also when the old one's end has not arrived yet
+    log(app, &format!("box built (window {serial})"));
     static WATCHER: std::sync::Once = std::sync::Once::new();
     WATCHER.call_once(|| spawn_hover(app.clone()));
     let app2 = app.clone();
     win.on_window_event(move |e| {
         if let tauri::WindowEvent::Destroyed = e {
-            // ADR-0203: the program's own idle destroy of a closed box is not a loss: the page only forgets the page that is gone
-            if BOX_RETIRED.load(Ordering::SeqCst) == serial {
-                forget_box_page();
-                let _ = app2.emit_to("main", "chatbox-retired", ());
+            // ADR-0203: the program's own idle destroy of a closed box is not a loss: the page only forgets that page. The end of an older window than the last
+            // built clears nothing
+            let end = crate::boxlife::end_of(serial, BOX_SERIAL.load(Ordering::SeqCst), BOX_RETIRED.load(Ordering::SeqCst));
+            if end.retired {
+                if end.clear { forget_box_page(); }
+                let _ = app2.emit_to("main", "chatbox-retired", serde_json::json!({ "win": serial }));
                 BOX_RETIRE_TOLD.store(serial, Ordering::SeqCst);
                 return;
             }
-            let _ = app2.emit_to("main", "chatbox-lost", ());
-            box_lost(&app2);
+            let _ = app2.emit_to("main", "chatbox-lost", serde_json::json!({ "win": serial }));
+            if end.clear { box_lost(&app2); } else { log(&app2, &format!("box lost: the late end of window {serial}, nothing cleared")); }
             return;
         }
         if let tauri::WindowEvent::Focused(false) = e {
@@ -2487,7 +2549,7 @@ fn make_box(app: &AppHandle, engaged: bool) {
             let recently = now_ms().saturating_sub(BOX_SHOWN_AT.load(Ordering::SeqCst)) < BLUR_GRACE_MS;
             if BOX_ENGAGED.load(Ordering::SeqCst) && !recently {
                 if let Some(w) = app2.get_webview_window(BOX_LABEL) {
-                    if w.is_visible().unwrap_or(false) { BOX_BLUR_HID_AT.store(now_ms(), Ordering::SeqCst); leave_engaged(&app2, &w); }
+                    if w.is_visible().unwrap_or(false) { BOX_BLUR_HID_AT.store(now_ms(), Ordering::SeqCst); on_live_box(&app2, serial, leave_engaged); }
                 }
             }
         }
