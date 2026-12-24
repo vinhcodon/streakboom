@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0205](0205-paws-ships-on-for-everyone-in-stable-0-12-0-without-a-preview-first.md) | Paws ships on for everyone in Stable 0.12.0 without a Preview first; 120 chats only on a day Paws has joined, else 60; the global shortcut off until set; amends ADR-0139, 0159, 0165, 0188 and, for this release, 0093 | accepted, not built | 2026-12-25 |
 | [0204](0204-a-higher-memory-budget-while-paws-visits-or-the-chat-box-is-kept.md) | A higher memory budget while Paws visits or the chat box is kept: about 180 MB, short peaks to about 215; Peak alone keeps about 120; amends ADR-0005 | accepted | 2026-12-25 |
 | [0203](0203-the-closed-chat-box-window-is-destroyed-after-45-s-hidden.md) | The closed chat box's window is destroyed after 45 s hidden, in the group chat and only with nothing to lose; every showing takes one lock | accepted (experiment) | T5 memory, 0.12.0 |
 | [0200](0200-inviting-paws-without-at-paws-and-the-box-stays-after-paws-leaves.md) | Paws is invited without `@paws` (a tray item, a typed phrase, one intro line, one path); the box stays after Paws leaves until the person closes it, and the 20 s fade stops once a visit has started; amends ADR-0164 points 3 to 6 and 9, ADR-0165, ADR-0167 | accepted as the direction, nothing built | 2026-12-12 |
