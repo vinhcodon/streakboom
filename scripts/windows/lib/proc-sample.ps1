@@ -139,3 +139,12 @@ function Get-TreeSample {
     }
   }
 }
+
+# C1 on #9: a gap between two samples longer than the plan allows (its waits since the last sample, plus 60 s) means the machine slept or the runner
+# stalled; the run is worth nothing after it. Returns the excess in ms (0: no stall, or no sample yet).
+$script:StallSlackMs = 60000
+function Get-StallMs([long]$LastMs, [long]$NowMs, [long]$PlannedMs) {
+  if ($LastMs -le 0) { return 0 }
+  $over = $NowMs - $LastMs - $PlannedMs
+  if ($over -gt $script:StallSlackMs) { return $over } else { return 0 }
+}

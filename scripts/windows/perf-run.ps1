@@ -161,7 +161,11 @@ function Sample-Interval($launch, $phase, $label, [double]$sec, $rootPid, $membe
   for ($i = 0; $i -lt $n; $i++) {
     $due = $t0.AddSeconds($i * $sec / ($n - 1))
     while ((Get-Date) -lt $due) { Start-Sleep -Milliseconds 20 }
-    $t = NowMs; $acc = Get-PerfJobAccounting $job; $busy = [PerfSys]::BusyS(); $pw = Get-PowerNow $DryPower -Dry:$Dry # the power with every sample (C1 on #9)
+    $t = NowMs
+    $stall = Get-StallMs $script:lastSampleMs $t $script:plannedMs
+    if ($stall) { Add-Event $launch "stall" "$stall"; Void "the machine slept or stalled for $([int]($stall / 1000)) s between two samples" }
+    $script:lastSampleMs = $t; $script:plannedMs = 0
+    $acc = Get-PerfJobAccounting $job; $busy = [PerfSys]::BusyS(); $pw = Get-PowerNow $DryPower -Dry:$Dry # the power with every sample (C1 on #9)
     $lines = foreach ($r in (Get-TreeSample -RootPid $rootPid -Members $members -Job $job)) { "$launch,$phase,$label,$i,$t,$($r.pid),$($r.start),$($r.name),$($r.cpu_s),$($r.private_b),$($r.ws_b),$($acc.CpuS),$($r.in_job),$busy,$($pw.source),$($pw.plan),$($r.kind),$($r.ppid)" }
     $lines | Add-Content -Encoding ascii $samplesCsv
     $el = ((Get-Date) - $t0).TotalSeconds
@@ -203,6 +207,7 @@ try {
       } else { Add-Event $launch "seeded" "none: the data as backed up" }
       $job = New-PerfJob; $members = New-Object 'System.Collections.Generic.HashSet[string]'
       $launchMs = NowMs
+      $script:lastSampleMs = 0; $script:plannedMs = 0 # the stall guard starts again with each launch (C1 on #9)
       try {
         if ($Dry) {
           $fa = if ($Fault -ne "none") { " -Fault $Fault" } else { "" }
@@ -217,7 +222,7 @@ try {
         foreach ($s in $b.steps) {
           Assert-Running $launch $job
           if ($s.kind -eq "cmd") { Send-Step $launch $s.cmd $s.expect ([int]$s.timeoutMs) }
-          elseif ($s.kind -eq "wait") { Start-Sleep -Milliseconds ([int]($s.sec * 1000 * $TimeScale)) }
+          elseif ($s.kind -eq "wait") { $script:plannedMs += [long]($s.sec * 1000 * $TimeScale); Start-Sleep -Milliseconds ([int]($s.sec * 1000 * $TimeScale)) }
           else {
             try { $null = Assert-LiveLease $LockFile $Lease 3 } catch { Void ("the lease is ending, the segment stops early: " + $_.Exception.Message) }
             Sample-Interval $launch "b$bi/$($s.phase)" $s.label ([double]$s.sec * $TimeScale) $rootPid $members $job @($s.during) ([double]$b.commandGapSec * $TimeScale)

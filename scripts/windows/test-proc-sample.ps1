@@ -41,4 +41,10 @@ try {
 }
 Start-Sleep -Milliseconds 500
 Check "closing the job ended the tree" ($root -and -not (Get-Process -Id $root -ErrorAction SilentlyContinue))
+# the stall guard (C1 on #9): the planned waits are allowed, more than 60 s beyond them is a stall
+Check "no stall before the first sample" ((Get-StallMs 0 5000000 0) -eq 0)
+Check "a 1 s sample gap is no stall" ((Get-StallMs 1000 2000 0) -eq 0)
+Check "a 60 s settle wait plus 13 s of commands is no stall" ((Get-StallMs 1000 75000 60000) -eq 0)
+Check "the 1732 s sleep of 2026-12-24 is a stall" ((Get-StallMs 1798126716502 1798128448583 0) -eq 1732081)
+Check "61 s beyond the planned waits is a stall" ((Get-StallMs 1000 122000 60000) -eq 61000)
 if ($fail -gt 0) { "$fail check(s) failed"; exit 1 } else { "all checks passed" }
