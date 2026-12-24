@@ -466,7 +466,7 @@ test("the page and Rust: both invitation paths re-check the committed visit afte
   assert.ok(/function endEntry\(reason: string\) \{\s*deferred\.closed\(\);[^\r\n]*\s*const g = entries\.end\(\);\s*if \(g === null\) return;\s*void invoke\("duo_entry_gen", \{ g: 0 \}\)/.test(src));
   assert.ok(src.includes('show: (g) => void invoke("duo_entry_show", { g })'));
   assert.ok(src.includes('await invoke<string>("duo_membership", { out })'));
-  assert.ok(rust.includes("let done = ENTRY.guarded(g, false, || { with_box(&app, |w| match w {"), "the show worker checks the generation under the gate's lock at the effect");
+  assert.ok(rust.includes("let done = ENTRY.guarded(g, false, || { reached = with_box(&app, |w| match w {"), "the show worker checks the generation under the gate's lock at the effect");
   assert.ok(rust.includes("if let Err(e) = persist(s) { s.pets.paws = before; return Err(e.to_string()); }"));
   assert.ok(box.includes("returnsHeld.arrive(composing, e.payload.id, e.payload.text)") && box.includes("reportComposition(true)") && box.includes('invoke("chatbox_composition", { active })'));
   assert.ok(/listen(?:<\{ page: string \}>)?\("chatbox-ready"[\s\S]{0,600}if \(boxComposing\) \{ boxComposing = false;/.test(src));

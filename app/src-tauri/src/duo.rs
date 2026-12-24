@@ -1515,12 +1515,14 @@ pub async fn duo_entry_disarm() { ENTRY.disarm(); }
 pub fn duo_entry_show(app: AppHandle, g: u64) {
     if !enabled() { return; }
     std::thread::spawn(move || {
-        let done = ENTRY.guarded(g, false, || { with_box(&app, |w| match w {
+        let mut reached = true; // false: the box's destroy had not finished (with_box logged it)
+        let done = ENTRY.guarded(g, false, || { reached = with_box(&app, |w| match w {
             // also for a box still on the screen as the faded log or in a close's fade: a new entry's showing has to be known to the close
             Some(win) => { fade_reset(); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) || !BOX_ENGAGED.load(Ordering::SeqCst) { show_ambient(&app, &win); } else { keep_box(&app); } }
             None => make_box(&app, false),
-        }); });
+        }).is_some(); });
         if !done { log(&app, &format!("entry g={g}: the box is not shown, the entry ended")); }
+        else if !reached { log(&app, &format!("entry g={g}: the box is not shown, its destroy has not finished")); }
     });
 }
 
@@ -2486,10 +2488,11 @@ pub fn duo_open_box(app: AppHandle, pet: String) {
     *BOX_PREFILL.lock().unwrap() = Some(pet);
     std::thread::spawn(move || {
         dismiss_tray_flyout();
-        with_box(&app, |w| match w {
+        let opened = with_box(&app, |w| match w {
             Some(win) => show_box(&app, &win), // also when it is showing: it takes the keyboard and the page reads the pet
             None => make_box(&app, true),
         });
+        if opened.is_none() { *BOX_PREFILL.lock().unwrap() = None; } // nothing opened: no later opening writes this pet's name
     });
 }
 
