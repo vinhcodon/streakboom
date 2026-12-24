@@ -85,6 +85,13 @@ Case "nogapfix" 1 @("FAIL\s+gap: the ensure left a new bubble window") @("-IdleF
 Case "stays" 0 @("PASS\s+stays: no automatic fade", "PASS\s+stays: the bubble input opens") @("-IdleFile", $idle, "-Cases", "stays")
 Case "fades" 1 @("FAIL\s+stays: the box is still showing after Paws left") @("-IdleFile", $idle, "-Fault", "fades", "-Cases", "stays")
 Case "lostview" 1 @("FAIL\s+gap: it is the marked line") @("-IdleFile", $idle, "-Fault", "lostview", "-Cases", "gap")
+# ADR-0203: the closed box destroyed and built again; the faults each fail their own check
+Case "reopen" 0 @("PASS\s+reopen \(pawsinvite\): the closed box is destroyed", "PASS\s+reopen \(type:call Paws\): it is a new window", "PASS\s+reopen \(draft\): the typed text is still there", "PASS\s+reopen \(gap\): the showing waited and built a new window") @("-IdleFile", $idle, "-Cases", "reopen")
+Case "keepbox" 1 @("FAIL\s+reopen \(pawsinvite\): the closed box is destroyed") @("-IdleFile", $idle, "-Fault", "keepbox", "-Cases", "reopen")
+Case "destroydraft" 1 @("FAIL\s+reopen \(draft\): it is not destroyed") @("-IdleFile", $idle, "-Fault", "destroydraft", "-Cases", "reopen")
+Case "lostbox" 1 @("FAIL\s+reopen \(pawsinvite\): no lost path") @("-IdleFile", $idle, "-Fault", "lostbox", "-Cases", "reopen")
+Case "nobuild" 1 @("FAIL\s+reopen \(pawsinvite\): the invitation builds and shows the box again") @("-IdleFile", $idle, "-Fault", "nobuild", "-Cases", "reopen")
+Case "nogapbuild" 1 @("FAIL\s+reopen \(gap\): the showing waited and built a new window") @("-IdleFile", $idle, "-Fault", "nogapbuild", "-Cases", "reopen")
 Case "boxlost" 0 @("PASS\s+boxlost \(boxreload\): the unsent text is the draft") @("-IdleFile", $idle, "-Cases", "boxlost")
 Case "lostdraft" 1 @("FAIL\s+boxlost \(boxdestroy\): the unsent text is the draft") @("-IdleFile", $idle, "-Fault", "lostdraft", "-Cases", "boxlost")
 Case "noend" 2 @("FAIL\s+boxlost \(boxdestroy\): the visit ends") @("-IdleFile", $idle, "-Fault", "noend", "-Cases", "boxlost")

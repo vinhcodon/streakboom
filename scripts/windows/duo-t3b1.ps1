@@ -23,6 +23,7 @@
 #               the send and the busy period end before any key; a trial whose render was not seen between the first and last key is not counted, with its reason
 #   gap         (not in the default list; V-249) a bubble_ensure inside the destroy of the old window, by the test aid bubblegap
 #   stays       (not in the default list; ADR-0200) Paws leaves, the box stays: no fade, presses and Peak's answers stay in it, a close returns to the bubble
+#   reopen      (not in the default list; ADR-0203) the closed box destroyed after 45 s and built again by an invitation; a draft keeps it; a showing inside the destroy
 #   boxlost     (not in the default list; T3b2 row 30a) the box destroyed and reloaded by test aids in a visit
 #   body        (not in the default list; row 29) sleep and an outside hide of Peak keep the visit
 #   scale       (not in the default list; row 31) by hand: the person changes the display scale while the box shows. The harness reads the box's rectangle,
@@ -879,6 +880,57 @@ try {
       BubbleEsc
       Start-Sleep -Seconds 2
     }
+  }
+
+  if ($list -contains "reopen") {
+    Note "CASE" "reopen (ADR-0203): a closed box is destroyed after 45 s hidden and an invitation builds it again (tray and typed); a draft keeps it; a showing inside the destroy builds a new one. A composition that keeps it is covered by the unit test only."
+    function CloseVisit([string]$why) {
+      $l = Cmd "pawsleave"
+      if (-not (WaitLine $l "paws left the chat" 5000)) { VoidErr "reopen ($why): Paws did not leave" }
+      Start-Sleep -Seconds 2
+      $script:closedAt = Cmd "boxclose"
+      if (-not (WaitShown $BOX $false 4000)) { VoidErr "reopen ($why): the box did not close" }
+    }
+    WaitIdle
+    $t = Cmd "pawsinvite"
+    if (-not (WaitShown $BOX $true 8000)) { VoidErr "reopen: the box did not show: no visit" }
+    Start-Sleep -Seconds 3
+    foreach ($entry in @("pawsinvite", "type:call Paws")) {
+      CloseVisit $entry
+      Check ([bool](WaitLine $script:closedAt '^box destroyed after 45 s hidden' 60000)) "reopen (${entry}): the closed box is destroyed"
+      Check ((Win $BOX $false) -eq [IntPtr]::Zero) "reopen (${entry}): its window is gone"
+      Check (@(LinesAfter $script:closedAt '^box lost').Count -eq 0) "reopen (${entry}): no lost path"
+      Start-Sleep -Seconds 1
+      $t = Cmd $entry
+      Check (WaitShown $BOX $true 8000) "reopen (${entry}): the invitation builds and shows the box again"
+      Check ([bool](WaitLine $t '^box built' 2000)) "reopen (${entry}): it is a new window"
+      Check ([bool](WaitLine $t '^entry g=\d+: committed' 8000)) "reopen (${entry}): the entry commits"
+      Start-Sleep -Seconds 3
+    }
+    # a draft keeps the box, and comes back with it
+    [void](Cmd "draft:kept words")
+    Start-Sleep -Seconds 1
+    CloseVisit "draft"
+    Check ([bool](WaitLine $script:closedAt '^box kept: a draft is in the field' 60000)) "reopen (draft): the box is kept for the draft"
+    Check (@(LinesAfter $script:closedAt '^box destroyed').Count -eq 0) "reopen (draft): it is not destroyed"
+    $t = Cmd "pawsinvite"
+    if (-not (WaitShown $BOX $true 8000)) { VoidErr "reopen (draft): the box did not show again" }
+    Check (WaitField (Win $BOX) "kept words" 4000) "reopen (draft): the typed text is still there"
+    Start-Sleep -Seconds 3
+    [void](Cmd "draft:")
+    Start-Sleep -Seconds 1
+    # a showing inside the destroy
+    CloseVisit "gap"
+    Start-Sleep -Seconds 2
+    $t = Cmd "boxgap"
+    if (-not (WaitLine $t '^boxgap: (done|skipped|rejected)' 12000)) { VoidErr "reopen (gap): the test aid logged no end" }
+    foreach ($x in @(LinesAfter $t '^boxgap: ')) { Note "INFO" ("reopen (gap): " + $x.t) }
+    if (@(LinesAfter $t '^boxgap: (skipped|rejected)').Count) { VoidErr "reopen (gap): not exercised (see the lines above)" }
+    if (-not @(LinesAfter $t 'still recorded: yes').Count) { VoidErr "reopen (gap): the boundary was not hit" }
+    Check (@(LinesAfter $t '^boxgap: done: a new window: yes').Count -eq 1) "reopen (gap): the showing waited and built a new window"
+    Check (WaitShown $BOX $true 6000) "reopen (gap): the box shows"
+    [void](Cmd "boxclose")
+    [void](WaitShown $BOX $false 4000)
   }
 
   if ($list -contains "body") {
