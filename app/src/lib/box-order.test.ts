@@ -4,6 +4,8 @@
 // asynchronous commands, so one page's are delivered here in any order.
 // Chosen limit, not a gap (ADR-0203): a loss heard while a page's newest draft or first ready is still on its way saves only what was heard with a known
 // window; the rest is lost. It needs a crash within the time a message takes, like a word still being composed (ADR-0167 decision 2).
+// Named limit too (C3's case, ADR-0203): a loss heard before the report of the last keystroke, then the send: "hell" comes back beside "hello", both once.
+// Left so: replacing a text already given back could overwrite what the person has edited since.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BoxMirror, Restorer, RestoreInbox, answerIdle, boxEvents, boxSend, loseDraft } from "./entry.ts";
