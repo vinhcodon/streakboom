@@ -1426,17 +1426,19 @@ fn take_foreground(win: &tauri::WebviewWindow) {
 /// `armed` also takes, right before the effect: so an effect never lands for an entry that ended, and a close cannot be undone by a worker still running.
 /// The page's commands that change it (`duo_entry_gen`, `_arm`, `_disarm`) are async, so they wait for the lock off the main thread (a worker inside its effect
 /// needs the main thread for its window calls); an explicit close on the main thread marks the end at once without the lock and its hide waits for the lock.
-pub struct EntryGate { lock: Mutex<()>, g: AtomicU64, armed: AtomicU64, effects: AtomicU64, high: AtomicU64 }
+pub struct EntryGate { lock: Mutex<()>, g: AtomicU64, armed: AtomicU64, effects: AtomicU64, high: AtomicU64, named: AtomicU64 }
 impl EntryGate {
-    pub const fn new() -> Self { Self { lock: Mutex::new(()), g: AtomicU64::new(0), armed: AtomicU64::new(0), effects: AtomicU64::new(0), high: AtomicU64::new(0) } }
+    pub const fn new() -> Self { Self { lock: Mutex::new(()), g: AtomicU64::new(0), armed: AtomicU64::new(0), effects: AtomicU64::new(0), high: AtomicU64::new(0), named: AtomicU64::new(0) } }
     pub fn current(&self) -> u64 { self.g.load(Ordering::SeqCst) }
+    /// The page's own number of the newest entry it has named (0: none), kept when the entry is over: a loss says which entries it can be about.
+    pub fn named(&self) -> u64 { self.named.load(Ordering::SeqCst) }
     /// How many effects have been done (the gate's tests).
     #[cfg(test)]
     pub fn effects(&self) -> u64 { self.effects.load(Ordering::SeqCst) }
     /// The page's entry in progress, or 0 (which also disarms); returns once no worker is inside its effect.
     pub fn set(&self, g: u64) { let _l = self.lock.lock().unwrap(); self.set_now(g); }
     /// The same at once, without waiting (an explicit close on the main thread): a worker that checks after this is refused.
-    pub fn set_now(&self, g: u64) { if g != 0 && self.g.load(Ordering::SeqCst) != g { self.high.fetch_add(1, Ordering::SeqCst); } self.g.store(g, Ordering::SeqCst); if g == 0 { self.armed.store(0, Ordering::SeqCst); } }
+    pub fn set_now(&self, g: u64) { if g != 0 && self.g.load(Ordering::SeqCst) != g { self.high.fetch_add(1, Ordering::SeqCst); } if g != 0 { self.named.store(g, Ordering::SeqCst); } self.g.store(g, Ordering::SeqCst); if g == 0 { self.armed.store(0, Ordering::SeqCst); } }
     /// Entry `g` is over: forgotten only if it is still the current one.
     pub fn end_if(&self, g: u64) { let _l = self.lock.lock().unwrap(); if self.g.load(Ordering::SeqCst) == g { self.set_now(0); } }
     /// Waits until no worker is inside its effect.
@@ -1755,10 +1757,20 @@ pub fn chatbox_fit(app: AppHandle, h: f64, w: u64) {
     if portrait() { if let Some(pw) = app.get_webview_window(PAWS_LABEL) { let (x, y) = portrait_place(&app); let _ = pw.set_position(PhysicalPosition::new(x, y)); } } // the portrait follows the top of the box
 }
 
+/// The stamp of the last report taken from the box's page.
+static BOX_STATE_STAMP: Mutex<(u64, u64, u64)> = Mutex::new((0, 0, 0));
+/// Which load of a box page this is: a page asks once as it starts. A counter of the program, so two loads of one window are ordered whatever the clock does.
+static BOX_LOADS: AtomicU64 = AtomicU64::new(0);
+#[tauri::command]
+pub fn chatbox_load() -> u64 { BOX_LOADS.fetch_add(1, Ordering::SeqCst) + 1 }
 /// What the page knows that the pointer watcher needs: whether the field is empty and whether anything is showing.
 #[tauri::command]
-pub fn chatbox_state(empty: bool, content: bool, w: u64) {
+pub fn chatbox_state(empty: bool, content: bool, w: u64, born: u64, seq: u64) {
     if w != BOX_SERIAL.load(Ordering::SeqCst) { return; } // the late word of an older window's page (ADR-0203)
+    // the order in which two of a page's commands reach the program is not promised: an older report does not undo a newer one
+    let mut last = BOX_STATE_STAMP.lock().unwrap();
+    if !crate::boxlife::newer(*last, (w, born, seq)) { return; }
+    *last = (w, born, seq);
     BOX_DRAFT_EMPTY.store(empty, Ordering::SeqCst);
     BOX_HAS_CONTENT.store(content, Ordering::SeqCst);
 }
@@ -1868,6 +1880,20 @@ mod prefill_tests {
         assert_eq!(BOX_PREFILL.lock().unwrap().as_deref(), Some("peak"));
         drop_prefill(newer);
         assert_eq!(*BOX_PREFILL.lock().unwrap(), None);
+    }
+}
+
+#[cfg(test)]
+mod named_entry_tests {
+    #[test]
+    fn the_newest_named_entry_outlives_its_end() {
+        let gate = super::EntryGate::new();
+        assert_eq!(gate.named(), 0);
+        gate.set_now(3);
+        gate.set_now(0);
+        assert_eq!(gate.named(), 3);
+        gate.set_now(1); // a pet page loaded again starts its numbers again
+        assert_eq!(gate.named(), 1);
     }
 }
 
@@ -2498,7 +2524,8 @@ fn destroy_idle_box(app: &AppHandle, seen: u64, hidden_ms: u64, before: impl FnO
         let serial = BOX_SERIAL.load(Ordering::SeqCst);
         let ask = IDLE_ASK.fetch_add(1, Ordering::SeqCst) + 1; // never starts again in a process, also when the pet page is loaded again
         let answer = ask_idle(app, ask, serial);
-        // the outcome the page is waiting for after a yes: "kept" lifts its fence, the window's end ("chatbox-retired") is the other
+        // the outcome the page is waiting for after a yes: "kept" lifts its fence, the window's end ("chatbox-retired") is the other. The question and "kept"
+        // leave from this one thread (the watcher; the developer command `boxgap` is the one other caller), so the pet page hears them in this order
         let kept = |why: &'static str| { let _ = app.emit_to("main", "chatbox-idle-kept", serde_json::json!({ "ask": ask, "win": serial })); Err(why) };
         match answer {
             None => return kept(NO_ANSWER),
@@ -2577,7 +2604,8 @@ fn make_box(app: &AppHandle, engaged: bool) {
                 BOX_RETIRE_TOLD.store(serial, Ordering::SeqCst);
                 return;
             }
-            let _ = app2.emit_to("main", "chatbox-lost", serde_json::json!({ "win": serial, "late": !end.clear }));
+            // "lost" and "retired" both leave from here, the window's own callback on the main thread, so the pet page hears them in this order
+            let _ = app2.emit_to("main", "chatbox-lost", serde_json::json!({ "win": serial, "late": !end.clear, "entry": ENTRY.named() }));
             if end.clear { box_lost(&app2); } else { log(&app2, &format!("box lost: the late end of window {serial}, nothing cleared")); }
             return;
         }

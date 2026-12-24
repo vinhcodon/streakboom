@@ -124,7 +124,7 @@ test("sending Paws home during Peak's line cancels the invitation: no 'not here'
   assert.ok(!h.ev.includes("entry") && !h.ev.some((e) => e.includes(UI.vi.pawsNotIn)));
 });
 
-test("Codex on #29: a box lost during Peak's line cancels the invitation on the page's own functions: no entry, so no box opens again", async () => {
+test("Codex on #29: a box page loaded again during Peak's line cancels the invitation on the page's own functions: no entry, so no box opens again", async () => {
   const ev: string[] = [];
   let go: () => void = () => {};
   const pick = (name: string) => { const a = PAGE.indexOf(`  function ${name}(`); assert.ok(a > 0, name); return PAGE.slice(a, PAGE.indexOf("\n  }\n", a) + 4); };
@@ -142,10 +142,34 @@ test("Codex on #29: a box lost during Peak's line cancels the invitation on the 
   const api = new Function("env", `with (env) { ${code}; return { invitePaws, boxLost }; }`)(env);
   const first = api.invitePaws("tray", null);
   await tick();
-  api.boxLost("destroyed");
+  api.boxLost("reloaded");
   go();
   assert.equal(await first, "failed");
   assert.deepEqual(ev, ["lost waiting,draft"]);
+});
+
+test("C3 on #29: an open box destroyed during Peak's line leaves the invitation alive: the entry still runs, and it is the one that shows a box", async () => {
+  const ev: string[] = [];
+  let go: () => void = () => {};
+  const pick = (name: string) => { const a = PAGE.indexOf(`  function ${name}(`); assert.ok(a > 0, name); return PAGE.slice(a, PAGE.indexOf("\n  }\n", a) + 4); };
+  const head = PAGE.slice(PAGE.indexOf("  let invitation: "), PAGE.indexOf("  async function invitePaws("));
+  const code = stripTypeScriptTypes(head + slice.slice(0, end) + pick("endEntry") + pick("boxLost"));
+  const env: Record<string, unknown> = {
+    pawsMode: "chat", pawsOutNow: false, peakOutNow: true, boxStays: true, quiet: false, away: false, pose: "idle", panel: null, bubbleDraft: "",
+    entries: { busy: () => false, end: () => null, takeHeld: () => true }, deferred: { closed: () => {} }, sendGate: { end: () => {} },
+    sendQueue: { takeAll: () => ["waiting"] }, boxMirror: { take: () => ({ draft: "draft", applied: [] }) }, boxComposing: false, compositionWaiters: [], soloReturns: [], loseDraft,
+    restorer: { give: () => {}, giveSolo: () => {}, loseBox: (t: string[]) => ev.push(`lost ${t.join()}`) },
+    ui: UI.vi, introducePaws: async () => {}, sayOne: (l: string[]) => l[0], isDozing: () => false, shelveCard: () => {}, refreshPawsOut: async () => {}, closePanel: () => {}, pause: async () => {}, addNote: () => {},
+    scripted: (p: string) => (p === "peak" ? new Promise<void>((r) => { go = r; }) : Promise.resolve()), sayAs: async () => {}, enterChatVisit: async () => { ev.push("entry"); return { outcome: "committed", g: 1 }; },
+    invoke: async () => {}, lt: () => {},
+  };
+  const api = new Function("env", `with (env) { ${code}; return { invitePaws, boxLost }; }`)(env);
+  const first = api.invitePaws("tray", null);
+  await tick();
+  api.boxLost("destroyed");
+  go();
+  assert.equal(await first, "entered");
+  assert.deepEqual(ev, ["lost waiting,draft", "entry"]);
 });
 
 /** The page's own card functions, with fake timers. */

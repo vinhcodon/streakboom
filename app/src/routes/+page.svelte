@@ -2523,12 +2523,13 @@
   const restorer = new Restorer((id, text) => toBox(id, text), (list) => (soloReturns = list));
   const boxMirror = new BoxMirror();
   const toBox = boxSend(boxMirror, (m) => emitTo("chatbox", "chatbox-restore", m));
-  const box = boxEvents(boxMirror, restorer, { lostVisit: (how) => boxLost(how), reloaded: (w) => void invoke("chatbox_lost", { w }).catch(() => {}), show: () => pushBox(true) });
+  const box = boxEvents(boxMirror, restorer, { lostVisit: (how) => boxLost(how), newestEntry: () => entries.newest(), reloaded: (w) => void invoke("chatbox_lost", { w }).catch(() => {}), show: () => pushBox(true) });
   /** T3b2 (row 30a, ADR-0186 decision 3): the box was destroyed or reloaded. The entry in progress ends, and every unsent text goes to Peak's bubble input,
    *  shown the next time it opens; no focus is taken and nothing is sent. The native side ends the visit once. */
   function boxLost(how: "destroyed" | "reloaded") {
     bubbleOn = false; // the line the box covered goes with it
-    cancelInvitation(); // as on an explicit close: an invitation that has not started its entry must not open a box again
+    // a destroyed box's end can be heard late: an invitation with no entry yet is not known to be older than it, so it goes on and gets a new window
+    if (how === "reloaded") cancelInvitation(); // as on an explicit close: an invitation that has not started its entry must not open a box again
     endEntry(`the box was ${how}`);
     const waiting = entries.busy() ? [] : sendQueue.takeAll(); // during an entry the entry gives its own text back
     loseDraft(boxMirror, restorer, waiting);
@@ -4136,13 +4137,13 @@
       }));
       cleanups.push(await win.listen("duo-touch", () => { if (duoOn) cancelTalk("touch"); })); // a touch on Paws ends the talk, as a touch on Peak does
       void initDuo();
-      cleanups.push(await win.listen<{ page: string; win: number; draft: string; applied: string[] }>("chatbox-ready", (e) => {
+      cleanups.push(await win.listen<{ page: string; born: number; seq: number; win: number; draft: string; applied: string[] }>("chatbox-ready", (e) => {
         if (!box.ready(e.payload)) return;
         // a box made or reloaded has no composition: one that was active in the old page never ends there, so an entry waiting for it must not wait forever
         if (boxComposing) { boxComposing = false; const w = compositionWaiters; compositionWaiters = []; for (const r of w) r(); }
       }));
-      cleanups.push(await win.listen<{ page: string; draft: string; applied: string[] }>("chatbox-draft", (e) => box.draft(e.payload)));
-      cleanups.push(await win.listen<{ win: number; late: boolean }>("chatbox-lost", (e) => box.lost(e.payload)));
+      cleanups.push(await win.listen<{ page: string; seq: number; draft: string; applied: string[] }>("chatbox-draft", (e) => box.draft(e.payload)));
+      cleanups.push(await win.listen<{ win: number; late: boolean; entry: number }>("chatbox-lost", (e) => box.lost(e.payload)));
       // ADR-0203: a closed box destroyed by the program is not a loss; before the destroy the page is asked, and says yes only for an empty and idle box
       cleanups.push(await win.listen<{ win: number }>("chatbox-retired", (e) => box.retired(e.payload)));
       cleanups.push(await win.listen<{ ask: number; win: number }>("chatbox-idle-ask", (e) => {
@@ -4155,7 +4156,7 @@
         restorer.acked(e.payload, "solo");
         void invoke("duo_log", { line: `return ${e.payload} acknowledged by the bubble` }).catch(() => {});
       }));
-      cleanups.push(await win.listen<{ page: string; id: string; draft: string; applied: string[] }>("chatbox-restored", (e) => {
+      cleanups.push(await win.listen<{ page: string; seq: number; id: string; draft: string; applied: string[] }>("chatbox-restored", (e) => {
         if (!box.restored(e.payload)) return;
         void invoke("duo_log", { line: `return ${e.payload.id} acknowledged by the box` }).catch(() => {});
       }));

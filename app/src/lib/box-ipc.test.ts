@@ -10,6 +10,7 @@ const NUMBERED = "numbered"; // carries `boxWindow`, or the page's own id that t
 const BOX_PAGE: Record<string, string> = {
   // commands to the program
   "invoke chatbox_state": NUMBERED,
+  "invoke chatbox_load": "asks which load of the page this is, changes nothing of the box",
   "invoke chatbox_composition": NUMBERED,
   "invoke chatbox_fit": NUMBERED,
   "invoke chatbox_hide": NUMBERED,
@@ -42,10 +43,15 @@ test("every command and event of the box page is listed, and nothing listed is g
   assert.deepEqual([...new Set(calls.map((c) => c.key))].sort(), Object.keys(BOX_PAGE).sort());
 });
 
+test("a stamped word carries the page, which load it is (the program's count, asked before ready) and a growing number", () => {
+  assert.ok(page.includes("const stamp = () => ({ page: pageId, born, seq: ++seq });"));
+  assert.ok(page.indexOf('born = await invoke<number>("chatbox_load")') < page.indexOf('"chatbox-ready"'));
+});
+
 test("each one marked as numbered does carry the window's number at every place it is used", () => {
   for (const c of calls) {
     if (BOX_PAGE[c.key] !== NUMBERED) continue;
     const here = page.slice(c.from, page.indexOf("\n", c.from));
-    assert.match(here, /w: boxWindow|win: boxWindow|page: pageId|e\.payload\.page === pageId/, `${c.key}: ${here}`);
+    assert.match(here, /w: boxWindow|win: boxWindow|page: pageId|e\.payload\.page === pageId|\.\.\.stamp\(\)/, `${c.key}: ${here}`);
   }
 });
