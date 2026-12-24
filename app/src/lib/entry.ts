@@ -424,8 +424,8 @@ export class BoxMirror {
   draft(page: string, text: string, applied: readonly string[] = []) {
     for (const w of this.windows.values()) if (w.page === page && !w.ended) { w.draft = text; w.applied = [...applied]; w.reported = true; }
   }
-  /** The window the pet page takes to be the box (0: none yet). */
-  window(): number { return this.top; }
+  /** The page the pet page takes to be the box ("": none). */
+  page(): string { return this.live()?.page ?? ""; }
   private live(): BoxWindow | null { const w = this.windows.get(this.top); return w && w.page !== null && !w.ended ? w : null; }
   isCurrent(page: string): boolean { return this.live()?.page === page; }
   /** Whether a return may be sent to the box now: there is a living page and it has not been agreed to let it go. */
@@ -446,8 +446,7 @@ export class BoxMirror {
     if (w.page !== null) {
       this.lost = { draft: w.draft, applied: w.applied };
       w.dead.add(w.page);
-      Object.assign(w, { page, draft: "", applied: [], reported: false });
-      this.fenced = 0;
+      Object.assign(w, { page, draft: "", applied: [], reported: false }); // a fence stays: the window agreed to may still be on its way out
       return "reload";
     }
     const before = this.windows.get(this.top);
@@ -498,6 +497,65 @@ export function answerIdle(box: BoxMirror, ask: number, win: number, work: { pen
   if (box.over(ask) || work.pending || work.inviting || work.returns || !box.emptyIn(win)) return false;
   box.fence(win, ask);
   return true;
+}
+
+// ---------------------------------------------------------------- the pet page's handlers of the box (ADR-0203): the page listens, these decide, the order test drives them
+
+/** How a return reaches the box: addressed to the page the pet page takes to be the box (a page loaded again, or another window's, leaves it alone), held while there is none or it has agreed to let it go. */
+export function boxSend(mirror: BoxMirror, emit: (m: { id: string; text: string; page: string }) => Promise<unknown>) {
+  return (id: string, text: string) => mirror.takesReturns() ? emit({ id, text, page: mirror.page() }) : Promise.reject(new Error("no box window takes returns now"));
+}
+
+/** A lost or reloaded box's unsent words, after `waiting` (what had not been sent): to Peak's bubble input. */
+export function loseDraft(mirror: BoxMirror, restorer: Restorer, waiting: readonly string[]) {
+  const lost = mirror.take();
+  restorer.loseBox([...waiting, lost.draft], lost.applied);
+}
+
+export type BoxCalls = {
+  /** The box in use was destroyed or its page loaded again: the visit ends and the words go to the bubble (the page's boxLost, which calls `loseDraft`). */
+  lostVisit: (how: "destroyed" | "reloaded") => void;
+  /** Tell the program the box's page of window `win` was loaded again. */
+  reloaded: (win: number) => void;
+  /** A new box page is in place: send it its view, before anything else. */
+  show: () => void;
+};
+
+export function boxEvents(mirror: BoxMirror, restorer: Restorer, calls: BoxCalls) {
+  /** The unsent words of a window that ended beside the box in use go back once; nothing else is touched. */
+  const takeBack = () => { const old = mirror.take(); restorer.recover(old.draft, old.applied); };
+  return {
+    /** True: a new page is in place. */
+    ready(p: { page: string; win: number; draft: string; applied: readonly string[] }): boolean {
+      const arrived = mirror.arrive(p.page, p.win);
+      if (arrived === "stale" || arrived === "same") return false; // an ended or older window, or said again
+      if (arrived === "reload") { calls.lostVisit("reloaded"); calls.reloaded(p.win); return false; }
+      if (arrived === "replaced") takeBack(); // before anything is sent to the new page
+      mirror.draft(p.page, p.draft, p.applied);
+      calls.show();
+      restorer.retry(); // a return not acknowledged yet goes again, with its id
+      return true;
+    },
+    draft(p: { page: string; draft: string; applied: readonly string[] }) { mirror.draft(p.page, p.draft, p.applied); },
+    /** The box acknowledged a return. False: from a page that was lost or replaced. */
+    restored(p: { page: string; id: string; draft: string; applied: readonly string[] }): boolean {
+      if (!mirror.isCurrent(p.page)) return false;
+      mirror.draft(p.page, p.draft, p.applied); // the acknowledgement and the draft that holds the text arrive as one
+      restorer.acked(p.id, "box");
+      return true;
+    },
+    lost(p: { win: number; late: boolean }) {
+      const what = mirror.destroyed(p.win, p.late);
+      if (what === "visit") calls.lostVisit("destroyed");
+      else if (what === "words") takeBack(); // the late end of an older window
+    },
+    retired(p: { win: number }) { mirror.retired(p.win); },
+    /** The program's question at the moment of a destroy; `work`: what only the page knows. */
+    idleAsk(p: { ask: number; win: number }, work: { pending: boolean; inviting: boolean }): boolean {
+      return answerIdle(mirror, p.ask, p.win, { ...work, returns: restorer.waitsForBox() });
+    },
+    idleKept(p: { ask: number }) { if (mirror.lift(p.ask)) restorer.retry(); },
+  };
 }
 
 /** A return that arrives while a word is being composed waits until the composition settles: applied then, once, and only then acknowledged, so the field that

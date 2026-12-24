@@ -46,6 +46,6 @@ test("each one marked as numbered does carry the window's number at every place 
   for (const c of calls) {
     if (BOX_PAGE[c.key] !== NUMBERED) continue;
     const here = page.slice(c.from, page.indexOf("\n", c.from));
-    assert.match(here, /w: boxWindow|win: boxWindow|page: pageId|e\.payload\.win === boxWindow/, `${c.key}: ${here}`);
+    assert.match(here, /w: boxWindow|win: boxWindow|page: pageId|e\.payload\.page === pageId/, `${c.key}: ${here}`);
   }
 });

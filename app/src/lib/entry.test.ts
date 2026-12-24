@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { DeferredPress, ENTRY_DEADLINE_MS, Entries, onDeferredEvent, Membership, Restorer, RestoreInbox, HeldReturns, BoxMirror, answerIdle, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
+import { DeferredPress, ENTRY_DEADLINE_MS, Entries, onDeferredEvent, Membership, Restorer, RestoreInbox, HeldReturns, BoxMirror, answerIdle, loseDraft, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
 import { SendQueue } from "./send-queue.ts";
 
 // T2a of ADR-0167 (issue 23), with the return of comment 7235779508. The page's whole continuation is entryTurn, its host is nativeEntryHost and its
@@ -468,7 +468,7 @@ test("the page and Rust: both invitation paths re-check the committed visit afte
   assert.ok(src.includes('await invoke<string>("duo_membership", { out })'));
   assert.ok(rust.includes("let done = ENTRY.guarded(g, false, || { reached = with_box(&app, |w| match w {"), "the show worker checks the generation under the gate's lock at the effect");
   assert.ok(rust.includes("if let Err(e) = persist(s) { s.pets.paws = before; return Err(e.to_string()); }"));
-  assert.ok(box.includes("returnsHeld.arrive(composing, e.payload.id, e.payload.text)") && box.includes("e.payload.win === boxWindow") && box.includes("reportComposition(true)") && box.includes('invoke("chatbox_composition", { active, w: boxWindow })'));
+  assert.ok(box.includes("returnsHeld.arrive(composing, e.payload.id, e.payload.text)") && box.includes("e.payload.page === pageId") && box.includes("reportComposition(true)") && box.includes('invoke("chatbox_composition", { active, w: boxWindow })'));
   assert.ok(/listen(?:<\{ page: string[^>]*\}>)?\("chatbox-ready"[\s\S]{0,900}if \(boxComposing\) \{ boxComposing = false;/.test(src));
 });
 
@@ -914,9 +914,10 @@ test("T3b2 row 30a: the mirror gives the lost page's draft once, on a destroy an
 test("T3b2: the pages are wired to it (the draft mirrored outside composition, the loss handled before anything is sent to the new page)", () => {
   const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const page = read("../routes/+page.svelte");
-  assert.match(page, /arrived === "reload"\) \{ boxLost\("reloaded"\); void invoke\("chatbox_lost", [^\n]*return; \}(\n[^\n]*){2}\n\s+pushBox\(true\);/);
-  assert.match(page, /if \(what === "visit"\) \{ boxLost\("destroyed"\); return; \}/);
-  assert.match(page, /pending: fadeHeld\(fadePending\(\)\), inviting: invitation !== null, returns: restorer\.waitsForBox\(\)/);
+  assert.match(page, /lostVisit: \(how\) => boxLost\(how\), reloaded: \(w\) => void invoke\("chatbox_lost", \{ w \}\)/);
+  assert.match(page, /if \(!box\.ready\(e\.payload\)\) return;/);
+  assert.match(page, /box\.lost\(e\.payload\)/);
+  assert.match(page, /box\.idleAsk\(e\.payload, \{ pending: fadeHeld\(fadePending\(\)\), inviting: invitation !== null \}\)/);
   assert.match(page, /returned: soloReturns/);
   assert.match(read("../routes/chatbox/+page.svelte"), /if \(!composing\) void emitTo\("main", "chatbox-draft"/);
   const bubble = read("../routes/bubble/+page.svelte");
@@ -930,7 +931,7 @@ function pageLoss(env: Record<string, unknown>) {
   const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const fn = (name: string) => { const a = src.indexOf(`  function ${name}(`); assert.ok(a > 0, name); return src.slice(a, src.indexOf("\n  }\n", a) + 4); };
   const body = stripTypeScriptTypes("const cancelInvitation = () => {};\n" + fn("endEntry") + fn("boxLost"));
-  return new Function("env", `with (env) { ${body}; return boxLost; }`)(env) as (how: string) => void;
+  return new Function("env", `with (env) { ${body}; return boxLost; }`)({ loseDraft, ...env }) as (how: string) => void;
 }
 
 test("a box lost during a held entry, in every order of the earlier return's apply, mirror and acknowledgement: each text exactly once, in the bubble", async () => {

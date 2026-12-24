@@ -217,7 +217,7 @@
       offs.push(await listen<number>("chatbox-shown", (e) => { boxGen = e.payload; }));
       offs.push(await listen<number>("chatbox-reset", (e) => resetAtClose(e.payload)));
       offs.push(await listen("chatbox-members", () => void refreshPresence())); // #17: who is in the chat changed
-      offs.push(await listen<{ id: string; text: string; win: number }>("chatbox-restore", (e) => { if (e.payload.win === boxWindow) returnsHeld.arrive(composing, e.payload.id, e.payload.text); })); // #19: waiting messages not sent (the visit was dismissed) come back to the field
+      offs.push(await listen<{ id: string; text: string; page: string }>("chatbox-restore", (e) => { if (e.payload.page === pageId) returnsHeld.arrive(composing, e.payload.id, e.payload.text); })); // #19: waiting messages not sent (the visit was dismissed) come back to the field
       pawsMode = await invoke<string>("duo_paws_mode").catch(() => "walk");
       offs.push(await listen<number>("chatbox-fade", (e) => { fade = e.payload; }));
       offs.push(await listen<string>("chatbox-dev-draft", (e) => { draft = e.payload; settledDraft = e.payload; })); // a test aid (T3a): a draft without a key
