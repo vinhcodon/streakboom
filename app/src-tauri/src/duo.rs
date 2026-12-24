@@ -1851,6 +1851,21 @@ enum CompositionEnd { Idle, Settled, Close(u64, u64) }
 
 /// ADR-0203: the closed box's destroy timer among everything else that happens to the box, in every order of up to six events, with the real composition state.
 #[cfg(test)]
+mod prefill_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_opening_takes_back_its_own_name_and_no_newer_one() {
+        let older = set_prefill("peak".into());
+        let newer = set_prefill("peak".into());
+        drop_prefill(older);
+        assert_eq!(BOX_PREFILL.lock().unwrap().as_deref(), Some("peak"));
+        drop_prefill(newer);
+        assert_eq!(*BOX_PREFILL.lock().unwrap(), None);
+    }
+}
+
+#[cfg(test)]
 mod forget_box_page_tests {
     use super::*;
 
@@ -2485,14 +2500,14 @@ fn make_box(app: &AppHandle, engaged: bool) {
 #[tauri::command]
 pub fn duo_open_box(app: AppHandle, pet: String) {
     log(&app, &format!("open_box pet={pet} exists={}", app.get_webview_window(BOX_LABEL).is_some()));
-    *BOX_PREFILL.lock().unwrap() = Some(pet);
+    let press = set_prefill(pet);
     std::thread::spawn(move || {
         dismiss_tray_flyout();
         let opened = with_box(&app, |w| match w {
             Some(win) => show_box(&app, &win), // also when it is showing: it takes the keyboard and the page reads the pet
             None => make_box(&app, true),
         });
-        if opened.is_none() { *BOX_PREFILL.lock().unwrap() = None; } // nothing opened: no later opening writes this pet's name
+        if opened.is_none() { drop_prefill(press); } // nothing opened: no later opening writes this pet's name
     });
 }
 
@@ -2522,6 +2537,17 @@ pub fn chatbox_mode() -> bool { BOX_ENGAGED.load(Ordering::SeqCst) }
 pub fn chatbox_take_prefill() -> Option<String> { BOX_PREFILL.lock().unwrap().take() }
 
 static BOX_PREFILL: Mutex<Option<String>> = Mutex::new(None);
+static PREFILL_PRESS: AtomicU64 = AtomicU64::new(0); // which press set it, changed under its lock
+fn set_prefill(pet: String) -> u64 {
+    let mut p = BOX_PREFILL.lock().unwrap();
+    *p = Some(pet);
+    PREFILL_PRESS.fetch_add(1, Ordering::SeqCst) + 1
+}
+/// The name set by `press` is taken back, unless a newer press has set one since.
+fn drop_prefill(press: u64) {
+    let mut p = BOX_PREFILL.lock().unwrap();
+    if PREFILL_PRESS.load(Ordering::SeqCst) == press { *p = None; }
+}
 
 /// The box asks to hide (Esc, or its own button).
 #[tauri::command]
