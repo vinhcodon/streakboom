@@ -5,7 +5,7 @@ import { cardSpans, groupIntervals, latency, launchTotals, markCards, markRemark
 
 const MB = 1048576;
 /** Builds raw rows: procs is { "pid@start": [cpu_s at each sample] } (null where the process is absent). */
-function rows({ launch = "1", phase = "p", interval = "1", t0 = 0, periodMs = 1000, procs, job = null, inJob = {} }) {
+function rows({ launch = "1", phase = "p", interval = "1", t0 = 0, periodMs = 1000, procs, job = null, inJob = {}, power = null }) {
   const out = [];
   const n = Math.max(...Object.values(procs).map((a) => a.length));
   for (let i = 0; i < n; i++) {
@@ -13,7 +13,8 @@ function rows({ launch = "1", phase = "p", interval = "1", t0 = 0, periodMs = 10
       if (cpus[i] === null || cpus[i] === undefined) continue;
       const [pid, start] = key.split("@");
       out.push({ launch, phase, interval, sample: String(i), t_ms: String(t0 + i * periodMs), pid, start, name: "x", cpu_s: String(cpus[i]),
-        private_b: String(10 * MB), ws_b: String(20 * MB), job_cpu_s: job ? String(job[i]) : "", in_job: inJob[key] ?? (job ? "1" : "") });
+        private_b: String(10 * MB), ws_b: String(20 * MB), job_cpu_s: job ? String(job[i]) : "", in_job: inJob[key] ?? (job ? "1" : ""),
+        ...(power ? { power: power[i][0], plan: power[i][1] } : {}) });
     }
   }
   return out;
@@ -210,7 +211,7 @@ test("trend: first and last interval of a repeated phase per launch, ordered as 
   const t = trend([iv("1", "5b", "10.1", 130, 200), iv("1", "5b", "2.1", 110, 190), iv("1", "5b", "1.1", 100, 180), iv("1", "5b", "3.1", 999, 999, false),
     iv("2", "5b", "1.1", 90, 170), iv("1", "solo", "1", 50, 60)]);
   assert.equal(t.length, 1, "a phase with one valid interval in a launch has no trend");
-  assert.deepEqual(t[0], { launch: "1", phase: "5b", intervals: 3, first: "1.1", last: "10.1", private_mb_first: 100, private_mb_last: 130, private_mb_change: 30, ws_mb_first: 180, ws_mb_last: 200, ws_mb_change: 20 });
+  assert.deepEqual(t[0], { launch: "1", phase: "5b", intervals: 3, first: "1.1", last: "10.1", power: "", private_mb_first: 100, private_mb_last: 130, private_mb_change: 30, ws_mb_first: 180, ws_mb_last: 200, ws_mb_change: 20 });
 });
 
 test("a card is read from the program's own log; a card left open ends at the next launch's start", () => {
@@ -252,4 +253,29 @@ test("an interval with an unprompted remark is marked, not rejected, and the pha
   assert.equal(summarisePhases(m)[0].remark_intervals, 1);
   assert.equal(summarisePhases(m)[0].cpu_job_pct_median, 5);
   assert.equal(summarisePhases(m.filter((x) => !x.remark))[0].cpu_job_pct_median, 1);
+});
+
+test("power: an interval records its source and plan; a change inside it makes it invalid (C1 on #9, T5 segment 1 went from battery to AC)", () => {
+  const p = { "10@1": [0, 1, 2, 3] };
+  const ac = summariseInterval(groupIntervals(rows({ procs: p, power: [["AC", "g1"], ["AC", "g1"], ["AC", "g1"], ["AC", "g1"]] }))[0]);
+  assert.deepEqual([ac.power, ac.power_plan, ac.valid], ["AC", "g1", true]);
+  const changed = summariseInterval(groupIntervals(rows({ procs: p, power: [["battery", "g1"], ["battery", "g1"], ["AC", "g1"], ["AC", "g1"]] }))[0]);
+  assert.deepEqual([changed.power, changed.valid], ["mixed", false]);
+  assert.match(changed.note, /power source or plan changed/);
+  const plan = summariseInterval(groupIntervals(rows({ procs: p, power: [["AC", "g1"], ["AC", "g2"], ["AC", "g2"], ["AC", "g2"]] }))[0]);
+  assert.deepEqual([plan.power, plan.power_plan, plan.valid], ["AC", "mixed", false]);
+  const old = summariseInterval(groupIntervals(rows({ procs: p }))[0]);
+  assert.deepEqual([old.power, old.power_plan, old.valid], ["", "", true], "samples without the columns (before this change) stay valid, with an empty power");
+});
+
+test("power: phases.csv never pools intervals of different power; each state, and the changed intervals, get their own row", () => {
+  const p = { "10@1": [0, 1, 2] };
+  const mk = (launch, interval, src, t0) => summariseInterval(groupIntervals(rows({ launch, phase: "talk", interval, t0, procs: p, power: [[src, "g"], [src, "g"], [src, "g"]] }))[0]);
+  const mixed = summariseInterval(groupIntervals(rows({ launch: "b2.3", phase: "talk", interval: "1", t0: 9000, procs: p, power: [["battery", "g"], ["AC", "g"], ["AC", "g"]] }))[0]);
+  const ivs = [mk("b2.1", "1", "battery", 0), mk("b2.2", "1", "battery", 3000), mixed, mk("b2.3", "2", "AC", 12000), mk("b2.3", "3", "AC", 15000)];
+  const ph = summarisePhases(ivs);
+  assert.deepEqual(ph.map((r) => [r.phase, r.power, r.power_plan, r.launches, r.intervals, r.valid]),
+    [["talk", "battery", "g", 2, 2, 2], ["talk", "mixed", "g", 1, 1, 0], ["talk", "AC", "g", 1, 2, 2]]);
+  const t = trend([mk("b2.3", "1.1", "battery", 0), mk("b2.3", "5.1", "AC", 9000)].map((x) => ({ ...x, phase: "6a" })));
+  assert.equal(t[0].power, "mixed", "a trend whose first and last intervals differ in power says so");
 });

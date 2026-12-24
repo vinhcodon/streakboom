@@ -32,7 +32,7 @@
   - It stops only its own program: the job's processes, then any process whose path is one of the run's builds. A pid is matched with its creation time.
   - It releases the lease only after a matching restore, and only if the lease id still matches. Otherwise the lock stays and is reported.
   - A command not taken within 3 s, or a missing `expect` line, makes the segment VOID (exit 2). It writes `samples.csv`, `events.csv`, `duo-log.txt` (the program's lines of the run), `meta.json` and `runner.txt`.
-- `scripts/windows/perf-run-dry.ps1` is the dry suite: 53 checks on the stand-in program (30 on 2026-12-23, 44 on `ebcb2e1`; Codex's four returns on #9 added the rest) `t3b1-fakeprogram.ps1`, in a scratch folder with a scratch lock. It covers:
+- `scripts/windows/perf-run-dry.ps1` is the dry suite: 62 checks on the stand-in program (30 on 2026-12-23, 44 on `ebcb2e1`, 53 on `ffc3b85`; the power checks after segment 1 added the rest) `t3b1-fakeprogram.ps1`, in a scratch folder with a scratch lock. It covers:
   - a full pass;
   - two VOIDs: a tray press outside a visit, and a program that never reads its command file;
   - seven refusals before anything is created: another lease, an expired lease, too few minutes left, a segment over 85 minutes, a dry run on the test data, a dry run on the live lock, and a live run on scratch data.
@@ -52,7 +52,7 @@ Each segment is one booked slot with its own lease, at most 85 minutes (ADR-0192
 
 How a segment is run:
 1. The coordinator books the slot and the holder creates the lease. No release builds or heavy tests run on the laptop meanwhile (ADR-0190).
-2. Check that the machine is quiet: no other Streakboom program, other sessions' builds paused, on AC. Note the power plan.
+2. Check that the machine is quiet: no other Streakboom program, other sessions' builds paused, on AC. The runner refuses to start on battery (or an unknown source) before the lease is used and before it writes anything, unless `-AllowBattery` says battery is what is measured (C1 on #9: segment 1 at `ffc3b85` started on battery and changed to AC 10 s into its sixth launch). Every sample records the power source and the active plan's GUID (`samples.csv` `power`, `plan`; the start's in `meta.json`); an interval with a change inside is invalid (`power` or `power_plan` "mixed"), and `phases.csv` gives each phase one row per power state, never pooled. `trend.csv` says `mixed` when its first and last intervals differ.
 3. Prepare the exact T3 build (duospike identifier) and, if available, main's duospike build. Their SHA-256s go into `runner.txt` and `events.csv`.
 4. Run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\perf-run.ps1 -Lease <id> -Exe <T3 build> [-BaselineExe <main build>] -Root <new folder> -Plan <as in the table>`. A live run takes only the live lock `D:\Claude\projects\streakboom-live.lock`, and refuses a `-Root` that overlaps `-Data` or any redirected path (a junction or a symbolic link, also inside `-Data`), before it writes anything (`lib/path-guard.ps1`, Codex on #9). Hands off the machine for the segment.
 5. Read the last line of `runner.txt`: programs stopped, the data restored with every hash matching, the lock released. Then read `phases.csv`, `trend.csv`, `latency.csv` and `launches.csv`, and fill in the template below.
@@ -136,7 +136,7 @@ Status: measured <date> by <who>, lease <id>; a measurement, not a recommendatio
 ## Setup
 - Build(s): <branch@sha>, <tauri config>, exe SHA-256 <hash>; flags <env>; canned replies (no key).
 - Baseline: <branch@sha> solo build, exe SHA-256 <hash>.
-- Machine: <CPU, cores/threads, RAM>, <OS build>, <monitors, resolution, DPI>, power plan <...>, <AC/battery>.
+- Machine: <CPU, cores/threads, RAM>, <OS build>, <monitors, resolution, DPI>, power plan <GUID and name>, <AC/battery from meta.json, and whether any interval or phase row says otherwise>.
 - Machine's other load (median machine_other_pct per phase): <...>; anything else running: <...>.
 - Method: cpu-method.md at <revision>; sample period <s>; <n> launches x <m> intervals of <s> per phase; warm-up <s>.
 - Counters: private committed bytes and working set (summed over the tree); CPU in % of ONE logical core over measured wall time.

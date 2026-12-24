@@ -13,6 +13,8 @@
 #   - It stops only its own program: the job's processes (kill-on-close), then any process left whose path is one of the run's builds.
 #   - A command that moves Paws must be followed by the program's own log line (`expect`), or the run is VOID (exit 2): a tray press outside a visit would hide
 #     Peak and the rest of the launch would measure the wrong thing.
+# Power (C1 on #9): a run starts on AC only, unless -AllowBattery says battery is measured; every sample records the source and the plan, and the summary
+# invalidates an interval with a change inside it and never pools intervals of different power in one phase row.
 # Reads only process counters of the program's own tree, the machine's total busy time and the program's own log. No window title, no content, no click, no key.
 #
 # -Dry: offline, the same control flow on t3b1-fakeprogram.ps1 (a PowerShell stand-in that reads the same command file and writes the same log lines) in a
@@ -25,7 +27,8 @@
 param([Parameter(Mandatory = $true)][string]$Lease, [Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Root,
       [Parameter(Mandatory = $true)][string[]]$Plan, [string]$BaselineExe = "",
       [string]$Data = "$env:APPDATA\com.streakboom.duospike", [string]$LockFile = "", [string]$ProcessFilter = "streakboom*",
-      [switch]$Dry, [double]$TimeScale = 1, [string]$FakeProgram = "", [string]$Fault = "none")
+      [switch]$Dry, [double]$TimeScale = 1, [string]$FakeProgram = "", [string]$Fault = "none",
+      [switch]$AllowBattery, [string]$DryPower = "")
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent (Split-Path -Parent $here)
@@ -38,6 +41,7 @@ if ($Dry) {
   if ($LockFile -eq $script:LiveLockDefault) { throw "a dry run needs a scratch -LockFile, never the live lock" }
 } else {
   if ($TimeScale -ne 1) { throw "-TimeScale is for dry runs only" }
+  if ($DryPower) { throw "-DryPower is for dry runs only" }
   # live: only the one shared lock of ADR-0190 (Codex on #9), checked before anything else
   if ([System.IO.Path]::GetFullPath($LockFile) -ne [System.IO.Path]::GetFullPath($script:LiveLockDefault)) { throw "a live run uses only the live lock $script:LiveLockDefault, not $LockFile. Refused, nothing was written" }
 }
@@ -56,6 +60,11 @@ if ($planCode -ne 0) { throw ("the plan is refused (nothing was started): " + ($
 foreach ($b in $pl.blocks) { if ($b.seedPet -and $b.seedPet -ne "returning") { throw "seedPet '$($b.seedPet)' is unknown (only 'returning'): the plan is refused (nothing was started)" } }
 if (@($pl.blocks | Where-Object { $_.seedPet }).Count) { . (Join-Path $here "returning-user.ps1") }
 $need = [int][math]::Ceiling($pl.segment.needLeaseMinutes * $(if ($Dry) { [math]::Max($TimeScale, 0.05) } else { 1 }))
+
+# the power (C1 on #9): AC only, unless -AllowBattery says battery is what is measured; before the lease is used and before any write
+. (Join-Path $here "lib\power.ps1")
+$powerAtStart = Get-PowerNow $DryPower -Dry:$Dry
+Assert-PowerForStart $powerAtStart -AllowBattery:$AllowBattery
 
 # 2. the lease, before the process check, the backup or any data use
 $null = Assert-LiveLease $LockFile $Lease $need
@@ -90,21 +99,18 @@ if (-not ("PerfSys" -as [type])) {
 using System; using System.Runtime.InteropServices;
 public static class PerfSys {
   [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
-  [StructLayout(LayoutKind.Sequential)] struct POWER { public byte AC, Battery, BatteryLife, Saver; public int LifeTime, FullLifeTime; }
-  [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out POWER p);
   public static double BusyS() { long i, k, u; GetSystemTimes(out i, out k, out u); return (k - i + u) / 1e7; }
-  public static string Power() { POWER p; if (!GetSystemPowerStatus(out p)) return "unknown"; return p.AC == 1 ? "AC" : p.AC == 0 ? "battery" : "unknown"; }
 }
 '@
 }
 function NowMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 function Void([string]$why) { throw "VOID: $why" }
 $samplesCsv = Join-Path $Root "samples.csv"; $eventsCsv = Join-Path $Root "events.csv"
-"launch,phase,interval,sample,t_ms,pid,start,name,cpu_s,private_b,ws_b,job_cpu_s,in_job,sys_busy_s" | Set-Content -Encoding ascii $samplesCsv
+"launch,phase,interval,sample,t_ms,pid,start,name,cpu_s,private_b,ws_b,job_cpu_s,in_job,sys_busy_s,power,plan" | Set-Content -Encoding ascii $samplesCsv
 "launch,kind,cmd,t_ms" | Set-Content -Encoding ascii $eventsCsv
 function Add-Event($launch, $kind, $cmd) { $c = '"' + ($cmd -replace '"', '""') + '"'; "$launch,$kind,$c,$(NowMs)" | Add-Content -Encoding utf8 $eventsCsv }
 [ordered]@{ segment = $pl.segment; blocks = @($pl.blocks | ForEach-Object { [ordered]@{ file = $_.file; name = $_.name; launches = $_.launches; env = $_.env } }); exe = $Exe; baselineExe = $BaselineExe
-  logicalCores = [Environment]::ProcessorCount; sampleSec = 1; power = [PerfSys]::Power(); os = [Environment]::OSVersion.VersionString; started = (Get-Date).ToUniversalTime().ToString("o")
+  logicalCores = [Environment]::ProcessorCount; sampleSec = 1; power = $powerAtStart.source; powerPlan = $powerAtStart.plan; allowBattery = [bool]$AllowBattery; os = [Environment]::OSVersion.VersionString; started = (Get-Date).ToUniversalTime().ToString("o")
   lease = $Lease; dry = [bool]$Dry; timeScale = $TimeScale } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $Root "meta.json")
 
 $cmdFile = Join-Path $Data "duo-cmd.txt"; $logFile = Join-Path $Data "duo-log.txt"
@@ -153,8 +159,8 @@ function Sample-Interval($launch, $phase, $label, [double]$sec, $rootPid, $membe
   for ($i = 0; $i -lt $n; $i++) {
     $due = $t0.AddSeconds($i * $sec / ($n - 1))
     while ((Get-Date) -lt $due) { Start-Sleep -Milliseconds 20 }
-    $t = NowMs; $acc = Get-PerfJobAccounting $job; $busy = [PerfSys]::BusyS()
-    $lines = foreach ($r in (Get-TreeSample -RootPid $rootPid -Members $members -Job $job)) { "$launch,$phase,$label,$i,$t,$($r.pid),$($r.start),$($r.name),$($r.cpu_s),$($r.private_b),$($r.ws_b),$($acc.CpuS),$($r.in_job),$busy" }
+    $t = NowMs; $acc = Get-PerfJobAccounting $job; $busy = [PerfSys]::BusyS(); $pw = Get-PowerNow $DryPower -Dry:$Dry # the power with every sample (C1 on #9)
+    $lines = foreach ($r in (Get-TreeSample -RootPid $rootPid -Members $members -Job $job)) { "$launch,$phase,$label,$i,$t,$($r.pid),$($r.start),$($r.name),$($r.cpu_s),$($r.private_b),$($r.ws_b),$($acc.CpuS),$($r.in_job),$busy,$($pw.source),$($pw.plan)" }
     $lines | Add-Content -Encoding ascii $samplesCsv
     $el = ((Get-Date) - $t0).TotalSeconds
     if ($queue.Count -and $el -ge $nextSend -and $i -lt $n - 1) { Send-Step $launch $queue.Dequeue(); $issued++; $nextSend = $el + $gapSec } # a scripted talk sends inside the interval

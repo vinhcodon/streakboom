@@ -60,7 +60,7 @@ export function groupIntervals(rows) {
     const key = `${r.launch}|${r.phase}|${r.interval}`;
     if (!byInterval.has(key)) byInterval.set(key, { launch: r.launch, phase: r.phase, interval: r.interval, samples: new Map() });
     const iv = byInterval.get(key);
-    if (!iv.samples.has(r.sample)) iv.samples.set(r.sample, { t: num(r.t_ms), jobCpu: num(r.job_cpu_s), sysBusy: num(r.sys_busy_s), procs: new Map() });
+    if (!iv.samples.has(r.sample)) iv.samples.set(r.sample, { t: num(r.t_ms), jobCpu: num(r.job_cpu_s), sysBusy: num(r.sys_busy_s), power: r.power ?? "", plan: r.plan ?? "", procs: new Map() });
     const smp = iv.samples.get(r.sample);
     smp.procs.set(`${r.pid}@${r.start}`, { pid: r.pid, name: r.name, cpu: num(r.cpu_s), priv: num(r.private_b), ws: num(r.ws_b), inJob: r.in_job });
   }
@@ -71,6 +71,9 @@ export function groupIntervals(rows) {
 export function summariseInterval(iv, { cores = 1, periodS = 1 } = {}) {
   const s = iv.samples;
   const out = { launch: iv.launch, phase: iv.phase, interval: iv.interval, samples: s.length };
+  // the power with every sample (C1 on #9): one source and one plan for the whole interval, or "mixed", which makes the interval invalid
+  const one = (vals) => { const u = [...new Set(vals)]; return u.length === 1 ? u[0] : "mixed"; };
+  out.power = one(s.map((x) => x.power ?? "")); out.power_plan = one(s.map((x) => x.plan ?? ""));
   if (s.length < 2) return { ...out, valid: false, note: "fewer than two samples" };
   const first = s[0], last = s[s.length - 1];
   const wallS = (last.t - first.t) / 1000;
@@ -130,22 +133,27 @@ export function summariseInterval(iv, { cores = 1, periodS = 1 } = {}) {
   out.private_mb_mean = round(mean(privMb), 1); out.private_mb_min = round(Math.min(...privMb), 1); out.private_mb_max = round(Math.max(...privMb), 1);
   out.ws_mb_mean = round(mean(wsMb), 1); out.ws_mb_min = round(Math.min(...wsMb), 1); out.ws_mb_max = round(Math.max(...wsMb), 1);
   const negative = stable < -1e-9 || lastSeen < -1e-9;
-  out.valid = !negative;
-  out.note = negative ? "negative CPU delta: a counter went backwards; interval rejected" : out.churn ? "churn: the stable figure is not given" : "";
+  const powerChanged = out.power === "mixed" || out.power_plan === "mixed";
+  out.valid = !negative && !powerChanged;
+  out.note = negative ? "negative CPU delta: a counter went backwards; interval rejected" : powerChanged ? "the power source or plan changed inside the interval; interval rejected" : out.churn ? "churn: the stable figure is not given" : "";
   return out;
 }
 
-/** Interval figures -> one row per phase: the spread over intervals and over launches, valid intervals only. */
+/**
+ * Interval figures -> one row per phase and power state: the spread over intervals and over launches, valid intervals only. Intervals of a different
+ * power source or plan are never pooled (C1 on #9): each gets its own row, and the intervals with a change inside ("mixed") a row of their own.
+ */
 export function summarisePhases(intervals) {
   const phases = new Map();
-  for (const iv of intervals) { if (!phases.has(iv.phase)) phases.set(iv.phase, []); phases.get(iv.phase).push(iv); }
-  return [...phases].map(([phase, all]) => {
+  for (const iv of intervals) { const k = `${iv.phase}|${iv.power ?? ""}|${iv.power_plan ?? ""}`; if (!phases.has(k)) phases.set(k, []); phases.get(k).push(iv); }
+  return [...phases].map(([, all]) => {
+    const phase = all[0].phase;
     const ok = all.filter((x) => x.valid);
     const stat = (key) => {
       const v = ok.map((x) => x[key]).filter((x) => x !== "" && Number.isFinite(x));
       return v.length ? { n: v.length, median: round(median(v), 1), min: round(Math.min(...v), 1), max: round(Math.max(...v), 1) } : { n: 0, median: "", min: "", max: "" };
     };
-    const row = { phase, launches: new Set(all.map((x) => x.launch)).size, intervals: all.length, valid: ok.length, churn_intervals: ok.filter((x) => x.churn).length, card_intervals: all.filter((x) => x.card).length, remark_intervals: ok.filter((x) => x.remark).length };
+    const row = { phase, power: all[0].power ?? "", power_plan: all[0].power_plan ?? "", launches: new Set(all.map((x) => x.launch)).size, intervals: all.length, valid: ok.length, churn_intervals: ok.filter((x) => x.churn).length, card_intervals: all.filter((x) => x.card).length, remark_intervals: ok.filter((x) => x.remark).length };
     // the scripted messages: planned and actually written, over all intervals of the phase (a shortfall means the interval ended with lines queued)
     const talked = all.filter((x) => x.intended_msgs !== "" && x.intended_msgs !== undefined);
     row.talk_intended = talked.length ? sum(talked.map((x) => x.intended_msgs)) : "";
@@ -179,6 +187,7 @@ export function trend(intervals) {
   return [...groups.values()].filter((g) => g.length >= 2).map((g) => {
     const s = [...g].sort(cmp), a = s[0], b = s[s.length - 1];
     return { launch: a.launch, phase: a.phase, intervals: s.length, first: a.interval, last: b.interval,
+      power: new Set(s.map((x) => `${x.power ?? ""}|${x.power_plan ?? ""}`)).size === 1 ? (a.power ?? "") : "mixed", // a change between first and last is said, not hidden
       private_mb_first: a.private_mb_mean, private_mb_last: b.private_mb_mean, private_mb_change: round(b.private_mb_mean - a.private_mb_mean, 1),
       ws_mb_first: a.ws_mb_mean, ws_mb_last: b.ws_mb_mean, ws_mb_change: round(b.ws_mb_mean - a.ws_mb_mean, 1) };
   });

@@ -152,6 +152,42 @@ $f = Fresh "providerleak"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock 
 $r = Invoke-Run $f $lease $small @("-Fault", "providerleak")
 $lr = if (Test-Path (Join-Path $f.root "runner.txt")) { Get-Content (Join-Path $f.root "runner.txt") -Raw } else { "" }
 Check ($r.code -ne 0 -and $lr -match "provider: 2 attempts admitted past the guard" -and (Hashes $f.data) -eq $h0 -and -not (Test-Path $f.lock)) "a 'provider request:' line in the run makes it exit nonzero ($($r.code)); the data is restored, the lock released"
+# power (C1 on #9, T5 segment 1 changed from battery to AC): a start on battery is refused before the lease is used and before any write, unless
+# -AllowBattery; every sample carries the source and the plan; an interval with a change is invalid and phases.csv keeps each state in its own row
+$f = Fresh "battery"; $bh0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60; $lh0 = (Get-FileHash $f.lock).Hash
+$pf = Join-Path $f.dir "power.txt"; Set-Content $pf "battery|g1" -Encoding ascii
+$r = Invoke-Run $f $lease $small @("-DryPower", $pf)
+Check ($r.code -ne 0 -and $r.out -match "on battery power: a run starts on AC only" -and -not (Test-Path $f.root) -and (Get-FileHash $f.lock).Hash -eq $lh0 -and (Hashes $f.data) -eq $bh0) "refused: a start on battery, nothing written, the lock untouched"
+Set-Content $pf "unknown|g1" -Encoding ascii
+$r = Invoke-Run $f $lease $small @("-DryPower", $pf, "-AllowBattery")
+Check ($r.code -ne 0 -and $r.out -match "on unknown power" -and -not (Test-Path $f.root)) "refused: an unknown power source, even with -AllowBattery"
+Set-Content $pf "battery|g1" -Encoding ascii
+$ex = Join-Path $f.dir "expired.lock"; $id = [guid]::NewGuid().ToString(); $n = [DateTimeOffset]::UtcNow
+(@{ lease = $id; owner = "dry"; ticket = "#9"; purpose = "x"; started = $n.AddMinutes(-10).ToString("o"); expires = $n.AddMinutes(-1).ToString("o") } | ConvertTo-Json) | Set-Content $ex -Encoding utf8
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $id -Exe "C:\dry\streakboom.exe" -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $ex -Dry -TimeScale $TimeScale -DryPower $pf -AllowBattery 2>&1 }
+Check ($r -match "expired" -and $r -notmatch "on battery power" -and -not (Test-Path $f.root)) "with -AllowBattery a start on battery passes the power check (and is stopped here by an expired lease)"
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock -DryPower $pf 2>&1 }
+Check ($r -match "-DryPower is for dry runs only" -and -not (Test-Path $f.root)) "refused: -DryPower in a live run"
+$psm = Import-Csv (Join-Path (Join-Path $Scratch "pass") "run\samples.csv")
+$pm = Get-Content -Raw (Join-Path (Join-Path $Scratch "pass") "run\meta.json") | ConvertFrom-Json
+Check (@($psm | Where-Object { $_.power -ne "AC" -or $_.plan -ne "dry" }).Count -eq 0 -and $pm.power -eq "AC" -and $pm.powerPlan -eq "dry") "pass: every sample and meta.json carry the power (AC) and the plan"
+# a change in the middle: the run starts on battery (-AllowBattery) and a hidden watcher switches the file to AC during the second interval
+$f = Fresh "powerchange"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
+$pf = Join-Path $f.dir "power.txt"; Set-Content $pf "battery|g1" -Encoding ascii
+$smpPath = Join-Path $f.root "samples.csv"
+$watch = "`$e = (Get-Date).AddMinutes(10); while ((Get-Date) -lt `$e) { if ((Test-Path '$smpPath') -and (Select-String -Path '$smpPath' -Pattern ',2,1,' -Quiet)) { Set-Content '$pf' 'AC|g1' -Encoding ascii; break }; Start-Sleep -Milliseconds 30 }"
+$wp = Start-Process powershell -ArgumentList @("-NoProfile", "-Command", $watch) -WindowStyle Hidden -PassThru
+$r = Invoke-Run $f $lease @("$sc\baseline-solo.json=1") @("-DryPower", $pf, "-AllowBattery")
+if (-not $wp.HasExited) { Stop-Process -Id $wp.Id -Force } # only the watcher this suite started
+$cm = Get-Content -Raw (Join-Path $f.root "meta.json") | ConvertFrom-Json
+$civ = if (Test-Path (Join-Path $f.root "intervals.csv")) { @(Import-Csv (Join-Path $f.root "intervals.csv")) } else { @() }
+$cph = if (Test-Path (Join-Path $f.root "phases.csv")) { @(Import-Csv (Join-Path $f.root "phases.csv")) } else { @() }
+$csm = @(Import-Csv $smpPath | Select-Object -ExpandProperty power -Unique)
+Check ($r.code -eq 0 -and $cm.power -eq "battery" -and $cm.allowBattery -and (Hashes $f.data) -eq $h0) "power change: the run started on battery with -AllowBattery, exit 0 ($($r.code)), the data restored"
+Check ($csm -contains "battery" -and $csm -contains "AC") "power change: the samples record both sources ($($csm -join ', '))"
+Check (@($civ | Where-Object { $_.power -eq "mixed" -and $_.valid -ne "false" }).Count -eq 0 -and @($civ | Where-Object { $_.power -eq "mixed" -and $_.note -match "power source or plan changed" }).Count -eq @($civ | Where-Object { $_.power -eq "mixed" }).Count) "power change: an interval with the change inside is invalid ($(@($civ | Where-Object { $_.power -eq 'mixed' }).Count) such)"
+$rowsOf = @($cph | Where-Object { $_.phase -eq "b1/0_baseline_idle" })
+Check (@($rowsOf | Where-Object { $_.power -eq "battery" }).Count -eq 1 -and @($rowsOf | Where-Object { $_.power -eq "AC" }).Count -eq 1 -and @($rowsOf | Select-Object -ExpandProperty power -Unique).Count -eq $rowsOf.Count) "power change: phases.csv gives the phase one row per power state, never pooled ($(($rowsOf | ForEach-Object { $_.power + ':' + $_.intervals }) -join ', '))"
 $pr = if (Test-Path (Join-Path (Join-Path $Scratch "pass") "run\runner.txt")) { Get-Content (Join-Path (Join-Path $Scratch "pass") "run\runner.txt") -Raw } else { "" }
 Check ($pr -match "provider: 0 attempts admitted past the guard, \d+ refused") "pass: runner.txt states the provider count"
 ""
