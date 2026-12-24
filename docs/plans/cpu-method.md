@@ -32,7 +32,7 @@
   - It stops only its own program: the job's processes, then any process whose path is one of the run's builds. A pid is matched with its creation time.
   - It releases the lease only after a matching restore, and only if the lease id still matches. Otherwise the lock stays and is reported.
   - A command not taken within 3 s, or a missing `expect` line, makes the segment VOID (exit 2). It writes `samples.csv`, `events.csv`, `duo-log.txt` (the program's lines of the run), `meta.json` and `runner.txt`.
-- `scripts/windows/perf-run-dry.ps1` is the dry suite: 30 checks on the stand-in program `t3b1-fakeprogram.ps1`, in a scratch folder with a scratch lock. It covers:
+- `scripts/windows/perf-run-dry.ps1` is the dry suite: 44 checks on the stand-in program (30 on 2026-12-23; the returning-user seed, the card log and the T4 scenario added the rest) `t3b1-fakeprogram.ps1`, in a scratch folder with a scratch lock. It covers:
   - a full pass;
   - two VOIDs: a tray press outside a visit, and a program that never reads its command file;
   - seven refusals before anything is created: another lease, an expired lease, too few minutes left, a segment over 85 minutes, a dry run on the test data, a dry run on the live lock, and a live run on scratch data.
@@ -120,7 +120,7 @@ The timed cards and lines, read in the pet page at `claude/t4-integration@29d735
   - Closing the job ended the tree.
 - **Not yet known:** whether WebView2's processes stay inside the job. Chromium makes its own nested jobs and could break away. `perf-run.ps1` records `in_job` per process, and the summary counts `procs_outside_job`. If any process is outside, the job figure is partial and the report must say so (lastSeen and stable remain).
 
-- **Dry run of the T5 runner (2026-12-23, this laptop, no Streakboom program).** `perf-run-dry.ps1` passed all 30 checks at time scale 0.1 on the stand-in program:
+- **Dry run of the T5 runner (2026-12-23, this laptop, no Streakboom program).** `perf-run-dry.ps1` passed all 30 checks it then had at time scale 0.1 on the stand-in program (on `ebcb2e1`, 2026-12-24, the suite has 44 checks and passed 3 runs of 3):
   - every phase had valid intervals;
   - the 12 Paws moves were confirmed by the stand-in's own lines;
   - the data folder came back with every hash the same, and the lease was released;
