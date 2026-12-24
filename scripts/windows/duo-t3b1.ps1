@@ -804,10 +804,23 @@ try {
     $t = NowMs
     [void][T3S]::ShowWindow($p, 0) # hidden from outside: only the program under test's own window
     try {
-      Start-Sleep -Milliseconds 500
+      # the line at once: the program puts a window hidden from outside back by its own check of ADR-0158 ("sync_fix peak"), from about 0.9 s after the hide
       [void](Cmd "say:paws:a line while peak is hidden")
-      Start-Sleep -Seconds 3
-      Check (-not (Shown $PEAK)) "body: Peak is not revealed for Paws"
+      $revealed = $false; $until = (Get-Date).AddSeconds(3)
+      while ((Get-Date) -lt $until) {
+        $visible = Shown $PEAK
+        $fixed = [bool](@(LinesAfter $t '^sync_fix peak ').Count) # read after the window: no such line yet means the program had not begun its repair
+        if ($visible -and -not $fixed) { $revealed = $true; break }
+        if ($fixed) { break }
+        Start-Sleep -Milliseconds 50
+      }
+      [void](WaitLine $t '^box shows: no bubble for paws$' 3000)
+      $since = @(LinesAfter $t '.')
+      $handled = 0; while ($handled -lt $since.Count -and $since[$handled].t -ne "box shows: no bubble for paws") { $handled++ }
+      $repair = 0; while ($repair -lt $since.Count -and $since[$repair].t -notmatch '^sync_fix peak ') { $repair++ }
+      if ($handled -ge $since.Count -or $handled -gt $repair) { VoidErr "body: the line of Paws was not handled while Peak was hidden" }
+      Check (-not $revealed) "body: Peak is not revealed for Paws"
+      Start-Sleep -Seconds 1
       Check ((Shown $BOX) -and @(LinesAfter $t 'visit ended').Count -eq 0) "body: the visit stays with Peak hidden from outside"
     } finally { [void][T3S]::ShowWindow($p, 8) }
     [void](Cmd "unpinbox")

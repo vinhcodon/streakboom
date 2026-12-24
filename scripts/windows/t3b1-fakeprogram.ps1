@@ -103,7 +103,15 @@ function Handle([string]$c) {
     if ($Fault -ne "noend") { $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "visit ended with the chat: paws is no longer a member" }
   }
   elseif ($c -eq "boxclose") { $was = $box.IsVisible; $box.Hide(); $S.visit = $false; if ($was) { Log "box session ends" } } # as the app's end_box_session (C3 for T5: its expect)
-  elseif ($c -eq "pinbox" -or $c -eq "unpinbox" -or $c -like "say:paws:*") { }
+  elseif ($c -eq "say:paws:a line while peak is hidden") { # Peak was hidden by the harness from outside; the real program repairs that by itself (ADR-0158)
+    $repair = { Log "sync_fix peak state_out=true"; $peak.Hide(); $peak.Show() }
+    if ($Fault -eq "bodyearly") { & $repair }
+    if ($Fault -eq "bodyreveal") { $peak.Hide(); $peak.Show() }
+    Log "box shows: no bubble for paws"
+    if ($Fault -ne "bodyearly" -and $Fault -ne "bodyreveal") { Later 1000 $repair }
+  }
+  elseif ($c -like "say:paws:*") { Log "box shows: no bubble for paws" }
+  elseif ($c -eq "pinbox" -or $c -eq "unpinbox") { }
   elseif ($c -eq "bubblegap") { $script:gap = $true }
   elseif ($c -like "say:peak:*" -and $script:gap) {
     $script:gap = $false
