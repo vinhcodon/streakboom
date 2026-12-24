@@ -1474,11 +1474,14 @@ pub fn focus_report(gate: &EntryGate, g: u64, effect: impl FnOnce() -> Result<()
 /// window (has_keyboard). An error when the window cannot be made or does not get the keyboard in time.
 fn entry_focus_effect(app: &AppHandle) -> Result<(), String> {
     dismiss_tray_flyout();
-    let win = match app.get_webview_window(BOX_LABEL) {
-        Some(w) => w,
-        None => { make_box(app, true); app.get_webview_window(BOX_LABEL).ok_or_else(|| "the box window could not be made".to_string())? }
-    };
-    if !(win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win)) { show_box(app, &win); } else { keep_box(app); }
+    let win = with_box(app, |w| {
+        let win = match w {
+            Some(w) => w,
+            None => { make_box(app, true); app.get_webview_window(BOX_LABEL).ok_or_else(|| "the box window could not be made".to_string())? }
+        };
+        if !(win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win)) { show_box(app, &win); } else { keep_box(app); }
+        Ok::<_, String>(win)
+    })?;
     for _ in 0..50 {
         if win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win) { return Ok(()); }
         std::thread::sleep(Duration::from_millis(20));
@@ -1510,11 +1513,11 @@ pub async fn duo_entry_disarm() { ENTRY.disarm(); }
 pub fn duo_entry_show(app: AppHandle, g: u64) {
     if !enabled() { return; }
     std::thread::spawn(move || {
-        let done = ENTRY.guarded(g, false, || match app.get_webview_window(BOX_LABEL) {
+        let done = ENTRY.guarded(g, false, || with_box(&app, |w| match w {
             // also for a box still on the screen as the faded log or in a close's fade: a new entry's showing has to be known to the close
             Some(win) => { fade_reset(); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) || !BOX_ENGAGED.load(Ordering::SeqCst) { show_ambient(&app, &win); } else { keep_box(&app); } }
             None => make_box(&app, false),
-        });
+        }));
         if !done { log(&app, &format!("entry g={g}: the box is not shown, the entry ended")); }
     });
 }
@@ -1548,10 +1551,10 @@ pub fn chatbox_open(app: &AppHandle) {
     open_box_now(app);
 }
 fn open_box_now(app: &AppHandle) {
-    match app.get_webview_window(BOX_LABEL) {
+    with_box(app, |w| match w {
         Some(win) => { if !(win.is_visible().unwrap_or(false) && BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(&win)) { show_box(app, &win); } else { keep_box(app); } }
         None => make_box(app, true),
-    }
+    });
 }
 
 /// Show the box, or hide it if it is showing. The window is made the first time and kept after that.
@@ -1610,7 +1613,7 @@ pub fn duo_press(app: AppHandle, press: String, settled: Option<bool>) {
 /// the keyboard, unless a click on the tray has just taken the keyboard away from it; hidden, shown. `tray`: during a visit a tray click hides the box in any mode
 /// and the visit ends (ADR-0184 decision 3, once switched on); the shortcut never hides it (ADR-0159 point 3) and is T3b's.
 fn box_toggle(app: &AppHandle, tray: bool) {
-    let win = app.get_webview_window(BOX_LABEL);
+    with_box(app, |win| {
     let (visible, kb) = win.as_ref().map(|w| (w.is_visible().unwrap_or(false), BOX_ENGAGED.load(Ordering::SeqCst) && has_keyboard(w))).unwrap_or((false, false));
     let blurred = now_ms().saturating_sub(BOX_BLUR_HID_AT.load(Ordering::SeqCst)) <= BLUR_TOGGLE_MS;
     let act = crate::fade::tray_act(win.is_some(), visible, kb, blurred, tray && visit_open(app), crate::fade::TRAY_HIDES_IN_VISIT);
@@ -1620,6 +1623,7 @@ fn box_toggle(app: &AppHandle, tray: bool) {
         (crate::fade::TrayAct::Show, None) => make_box(app, true),
         _ => {}
     }
+    });
 }
 
 /// The pointer rests on the reading log: the same window starts to take clicks and keys (the scroll, the field) without taking the keyboard from the program
@@ -1661,10 +1665,22 @@ fn spawn_hover(app: AppHandle) {
     std::thread::spawn(move || {
         let (mut inside_since, mut outside_since): (Option<u64>, Option<u64>) = (None, None);
         let mut ticks = 0u32;
+        let (mut hidden, mut kept): (Option<(u64, u64)>, &str) = (None, "");
         loop {
             std::thread::sleep(Duration::from_millis(100));
-            let Some(win) = app.get_webview_window(BOX_LABEL) else { continue };
-            if !win.is_visible().unwrap_or(false) { inside_since = None; outside_since = None; fade_reset(); WAS_WHOLE.store(true, Ordering::SeqCst); continue; }
+            let Some(win) = app.get_webview_window(BOX_LABEL) else { hidden = None; continue };
+            if !win.is_visible().unwrap_or(false) {
+                inside_since = None; outside_since = None; fade_reset(); WAS_WHOLE.store(true, Ordering::SeqCst);
+                // ADR-0203: hidden since when, and since which showing or close
+                let (seen, now) = (BOX_COMPOSITION.lock().unwrap().generation, now_ms());
+                let since = match hidden { Some((g, at)) if g == seen => at, _ => { hidden = Some((seen, now)); kept = ""; now } };
+                if chat_member() && now.saturating_sub(since) >= crate::boxlife::IDLE_MS {
+                    drop(win);
+                    if let Err(why) = destroy_idle_box(&app, seen, now.saturating_sub(since)) { if why != kept { kept = why; log(&app, &format!("box kept: {why}")); } }
+                }
+                continue;
+            }
+            hidden = None;
             ticks = ticks.wrapping_add(1);
             if ticks % 10 == 0 { box_replace(&app, &win); }
             let Some((inside, (px, py), pos, size)) = pointer_on_box(&app, &win) else { continue };
@@ -1828,6 +1844,99 @@ impl BoxComposition {
 
 #[derive(Debug, PartialEq, Eq)]
 enum CompositionEnd { Idle, Settled, Close(u64, u64) }
+
+/// ADR-0203: the closed box's destroy timer among everything else that happens to the box, in every order of up to six events, with the real composition state.
+#[cfg(test)]
+mod box_destroy_order_tests {
+    use super::{BoxComposition, CompositionEnd};
+    use crate::boxlife::{may_destroy, BoxState, IDLE_MS};
+
+    #[derive(Clone, Copy, Default)]
+    struct World {
+        comp: BoxComposition,
+        window: bool,
+        visible: bool,
+        session: bool,
+        paws: bool,
+        entry: bool,
+        draft: bool,
+        hidden_ms: u64,
+        seen: u64, // the generation the hidden time was counted from
+        closed_by_person: bool,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Ev { Open, Close, Invite, Commit, Leave, Type, Clear, Compose, ComposeEnd, Lost, Wait }
+    const ALL: [Ev; 11] = [Ev::Open, Ev::Close, Ev::Invite, Ev::Commit, Ev::Leave, Ev::Type, Ev::Clear, Ev::Compose, Ev::ComposeEnd, Ev::Lost, Ev::Wait];
+
+    fn show(w: &mut World) {
+        w.window = true;
+        w.comp.show(0);
+        w.visible = true;
+        w.session = true;
+        w.closed_by_person = false;
+        w.hidden_ms = 0;
+    }
+
+    fn step(w: &mut World, e: Ev, path: &[Ev], destroyed: &mut u64) {
+        match e {
+            Ev::Open => show(w),
+            Ev::Invite => { show(w); w.paws = true; w.entry = true; }
+            Ev::Commit => w.entry = false,
+            Ev::Leave => w.paws = false,
+            Ev::Close if w.window => {
+                let (_, deferred) = w.comp.close(0, true);
+                (w.session, w.paws, w.entry, w.closed_by_person) = (false, false, false, true);
+                if !deferred { w.visible = false; }
+            }
+            Ev::Type if w.visible => w.draft = true,
+            Ev::Clear if w.visible => w.draft = false,
+            Ev::Compose if w.visible => { w.comp.begin(); }
+            Ev::ComposeEnd => if let CompositionEnd::Close(..) = w.comp.on_blur() { w.visible = false; },
+            Ev::Lost if w.window => {
+                w.comp.lose();
+                (w.window, w.visible, w.session, w.paws, w.entry, w.draft) = (false, false, false, false, false, false);
+            }
+            Ev::Wait if w.window && !w.visible => {
+                if w.seen != w.comp.generation { w.seen = w.comp.generation; w.hidden_ms = 0; }
+                w.hidden_ms += IDLE_MS;
+                let composing = w.comp.active || w.comp.pending_hide.is_some();
+                let ok = may_destroy(BoxState {
+                    chat_member: true, visible: w.visible, hidden_ms: w.hidden_ms, session_open: w.session, paws_in: w.paws, entry: w.entry,
+                    composing, draft_empty: !w.draft, page_busy: false,
+                }).is_ok();
+                if ok {
+                    assert!(w.closed_by_person && !w.draft && !composing && !w.session && !w.paws && !w.entry, "destroyed too soon after {path:?}");
+                    w.comp.lose();
+                    w.window = false;
+                    *destroyed += 1;
+                } else {
+                    // nothing speaks for keeping a box the person closed with nothing in it: it must go
+                    assert!(!(w.closed_by_person && !w.draft && !composing && !w.session), "kept without a reason after {path:?}");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn walk(w: World, path: &mut Vec<Ev>, depth: usize, destroyed: &mut u64) {
+        if depth == 0 { return; }
+        for e in ALL {
+            path.push(e);
+            let mut next = w;
+            step(&mut next, e, path, destroyed);
+            walk(next, path, depth - 1, destroyed);
+            path.pop();
+        }
+    }
+
+    #[test]
+    fn a_closed_box_is_destroyed_only_with_nothing_to_lose_in_any_order() {
+        let mut destroyed = 0;
+        walk(World::default(), &mut Vec::new(), 6, &mut destroyed);
+        assert!(destroyed > 1000, "the orders reach the destroy: {destroyed}");
+    }
+}
 
 #[cfg(test)]
 mod box_composition_tests {
@@ -2215,7 +2324,50 @@ fn leave_engaged(app: &AppHandle, win: &tauri::WebviewWindow) {
     show_ambient(app, win);
 }
 
-/// Make the window of the box (hidden), set its blur rule, and show it (`engaged`: for the person to write in; else as the ambient log). Called when it does not exist yet.
+/// ADR-0203: every showing or building of the box goes through this lock, and so does the idle destroy, so that a showing never lands on a window that is on its
+/// way out: it waits for the destroy and then builds. Never taken on the main thread (the destroy waits for the event loop).
+static BOX_LOCK: Mutex<()> = Mutex::new(());
+fn with_box<R>(app: &AppHandle, f: impl FnOnce(Option<tauri::WebviewWindow>) -> R) -> R {
+    let _l = BOX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    f(app.get_webview_window(BOX_LABEL))
+}
+/// Which window of the box this is (each build takes the next number), and the one the program itself destroyed: its end is not a loss.
+static BOX_SERIAL: AtomicU64 = AtomicU64::new(0);
+static BOX_RETIRED: AtomicU64 = AtomicU64::new(0);
+/// The pet page's report: it has something for the box (an entry, a queued message, a returned text not acknowledged).
+static BOX_PAGE_BUSY: AtomicBool = AtomicBool::new(false);
+#[tauri::command]
+pub fn chatbox_keep(busy: bool) { BOX_PAGE_BUSY.store(busy, Ordering::SeqCst); }
+
+/// ADR-0203: the box has been hidden for `hidden_ms` with nothing showing it since generation `seen`: destroy its window if nothing speaks for keeping it. The
+/// conditions are read here, under the lock, at the moment of the destroy. Returns the reason when it is kept.
+fn destroy_idle_box(app: &AppHandle, seen: u64, hidden_ms: u64) -> Result<(), &'static str> {
+    with_box(app, |win| {
+        let Some(win) = win else { return Ok(()) };
+        let composing = { let c = BOX_COMPOSITION.lock().unwrap(); if c.generation != seen { return Err("shown or closed since"); } c.active || c.pending_hide.is_some() };
+        crate::boxlife::may_destroy(crate::boxlife::BoxState {
+            chat_member: chat_member(),
+            visible: win.is_visible().unwrap_or(true),
+            hidden_ms,
+            session_open: BOX_OPEN.load(Ordering::SeqCst),
+            paws_in: paws_in(app),
+            entry: ENTRY.current() != 0,
+            composing,
+            draft_empty: BOX_DRAFT_EMPTY.load(Ordering::SeqCst),
+            page_busy: BOX_PAGE_BUSY.load(Ordering::SeqCst),
+        })?;
+        BOX_RETIRED.store(BOX_SERIAL.load(Ordering::SeqCst), Ordering::SeqCst);
+        if win.destroy().is_err() { BOX_RETIRED.store(0, Ordering::SeqCst); return Err("the destroy was refused"); }
+        drop(win);
+        let end = Instant::now() + Duration::from_secs(5);
+        while app.get_webview_window(BOX_LABEL).is_some() && Instant::now() < end { std::thread::sleep(Duration::from_millis(20)); }
+        log(app, if app.get_webview_window(BOX_LABEL).is_none() { "box destroyed after 45 s hidden" } else { "box destroy sent, the window is still recorded" });
+        Ok(())
+    })
+}
+
+/// Make the window of the box (hidden), set its blur rule, and show it (`engaged`: for the person to write in; else as the ambient log). Called when it does not
+/// exist yet, under the box's lock: this is the one place that builds it.
 fn make_box(app: &AppHandle, engaged: bool) {
     let built = WebviewWindowBuilder::new(app, BOX_LABEL, WebviewUrl::App("chatbox".into()))
         .title("Streakboom chat")
@@ -2226,11 +2378,20 @@ fn make_box(app: &AppHandle, engaged: bool) {
         .additional_browser_args(BROWSER_ARGS)
         .build();
     let Ok(win) = built else { return };
+    let serial = BOX_SERIAL.fetch_add(1, Ordering::SeqCst) + 1;
+    log(app, "box built");
     static WATCHER: std::sync::Once = std::sync::Once::new();
     WATCHER.call_once(|| spawn_hover(app.clone()));
     let app2 = app.clone();
     win.on_window_event(move |e| {
         if let tauri::WindowEvent::Destroyed = e {
+            // ADR-0203: the program's own idle destroy of a closed box is not a loss: the page only forgets the page that is gone
+            if BOX_RETIRED.load(Ordering::SeqCst) == serial {
+                fade_reset();
+                BOX_ENGAGED.store(false, Ordering::SeqCst);
+                let _ = app2.emit_to("main", "chatbox-retired", ());
+                return;
+            }
             let _ = app2.emit_to("main", "chatbox-lost", ());
             box_lost(&app2);
             return;
@@ -2262,11 +2423,10 @@ pub fn duo_open_box(app: AppHandle, pet: String) {
     *BOX_PREFILL.lock().unwrap() = Some(pet);
     std::thread::spawn(move || {
         dismiss_tray_flyout();
-        if let Some(win) = app.get_webview_window(BOX_LABEL) {
-            show_box(&app, &win); // also when it is showing: it takes the keyboard and the page reads the pet
-        } else {
-            make_box(&app, true);
-        }
+        with_box(&app, |w| match w {
+            Some(win) => show_box(&app, &win), // also when it is showing: it takes the keyboard and the page reads the pet
+            None => make_box(&app, true),
+        });
     });
 }
 
@@ -2276,10 +2436,10 @@ pub fn duo_box_ambient(app: AppHandle) {
     // on a thread of its own: making a window from a synchronous command takes the main thread that has to run it, and the program hangs (found when a message
     // arrived before the box had ever been made: nothing answered any more)
     std::thread::spawn(move || {
-        match app.get_webview_window(BOX_LABEL) {
+        with_box(&app, |w| match w {
             Some(win) => { fade_reset(); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) { show_ambient(&app, &win); } } // a new message: the box matters again
             None => make_box(&app, false),
-        }
+        });
     });
 }
 
