@@ -35,6 +35,7 @@ $repo = Split-Path -Parent (Split-Path -Parent $here)
 . (Join-Path $here "live-lock.ps1")
 if (-not $LockFile) { $LockFile = $script:LiveLockDefault }
 if (-not $FakeProgram) { $FakeProgram = Join-Path $here "t3b1-fakeprogram.ps1" }
+$fakeTakesBoxSec = $Dry -and (Test-Path $FakeProgram) -and ((Get-Content -Raw $FakeProgram) -match '\[double\]\$BoxSec') # read once; an older stand-in is started as before
 if ($Dry) {
   $full = [System.IO.Path]::GetFullPath($Data).TrimEnd('\')
   if ((Split-Path $full -Leaf) -like "com.streakboom*") { throw "a dry run needs a scratch -Data folder, never an app's data folder" }
@@ -204,6 +205,8 @@ try {
       try {
         if ($Dry) {
           $fa = if ($Fault -ne "none") { " -Fault $Fault" } else { "" }
+          # ADR-0203: a stand-in that takes -BoxSec (C2's, 2f88ab5 on) destroys the closed box after 45 s scaled like every other wait, so it falls in the 5a to 5b gap
+          if ($fakeTakesBoxSec) { $fa += " -BoxSec " + (45 * $TimeScale).ToString([System.Globalization.CultureInfo]::InvariantCulture) }
           $rootPid = Start-InPerfJob -Job $job -Exe (Get-Command powershell.exe).Source -Arguments "-NoProfile -STA -ExecutionPolicy Bypass -File `"$FakeProgram`" -Data `"$Data`"$fa"
         } else { $rootPid = Start-InPerfJob -Job $job -Exe $exeOf }
         Add-Event $launch "launched" "pid=$rootPid block=$($b.name) build=$(& $hash $exeOf)"
