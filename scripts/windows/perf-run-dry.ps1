@@ -31,7 +31,8 @@ $small = @("$sc\baseline-solo.json=1", "$sc\t5-duo.json=1")
 # 1. a full pass: every phase sampled, every Paws move seen in the fake program's log, the data restored by hash, the lock released, the summaries written
 $f = Fresh "pass"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
 $plan = if ($Full) { @("$sc\baseline-solo.json=3", "$sc\t5-duo.json=3", "$sc\baseline-solo.json=3") } else { $small }
-$t0 = Get-Date; $r = Invoke-Run $f $lease $plan; $took = ((Get-Date) - $t0).TotalSeconds
+$pe = Join-Path $f.dir "power-events.csv"; Set-Content $pe "t_ms,provider,id,detail" -Encoding ascii # the System log of the session, as read: no event
+$t0 = Get-Date; $r = Invoke-Run $f $lease $plan @("-DryPowerEvents", $pe); $took = ((Get-Date) - $t0).TotalSeconds
 Check ($r.code -eq 0) "pass: exit 0 ($($r.code)) in $([int]$took) s at time scale $TimeScale"
 Check ((Hashes $f.data) -eq $h0) "pass: the data folder is back, every hash the same (the fake program's log and command files are gone)"
 Check (-not (Test-Path $f.lock)) "pass: the lease is released after the restore"
@@ -190,7 +191,7 @@ $ex = Join-Path $f.dir "expired.lock"; $id = [guid]::NewGuid().ToString(); $n = 
 $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $id -Exe "C:\dry\streakboom.exe" -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $ex -Dry -TimeScale $TimeScale -DryPower $pf -AllowBattery 2>&1 }
 Check ($r -match "expired" -and $r -notmatch "on battery power" -and -not (Test-Path $f.root)) "with -AllowBattery a start on battery passes the power check (and is stopped here by an expired lease)"
 $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock -DryPower $pf 2>&1 }
-Check ($r -match "-DryPower is for dry runs only" -and -not (Test-Path $f.root)) "refused: -DryPower in a live run"
+Check ($r -match "-DryPower and -DryPowerEvents are for dry runs only" -and -not (Test-Path $f.root)) "refused: -DryPower in a live run"
 $psm = Import-Csv (Join-Path (Join-Path $Scratch "pass") "run\samples.csv")
 $pm = Get-Content -Raw (Join-Path (Join-Path $Scratch "pass") "run\meta.json") | ConvertFrom-Json
 Check (@($psm | Where-Object { $_.power -ne "AC" -or $_.plan -ne "dry" }).Count -eq 0 -and $pm.power -eq "AC" -and $pm.powerPlan -eq "dry") "pass: every sample and meta.json carry the power (AC) and the plan"
@@ -200,7 +201,8 @@ $pf = Join-Path $f.dir "power.txt"; Set-Content $pf "battery|g1" -Encoding ascii
 $smpPath = Join-Path $f.root "samples.csv"
 $watch = "`$e = (Get-Date).AddMinutes(10); while ((Get-Date) -lt `$e) { if ((Test-Path '$smpPath') -and (Select-String -Path '$smpPath' -Pattern ',2,1,' -Quiet)) { Set-Content '$pf' 'AC|g1' -Encoding ascii; break }; Start-Sleep -Milliseconds 30 }"
 $wp = Start-Process powershell -ArgumentList @("-NoProfile", "-Command", $watch) -WindowStyle Hidden -PassThru
-$r = Invoke-Run $f $lease @("$sc\baseline-solo.json=1") @("-DryPower", $pf, "-AllowBattery")
+$cpe = Join-Path $f.dir "power-events.csv"; Set-Content $cpe "t_ms,provider,id,detail`r`n1798000000000,Microsoft-Windows-Kernel-Power,105,AcOnline=true" -Encoding ascii # the change, as the log would hold it
+$r = Invoke-Run $f $lease @("$sc\baseline-solo.json=1") @("-DryPower", $pf, "-AllowBattery", "-DryPowerEvents", $cpe)
 if (-not $wp.HasExited) { Stop-Process -Id $wp.Id -Force } # only the watcher this suite started
 $cm = Get-Content -Raw (Join-Path $f.root "meta.json") | ConvertFrom-Json
 $civ = if (Test-Path (Join-Path $f.root "intervals.csv")) { @(Import-Csv (Join-Path $f.root "intervals.csv")) } else { @() }
@@ -208,9 +210,21 @@ $cph = if (Test-Path (Join-Path $f.root "phases.csv")) { @(Import-Csv (Join-Path
 $csm = @(Import-Csv $smpPath | Select-Object -ExpandProperty power -Unique)
 Check ($r.code -eq 0 -and $cm.power -eq "battery" -and $cm.allowBattery -and (Hashes $f.data) -eq $h0) "power change: the run started on battery with -AllowBattery, exit 0 ($($r.code)), the data restored"
 Check ($csm -contains "battery" -and $csm -contains "AC") "power change: the samples record both sources ($($csm -join ', '))"
-Check (@($civ | Where-Object { $_.power -eq "mixed" -and $_.valid -ne "false" }).Count -eq 0 -and @($civ | Where-Object { $_.power -eq "mixed" -and $_.note -match "power source or plan changed" }).Count -eq @($civ | Where-Object { $_.power -eq "mixed" }).Count) "power change: an interval with the change inside is invalid ($(@($civ | Where-Object { $_.power -eq 'mixed' }).Count) such)"
+# Codex on #9 (00146c3): the check must not pass with no mixed row unnoticed. The watcher switches inside interval 2 (after its sample 1); should the switch
+# land between two intervals instead, the check says so: a boundary change, caught by the samples on both sides and by the log, not an in-interval one
+$mixedN = @($civ | Where-Object { $_.power -eq "mixed" }).Count
+$cse = @(if (Test-Path (Join-Path $f.root "session-power.csv")) { Import-Csv (Join-Path $f.root "session-power.csv") })
+if ($mixedN -ge 1) { Check (@($civ | Where-Object { $_.power -eq "mixed" -and ($_.valid -ne "false" -or $_.note -notmatch "power source or plan changed") }).Count -eq 0) "power change: the change fell inside an interval ($mixedN mixed row(s)), and that interval is invalid" }
+else { Check ($csm -contains "battery" -and $csm -contains "AC") "power change: the change fell between two intervals (no mixed row): recorded as a boundary change, seen in the samples on both sides" }
+Check ($cse.Count -eq 1 -and $cse[0].verdict -eq "not continuous AC" -and $cse[0].reasons -match "samples on" -and $cse[0].reasons -match "launch b1\.1 started on battery" -and $cse[0].reasons -match "105 AcOnline=true") "power change: the session is not continuous AC, by the samples, the launch check and the log ($(if ($cse.Count) { $cse[0].reasons }))"
 $rowsOf = @($cph | Where-Object { $_.phase -eq "b1/0_baseline_idle" })
 Check (@($rowsOf | Where-Object { $_.power -eq "battery" }).Count -eq 1 -and @($rowsOf | Where-Object { $_.power -eq "AC" }).Count -eq 1 -and @($rowsOf | Select-Object -ExpandProperty power -Unique).Count -eq $rowsOf.Count) "power change: phases.csv gives the phase one row per power state, never pooled ($(($rowsOf | ForEach-Object { $_.power + ':' + $_.intervals }) -join ', '))"
+# Codex on #9 (00146c3): the session as a whole. The pass run: AC in every sample, at every launch, and no power event in the log read at the end
+$pRun = Join-Path (Join-Path $Scratch "pass") "run"
+$pse = @(if (Test-Path (Join-Path $pRun "session-power.csv")) { Import-Csv (Join-Path $pRun "session-power.csv") })
+$pev = @(if (Test-Path (Join-Path $pRun "events.csv")) { Import-Csv (Join-Path $pRun "events.csv") })
+$plj = if (Test-Path (Join-Path $pRun "power-log.json")) { Get-Content -Raw (Join-Path $pRun "power-log.json") | ConvertFrom-Json } else { $null }
+Check ($pse.Count -eq 1 -and $pse[0].verdict -eq "continuous AC" -and $plj.status -eq "read" -and @($pev | Where-Object { $_.kind -eq "power" }).Count -eq @($pev | Where-Object { $_.kind -eq "launched" }).Count -and @($pev | Where-Object { $_.kind -eq "power" -and $_.cmd -ne "AC|dry" }).Count -eq 0) "pass: the power is checked at each launch and the session is continuous AC ($(if ($pse.Count) { $pse[0].verdict + '; ' + $pse[0].reasons }))"
 $pr = if (Test-Path (Join-Path (Join-Path $Scratch "pass") "run\runner.txt")) { Get-Content (Join-Path (Join-Path $Scratch "pass") "run\runner.txt") -Raw } else { "" }
 Check ($pr -match "provider: 0 attempts admitted past the guard, \d+ refused") "pass: runner.txt states the provider count"
 ""

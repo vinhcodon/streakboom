@@ -1,7 +1,7 @@
 // node --test "scripts/perf/*.test.mjs"   (CI runs it). Made-up samples only; see summarise.mjs for the method.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { KINDS, windowOf, cardSpans, groupIntervals, latency, launchTotals, markCards, markDestroy, markRemarks, markReplies, markTalk, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
+import { KINDS, windowOf, cardSpans, groupIntervals, latency, launchTotals, markCards, markDestroy, markRemarks, markReplies, markTalk, parseCsv, sessionPower, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
 
 const MB = 1048576;
 /** Builds raw rows: procs is { "pid@start": [cpu_s at each sample] } (null where the process is absent). */
@@ -265,7 +265,44 @@ test("power: an interval records its source and plan; a change inside it makes i
   const plan = summariseInterval(groupIntervals(rows({ procs: p, power: [["AC", "g1"], ["AC", "g2"], ["AC", "g2"], ["AC", "g2"]] }))[0]);
   assert.deepEqual([plan.power, plan.power_plan, plan.valid], ["AC", "mixed", false]);
   const old = summariseInterval(groupIntervals(rows({ procs: p }))[0]);
-  assert.deepEqual([old.power, old.power_plan, old.valid], ["", "", true], "samples without the columns (before this change) stay valid, with an empty power");
+  assert.deepEqual([old.power, old.power_plan, old.valid], ["unverified", "unverified", true], "samples without the columns (before this change) stay readable and valid, their power unverified (Codex on #9)");
+});
+
+test("power: a source or plan that could not be read leaves the interval out of the controlled comparison, its raw figures kept (Codex on #9, 00146c3)", () => {
+  const p = { "10@1": [0, 1, 2, 3] };
+  const iv = (power) => summariseInterval(groupIntervals(rows({ procs: p, power }))[0]);
+  const srcAll = iv([["unknown", "g1"], ["unknown", "g1"], ["unknown", "g1"], ["unknown", "g1"]]);
+  assert.deepEqual([srcAll.power, srcAll.valid], ["unknown", false], "every source sample unknown");
+  assert.match(srcAll.note, /power source was unknown in 4 of 4 samples: not usable for a controlled comparison/);
+  assert.equal(typeof srcAll.cpu_lastseen_pct, "number", "the figures are still computed");
+  const planAll = iv([["AC", "unknown"], ["AC", "unknown"], ["AC", "unknown"], ["AC", "unknown"]]);
+  assert.deepEqual([planAll.power, planAll.power_plan, planAll.valid], ["AC", "unknown", false], "every plan sample unknown on AC");
+  assert.match(planAll.note, /power plan was unknown in 4 of 4 samples/);
+  const some = iv([["AC", "g1"], ["unknown", "g1"], ["AC", "g1"], ["AC", "g1"]]);
+  assert.equal(some.valid, false, "some samples unknown");
+  assert.match(some.note, /power source was unknown in 1 of 4 samples/, "the unknown reason is given before the mixed one");
+});
+
+test("power: the session is continuous AC only when every sample, every launch check and the System log agree (Codex on #9, 00146c3)", () => {
+  const smp = (src, plan = "g1") => ({ power: src, plan });
+  const ev = (launch, v) => ({ launch, kind: "power", cmd: v });
+  const read = { status: "read" };
+  const ok = sessionPower([smp("AC"), smp("AC")], [ev("b1.1", "AC|g1"), ev("b2.1", "AC|g1")], read, []);
+  assert.equal(ok.verdict, "continuous AC");
+  assert.equal(ok.reasons, "");
+  const logged = sessionPower([smp("AC")], [ev("b1.1", "AC|g1")], read, [{ t_ms: "5", provider: "Microsoft-Windows-Kernel-Power", id: "105", detail: "AcOnline=false" }]);
+  assert.equal(logged.verdict, "not continuous AC", "a change between samples is caught by the log");
+  assert.match(logged.reasons, /1 power event\(s\) in the System log: 5 Microsoft-Windows-Kernel-Power 105 AcOnline=false/);
+  assert.equal(sessionPower([smp("AC")], [ev("b1.1", "battery|g1")], read, []).verdict, "not continuous AC", "a launch started on battery");
+  assert.equal(sessionPower([smp("AC"), smp("battery")], [ev("b1.1", "AC|g1")], read, []).verdict, "not continuous AC");
+  assert.equal(sessionPower([smp("AC", "g1"), smp("AC", "g2")], [ev("b1.1", "AC|g1")], read, []).verdict, "not continuous AC", "the plan changed");
+  const unread = sessionPower([smp("AC")], [ev("b1.1", "AC|g1")], { status: "unreadable", reason: "access denied" }, []);
+  assert.deepEqual([unread.verdict, unread.reasons], ["unverified", "the System log could not be read: access denied"]);
+  assert.equal(sessionPower([smp("AC")], [ev("b1.1", "AC|g1")], null, []).verdict, "unverified", "no power-log.json");
+  assert.equal(sessionPower([smp("AC")], [ev("b1.1", "AC|g1")], { status: "dry" }, []).verdict, "unverified", "a dry run without an events file");
+  assert.equal(sessionPower([smp("AC")], [], read, []).verdict, "unverified", "no launch check recorded");
+  assert.equal(sessionPower([smp("unknown")], [ev("b1.1", "AC|g1")], read, []).verdict, "unverified", "an unknown sample");
+  assert.equal(sessionPower([{}], [ev("b1.1", "AC|g1")], read, []).verdict, "unverified", "an older run without the columns");
 });
 
 test("power: phases.csv never pools intervals of different power; each state, and the changed intervals, get their own row", () => {

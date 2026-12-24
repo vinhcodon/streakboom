@@ -29,7 +29,7 @@ param([Parameter(Mandatory = $true)][string]$Lease, [Parameter(Mandatory = $true
       [Parameter(Mandatory = $true)][string[]]$Plan, [string]$BaselineExe = "",
       [string]$Data = "$env:APPDATA\com.streakboom.duospike", [string]$LockFile = "", [string]$ProcessFilter = "streakboom*",
       [switch]$Dry, [double]$TimeScale = 1, [string]$FakeProgram = "", [string]$Fault = "none",
-      [switch]$AllowBattery, [string]$DryPower = "")
+      [switch]$AllowBattery, [string]$DryPower = "", [string]$DryPowerEvents = "")
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent (Split-Path -Parent $here)
@@ -43,7 +43,7 @@ if ($Dry) {
   if ($LockFile -eq $script:LiveLockDefault) { throw "a dry run needs a scratch -LockFile, never the live lock" }
 } else {
   if ($TimeScale -ne 1) { throw "-TimeScale is for dry runs only" }
-  if ($DryPower) { throw "-DryPower is for dry runs only" }
+  if ($DryPower -or $DryPowerEvents) { throw "-DryPower and -DryPowerEvents are for dry runs only" }
   # live: only the one shared lock of ADR-0190 (Codex on #9), checked before anything else
   if ([System.IO.Path]::GetFullPath($LockFile) -ne [System.IO.Path]::GetFullPath($script:LiveLockDefault)) { throw "a live run uses only the live lock $script:LiveLockDefault, not $LockFile. Refused, nothing was written" }
 }
@@ -110,6 +110,7 @@ function Void([string]$why) { throw "VOID: $why" }
 $samplesCsv = Join-Path $Root "samples.csv"; $eventsCsv = Join-Path $Root "events.csv"
 "launch,phase,interval,sample,t_ms,pid,start,name,cpu_s,private_b,ws_b,job_cpu_s,in_job,sys_busy_s,power,plan,kind,ppid" | Set-Content -Encoding ascii $samplesCsv
 "launch,kind,cmd,t_ms" | Set-Content -Encoding ascii $eventsCsv
+$sessionFrom = Get-Date # the System log's power events are read from here to the end, once (Codex on #9)
 function Add-Event($launch, $kind, $cmd) { $c = '"' + ($cmd -replace '"', '""') + '"'; "$launch,$kind,$c,$(NowMs)" | Add-Content -Encoding utf8 $eventsCsv }
 [ordered]@{ segment = $pl.segment; blocks = @($pl.blocks | ForEach-Object { [ordered]@{ file = $_.file; name = $_.name; launches = $_.launches; env = $_.env } }); exe = $Exe; baselineExe = $BaselineExe
   logicalCores = [Environment]::ProcessorCount; sampleSec = 1; power = $powerAtStart.source; powerPlan = $powerAtStart.plan; allowBattery = [bool]$AllowBattery; os = [Environment]::OSVersion.VersionString; started = (Get-Date).ToUniversalTime().ToString("o")
@@ -215,6 +216,7 @@ try {
           if ($fakeTakesBoxSec) { $fa += " -BoxSec " + (45 * $TimeScale).ToString([System.Globalization.CultureInfo]::InvariantCulture) }
           $rootPid = Start-InPerfJob -Job $job -Exe (Get-Command powershell.exe).Source -Arguments "-NoProfile -STA -ExecutionPolicy Bypass -File `"$FakeProgram`" -Data `"$Data`"$fa"
         } else { $rootPid = Start-InPerfJob -Job $job -Exe $exeOf }
+        $pwL = Get-PowerNow $DryPower -Dry:$Dry; Add-Event $launch "power" "$($pwL.source)|$($pwL.plan)" # the power at each launch (Codex on #9)
         Add-Event $launch "launched" "pid=$rootPid block=$($b.name) build=$(& $hash $exeOf)"
         Start-Sleep -Milliseconds ([int]($b.warmupSec * 1000 * $TimeScale))
         # the build must log its cards (C1 2026-12-24: an interval with a card open is invalid), so its own start line is required in the warm-up
@@ -269,7 +271,10 @@ if (-not $released) { throw "the lock was not released (the lease changed or the
 $use = Get-ProviderUse @(Get-Content (Join-Path $Root "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue)
 Add-Content (Join-Path $Root "runner.txt") ("provider: {0} attempts admitted past the guard, {1} refused by the test build's guard" -f $use.admitted, $use.refused)
 if ($use.admitted -gt 0) { Write-Warning "a provider request was let through the guard during the run ($($use.admitted) in duo-log.txt): the run fails; report it to the coordinator"; $code = 3 }
+Add-Content (Join-Path $Root "runner.txt") (Write-PowerLog $Root $sessionFrom (Get-Date) -Dry:$Dry -DryPowerEvents $DryPowerEvents)
 & node (Join-Path $repo "scripts\perf\summarise.mjs") $Root
+$sp = Join-Path $Root "session-power.csv"
+if (Test-Path $sp) { $v = @(Import-Csv $sp)[0]; Add-Content (Join-Path $Root "runner.txt") ("power of the session: {0}{1}" -f $v.verdict, $(if ($v.reasons) { " - " + $v.reasons } else { "" })) }
 if ($LASTEXITCODE -ne 0) { Write-Warning "the summary failed: the raw files are in $Root (run node scripts\perf\summarise.mjs on them)"; if ($code -eq 0) { $code = 3 } }
 "done" | Set-Content (Join-Path $Root "done.txt")
 exit $code

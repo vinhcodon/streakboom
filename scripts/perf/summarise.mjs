@@ -74,6 +74,10 @@ export function summariseInterval(iv, { cores = 1, periodS = 1 } = {}) {
   // the power with every sample (C1 on #9): one source and one plan for the whole interval, or "mixed", which makes the interval invalid
   const one = (vals) => { const u = [...new Set(vals)]; return u.length === 1 ? u[0] : "mixed"; };
   out.power = one(s.map((x) => x.power ?? "")); out.power_plan = one(s.map((x) => x.plan ?? ""));
+  // Codex on #9 (00146c3): an older samples.csv has no power columns: readable, its power is "unverified", nothing else changes
+  if (out.power === "" && out.power_plan === "") { out.power = "unverified"; out.power_plan = "unverified"; }
+  // a source or plan that could not be read in any sample leaves the interval out of the controlled comparison; its raw rows stay
+  const srcUnknown = s.filter((x) => x.power === "unknown").length, planUnknown = s.filter((x) => x.plan === "unknown").length;
   if (s.length < 2) return { ...out, valid: false, note: "fewer than two samples" };
   const first = s[0], last = s[s.length - 1];
   const wallS = (last.t - first.t) / 1000;
@@ -135,8 +139,9 @@ export function summariseInterval(iv, { cores = 1, periodS = 1 } = {}) {
   Object.assign(out, kindMemory(s));
   const negative = stable < -1e-9 || lastSeen < -1e-9;
   const powerChanged = out.power === "mixed" || out.power_plan === "mixed";
-  out.valid = !negative && !powerChanged;
-  out.note = negative ? "negative CPU delta: a counter went backwards; interval rejected" : powerChanged ? "the power source or plan changed inside the interval; interval rejected" : out.churn ? "churn: the stable figure is not given" : "";
+  const unknownNote = [srcUnknown ? `the power source was unknown in ${srcUnknown} of ${s.length} samples` : "", planUnknown ? `the power plan was unknown in ${planUnknown} of ${s.length} samples` : ""].filter(Boolean).join("; ");
+  out.valid = !negative && !powerChanged && !unknownNote;
+  out.note = negative ? "negative CPU delta: a counter went backwards; interval rejected" : unknownNote ? `${unknownNote}: not usable for a controlled comparison, the raw rows are kept` : powerChanged ? "the power source or plan changed inside the interval; interval rejected" : out.churn ? "churn: the stable figure is not given" : "";
   return out;
 }
 
@@ -400,6 +405,36 @@ function mean(a) { return a.length ? sum(a) / a.length : NaN; }
 function median(a) { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
 function round(v, d) { if (!Number.isFinite(v)) return ""; const f = 10 ** d; return Math.round(v * f) / f; }
 
+/**
+ * Codex on #9 (00146c3): the power of the session as a whole. "continuous AC" only when every sample, every check at a launch and the System log's power
+ * events over the session (read once at its end by perf-run.ps1: Kernel-Power 105, 42, 107, 131, Power-Troubleshooter 1) agree; a definite change or a
+ * source other than AC is "not continuous AC"; anything that could not be read is "unverified". `powerLog`: { status: "read" | "unreadable" | "dry", reason }
+ * or null when the run wrote none; `powerEvents`: the rows of power-events.csv.
+ */
+export function sessionPower(sampleRows, events, powerLog, powerEvents = []) {
+  const not = [], unv = [];
+  const withCols = sampleRows.filter((r) => r.power !== undefined);
+  if (!sampleRows.length) unv.push("no samples");
+  else if (!withCols.length) unv.push("the samples have no power columns (an older run)");
+  const srcs = [...new Set(withCols.map((r) => r.power))], plans = new Set(withCols.map((r) => r.plan).filter((p) => p !== "unknown"));
+  if (srcs.some((x) => x !== "AC" && x !== "unknown")) not.push(`samples on ${srcs.join(", ")}`);
+  if (srcs.includes("unknown")) unv.push(`the source was unknown in ${withCols.filter((r) => r.power === "unknown").length} samples`);
+  if (withCols.some((r) => r.plan === "unknown")) unv.push(`the plan was unknown in ${withCols.filter((r) => r.plan === "unknown").length} samples`);
+  const checks = events.filter((e) => e.kind === "power").map((e) => { const [src, plan] = String(e.cmd).split("|"); return { launch: e.launch, src, plan }; });
+  if (!checks.length) unv.push("no power check at a launch was recorded");
+  for (const c of checks) {
+    if (c.src !== "AC" && c.src !== "unknown") not.push(`launch ${c.launch} started on ${c.src}`);
+    if (c.src === "unknown" || c.plan === "unknown") unv.push(`launch ${c.launch}: the power could not be read`);
+    if (c.plan && c.plan !== "unknown") plans.add(c.plan);
+  }
+  if (plans.size > 1) not.push(`the plan changed: ${[...plans].join(", ")}`);
+  if (!powerLog) unv.push("the run wrote no power-log.json");
+  else if (powerLog.status === "read") { if (powerEvents.length) not.push(`${powerEvents.length} power event(s) in the System log: ${powerEvents.map((e) => `${e.t_ms} ${e.provider} ${e.id}${e.detail ? ` ${e.detail}` : ""}`).join("; ")}`); }
+  else unv.push(powerLog.status === "dry" ? "a dry run without a power events file: the System log was not read" : `the System log could not be read: ${powerLog.reason ?? "no reason given"}`);
+  const verdict = not.length ? "not continuous AC" : unv.length ? "unverified" : "continuous AC";
+  return { verdict, sources: srcs.join(" "), plans: [...plans].join(" "), launch_checks: checks.map((c) => `${c.launch}:${c.src}`).join(" "), log: powerLog?.status ?? "none", log_events: powerLog?.status === "read" ? powerEvents.length : "", reasons: [...not, ...unv].join("; ") };
+}
+
 // CLI: node scripts/perf/summarise.mjs <run folder>  (reads samples.csv, events.csv, duo-log.txt, meta.json; writes intervals.csv, phases.csv, trend.csv, latency.csv, launches.csv, destroy.csv)
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = process.argv[2];
@@ -421,7 +456,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   writeFileSync(join(dir, "phases.csv"), toCsv(summarisePhases(intervals)));
   writeFileSync(join(dir, "phases-no-remark.csv"), toCsv(summarisePhases(intervals.filter((x) => !x.remark)))); // the same, without the intervals with a remark
   writeFileSync(join(dir, "trend.csv"), toCsv(trend(intervals)));
-  if (destroyRows && destroyRows.length) writeFileSync(join(dir, "destroy.csv"), toCsv(destroyRows)); // ADR-0203: whether 5b is after the destroy, per launch
+  if (destroyRows && destroyRows.length) writeFileSync(join(dir, "destroy.csv"), toCsv(destroyRows));
+  { // Codex on #9: the session's power as a whole, from the samples, the checks at each launch and the System log's power events
+    const powerLog = existsSync(join(dir, "power-log.json")) ? JSON.parse(read("power-log.json")) : null;
+    const powerEvents = existsSync(join(dir, "power-events.csv")) ? parseCsv(read("power-events.csv")) : [];
+    const ev = existsSync(join(dir, "events.csv")) ? parseCsv(read("events.csv")) : [];
+    writeFileSync(join(dir, "session-power.csv"), toCsv([sessionPower(parseCsv(read("samples.csv")), ev, powerLog, powerEvents)]));
+  } // ADR-0203: whether 5b is after the destroy, per launch
   if (existsSync(join(dir, "events.csv")) && existsSync(join(dir, "duo-log.txt"))) {
     writeFileSync(join(dir, "latency.csv"), toCsv(latency(parseCsv(read("events.csv"))))); // write to receipt only
     writeFileSync(join(dir, "launches.csv"), toCsv(launchTotals(intervals, parseCsv(read("events.csv")), read("duo-log.txt").split("\n"))));

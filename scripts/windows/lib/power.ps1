@@ -36,3 +36,31 @@ function Assert-PowerForStart($Power, [switch]$AllowBattery) {
   if ($Power.source -eq "battery" -and $AllowBattery) { return }
   throw "the machine is on $($Power.source) power: a run starts on AC only, or with -AllowBattery when battery is what is measured (C1 on #9). Refused, nothing was written and the lease was not used"
 }
+
+# Codex on #9 (00146c3): the System log's power events over the session (Kernel-Power 105 power source, 42 sleep, 107 resume, 131 firmware power state,
+# Power-Troubleshooter 1 woke), read once at the end, so a change and its recovery between two samples, or in a warm-up, is not missed. Read-only.
+function Get-PowerEvents([datetime]$From, [datetime]$To) {
+  $ids = @{ "Microsoft-Windows-Kernel-Power" = @(105, 42, 107, 131); "Microsoft-Windows-Power-Troubleshooter" = @(1) }
+  try { $all = @(Get-WinEvent -FilterHashtable @{ LogName = "System"; ProviderName = @($ids.Keys); StartTime = $From; EndTime = $To } -ErrorAction Stop) }
+  catch { if ($_.FullyQualifiedErrorId -match "NoMatchingEventsFound") { $all = @() } else { throw } }
+  @($all | Where-Object { $ids[$_.ProviderName] -contains $_.Id } | Sort-Object TimeCreated | ForEach-Object {
+    $d = ""
+    if ($_.Id -eq 105) { $ac = (([xml]$_.ToXml()).Event.EventData.Data | Where-Object { $_.Name -eq "AcOnline" }).'#text'; if ($ac) { $d = "AcOnline=$ac" } }
+    [pscustomobject]@{ t_ms = ([DateTimeOffset]$_.TimeCreated).ToUnixTimeMilliseconds(); provider = $_.ProviderName; id = $_.Id; detail = $d }
+  })
+}
+# Writes power-events.csv and power-log.json (status read, unreadable or dry) into the run folder and returns the line for runner.txt. A dry run reads a
+# file of events instead (-DryPowerEvents, the same columns), or none: then the status is "dry" and the session's power is unverified.
+function Write-PowerLog([string]$Root, [datetime]$From, [datetime]$To, [switch]$Dry, [string]$DryPowerEvents = "") {
+  $status = "read"; $reason = ""; $rows = @()
+  if ($Dry) {
+    if ($DryPowerEvents -and (Test-Path -LiteralPath $DryPowerEvents)) { $rows = @(Import-Csv -LiteralPath $DryPowerEvents) }
+    elseif ($DryPowerEvents) { $status = "unreadable"; $reason = "the dry events file $DryPowerEvents is missing" }
+    else { $status = "dry" }
+  } else { try { $rows = @(Get-PowerEvents $From $To) } catch { $status = "unreadable"; $reason = $_.Exception.Message } }
+  $csv = Join-Path $Root "power-events.csv"
+  "t_ms,provider,id,detail" | Set-Content -Encoding ascii $csv
+  foreach ($r in $rows) { "$($r.t_ms),$($r.provider),$($r.id),$($r.detail)" | Add-Content -Encoding ascii $csv }
+  [ordered]@{ status = $status; reason = $reason; from = $From.ToString("o"); to = $To.ToString("o"); events = $rows.Count } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $Root "power-log.json")
+  "power log: $status$(if ($reason) { " ($reason)" }), $($rows.Count) event(s) from $($From.ToString('HH:mm:ss')) to $($To.ToString('HH:mm:ss'))"
+}
