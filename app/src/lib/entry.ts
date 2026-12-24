@@ -455,7 +455,9 @@ export class BoxMirror {
     if (w.page !== null) {
       this.lost = { draft: w.draft, applied: w.applied };
       w.dead.add(w.page);
+      this.said.delete(w.page); // a dead page is never taken again, so a late word of it has nowhere to go
       Object.assign(w, { page, born, draft: "", applied: [], reported: false }); // a fence stays: the window agreed to may still be on its way out
+      this.heard(w);
       return "reload";
     }
     const before = this.windows.get(this.top);
@@ -464,9 +466,17 @@ export class BoxMirror {
     w.page = page;
     w.born = born;
     this.top = win;
+    this.heard(w);
     return replaced ? "replaced" : "new";
   }
-  private end(w: BoxWindow) { this.lost = { draft: w.draft, applied: w.applied }; Object.assign(w, { ended: true, draft: "", applied: [] }); }
+  /** A page's reports can be heard before its `ready`: the newest one is taken as the page takes its window. */
+  private heard(w: BoxWindow) {
+    const last = w.page === null ? undefined : this.said.get(w.page);
+    if (last) Object.assign(w, { draft: last.draft, applied: [...last.applied], reported: true });
+  }
+  /** An ended window is final, so its page's words are dropped: a late one is kept again but no window takes it. */
+  private forget(w: BoxWindow) { if (w.page !== null) this.said.delete(w.page); }
+  private end(w: BoxWindow) { this.lost = { draft: w.draft, applied: w.applied }; Object.assign(w, { ended: true, draft: "", applied: [] }); this.forget(w); }
   /** The window `win` was destroyed without the program meaning it; `late`: the program had built a newer one by then. `visit`: it was the box in use, the loss
    *  ends the visit. `words`: only its unsent words are to be taken back. `nothing`: that window had already ended. */
   destroyed(win: number, late = false): "visit" | "words" | "nothing" {
@@ -479,7 +489,9 @@ export class BoxMirror {
   }
   /** ADR-0203: the program destroyed the closed box of window `win`, which had an empty field: it has ended and nothing counts as lost. */
   retired(win: number) {
-    Object.assign(this.record(win), { ended: true, draft: "", applied: [] });
+    const w = this.record(win);
+    Object.assign(w, { ended: true, draft: "", applied: [] });
+    this.forget(w);
     this.top = Math.max(this.top, win);
   }
   /** The program has already given its word on this question or a later one. */

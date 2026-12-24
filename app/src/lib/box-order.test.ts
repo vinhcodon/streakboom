@@ -331,3 +331,36 @@ test("Codex 6: an older empty draft heard after the acknowledgement does not era
   w.pet.lost(1, false)();
   w.exactlyOnce("", ["returned"], "Codex 6");
 });
+
+test("a page types after its ready was sent: in either order of hearing the two, a loss gives the words back", () => {
+  const orders = every(() => {
+    const w = world();
+    const one = new BoxPage("p1", 1), two = new BoxPage("p2", 2);
+    one.queue.push(w.pet.ready(one));
+    one.field = "hi";
+    one.queue.push(w.pet.draft(one));
+    let lost = false, built = false;
+    const steps = () => {
+      const s: (() => void)[] = [];
+      any(s, one.queue);
+      if (!one.queue.length && !lost) s.push(() => { lost = true; w.pet.lost(1, false)(); });
+      if (lost && !built) s.push(() => { built = true; two.queue.push(w.pet.ready(two)); });
+      any(s, two.queue);
+      const at = w.toPage.findIndex((m) => m.page === "p2");
+      if (built && at >= 0) s.push(() => w.take(two, at));
+      return s;
+    };
+    const key = () => JSON.stringify([w.state(), two.field, two.inbox.ids(), lost, built, one.seq, two.seq, tags(one.queue, two.queue)]);
+    return { steps, key, check: (name) => w.check(["hi"], name), end: (name) => w.exactlyOnce(two.field, ["hi"], name) };
+  });
+  assert.ok(orders > 0, `${orders}`);
+});
+
+test("a page loaded again that was heard before its ready counts as reported, with its words", () => {
+  const m = new BoxMirror();
+  m.arrive("p1", 1, 10);
+  m.draft("p1b", "typed early", [], 2);
+  assert.equal(m.arrive("p1b", 1, 11), "reload");
+  assert.equal(m.destroyed(1), "visit");
+  assert.equal(m.take().draft, "typed early");
+});
