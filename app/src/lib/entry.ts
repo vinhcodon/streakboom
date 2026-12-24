@@ -27,6 +27,8 @@ export interface EntryToken {
 export class Entries {
   private n = 0;
   private cur = 0;
+  /** The number of the newest entry begun (0: none). */
+  newest(): number { return this.n; }
   private closing = 0;
   private visit = 0;
   private stop: (() => void) | null = null;
@@ -415,13 +417,19 @@ export class Restorer {
 export class BoxMirror {
   // ADR-0203: everything is kept per window number. A window that has ended (retired or lost) is final: no later ready, draft or answer brings it back.
   private windows = new Map<number, BoxWindow>();
+  // what each page last said of its field, by the page's own numbers: the page's words reach the pet page through the program, not always in order
+  private said = new Map<string, { seq: number; draft: string; applied: string[] }>();
   private top = 0; // the newest window anything was said about; only it can be the current box
   private fenced = 0; // the window the pet page agreed to let go: nothing more is sent to it
   private fencedAsk = 0; // the question that agreement answered
   private keptAsk = 0; // the newest question the program has said "kept" to
   private lost = { draft: "", applied: [] as string[] };
-  /** The draft of a page, with the returns already applied into it. A page whose window has ended, or that is not the one of its window, is ignored. */
-  draft(page: string, text: string, applied: readonly string[] = []) {
+  /** The draft of a page, with the returns already applied into it. A report older than one already heard from that page changes nothing; a page whose window has
+   *  ended, or that is not the one of its window, changes nothing either (its newest report waits for its `ready`). */
+  draft(page: string, text: string, applied: readonly string[] = [], seq?: number) {
+    const last = this.said.get(page);
+    if (seq !== undefined && last && seq <= last.seq) return;
+    this.said.set(page, { seq: seq ?? last?.seq ?? 0, draft: text, applied: [...applied] });
     for (const w of this.windows.values()) if (w.page === page && !w.ended) { w.draft = text; w.applied = [...applied]; w.reported = true; }
   }
   /** The page the pet page takes to be the box ("": none). */
@@ -432,27 +440,29 @@ export class BoxMirror {
   takesReturns(): boolean { return this.live() !== null && this.fenced !== this.top; }
   private record(win: number): BoxWindow {
     let w = this.windows.get(win);
-    if (!w) { w = { page: null, draft: "", applied: [], reported: false, ended: false, dead: new Set() }; this.windows.set(win, w); }
+    if (!w) { w = { page: null, born: 0, draft: "", applied: [], reported: false, ended: false, dead: new Set() }; this.windows.set(win, w); }
     return w;
   }
   /** A page of window `win` says it is ready. `new`: the first page of a newer window. `replaced`: the same, and the window before it had not been reported
    *  ended: a new window proves it is gone, so it ends now and its draft is there to be taken. `reload`: another page of the same window (the old draft is there to
    *  be taken). `same`: said again, nothing changes. `stale`: an ended, older or reloaded-away page, nothing changes. */
-  arrive(page: string, win: number): "new" | "replaced" | "reload" | "same" | "stale" {
+  arrive(page: string, win: number, born = 0): "new" | "replaced" | "reload" | "same" | "stale" {
     if (win < this.top) return "stale";
     const w = this.record(win);
     if (w.ended || w.dead.has(page)) return "stale";
     if (w.page === page) return "same";
+    if (w.page !== null && born < w.born) return "stale"; // the first word of a page that was loaded before the one here, heard late
     if (w.page !== null) {
       this.lost = { draft: w.draft, applied: w.applied };
       w.dead.add(w.page);
-      Object.assign(w, { page, draft: "", applied: [], reported: false }); // a fence stays: the window agreed to may still be on its way out
+      Object.assign(w, { page, born, draft: "", applied: [], reported: false }); // a fence stays: the window agreed to may still be on its way out
       return "reload";
     }
     const before = this.windows.get(this.top);
     const replaced = win > this.top && before !== undefined && before.page !== null && !before.ended;
     if (replaced) this.end(before);
     w.page = page;
+    w.born = born;
     this.top = win;
     return replaced ? "replaced" : "new";
   }
@@ -488,7 +498,7 @@ export class BoxMirror {
   /** The draft of the page that ended last, taken once. */
   take(): { draft: string; applied: string[] } { const t = this.lost; this.lost = { draft: "", applied: [] }; return t; }
 }
-type BoxWindow = { page: string | null; draft: string; applied: string[]; reported: boolean; ended: boolean; dead: Set<string> };
+type BoxWindow = { page: string | null; born: number; draft: string; applied: string[]; reported: boolean; ended: boolean; dead: Set<string> };
 
 /** ADR-0203: the pet page's answer, at the moment of the destroy, to "is the box of window `win` empty and idle". Yes only with nothing pending, no invitation
  *  (from its first moment, before any entry exists), no return to the box, and an empty field reported by that window's own page; a yes fences that window: no
@@ -515,6 +525,8 @@ export function loseDraft(mirror: BoxMirror, restorer: Restorer, waiting: readon
 export type BoxCalls = {
   /** The box in use was destroyed or its page loaded again: the visit ends and the words go to the bubble (the page's boxLost, which calls `loseDraft`). */
   lostVisit: (how: "destroyed" | "reloaded") => void;
+  /** The number of the newest entry the page has begun. */
+  newestEntry: () => number;
   /** Tell the program the box's page of window `win` was loaded again. */
   reloaded: (win: number) => void;
   /** A new box page is in place: send it its view, before anything else. */
@@ -526,28 +538,30 @@ export function boxEvents(mirror: BoxMirror, restorer: Restorer, calls: BoxCalls
   const takeBack = () => { const old = mirror.take(); restorer.recover(old.draft, old.applied); };
   return {
     /** True: a new page is in place. */
-    ready(p: { page: string; win: number; draft: string; applied: readonly string[] }): boolean {
-      const arrived = mirror.arrive(p.page, p.win);
+    ready(p: { page: string; win: number; draft: string; applied: readonly string[]; born?: number; seq?: number }): boolean {
+      const arrived = mirror.arrive(p.page, p.win, p.born);
       if (arrived === "stale" || arrived === "same") return false; // an ended or older window, or said again
       if (arrived === "reload") { calls.lostVisit("reloaded"); calls.reloaded(p.win); return false; }
       if (arrived === "replaced") takeBack(); // before anything is sent to the new page
-      mirror.draft(p.page, p.draft, p.applied);
+      mirror.draft(p.page, p.draft, p.applied, p.seq);
       calls.show();
       restorer.retry(); // a return not acknowledged yet goes again, with its id
       return true;
     },
-    draft(p: { page: string; draft: string; applied: readonly string[] }) { mirror.draft(p.page, p.draft, p.applied); },
+    draft(p: { page: string; draft: string; applied: readonly string[]; seq?: number }) { mirror.draft(p.page, p.draft, p.applied, p.seq); },
     /** The box acknowledged a return. False: from a page that was lost or replaced. */
-    restored(p: { page: string; id: string; draft: string; applied: readonly string[] }): boolean {
+    restored(p: { page: string; id: string; draft: string; applied: readonly string[]; seq?: number }): boolean {
       if (!mirror.isCurrent(p.page)) return false;
-      mirror.draft(p.page, p.draft, p.applied); // the acknowledgement and the draft that holds the text arrive as one
+      mirror.draft(p.page, p.draft, p.applied, p.seq); // the acknowledgement and the draft that holds the text arrive as one
       restorer.acked(p.id, "box");
       return true;
     },
-    lost(p: { win: number; late: boolean }) {
+    /** `entry`: the newest entry the program had been told of when it published the loss. */
+    lost(p: { win: number; late: boolean; entry?: number }) {
       const what = mirror.destroyed(p.win, p.late);
-      if (what === "visit") calls.lostVisit("destroyed");
-      else if (what === "words") takeBack(); // the late end of an older window
+      // an entry begun since is not what was lost: it goes on (to a new window), and only the words come back
+      if (what === "visit" && !(p.entry !== undefined && calls.newestEntry() > p.entry)) calls.lostVisit("destroyed");
+      else if (what !== "nothing") takeBack();
     },
     retired(p: { win: number }) { mirror.retired(p.win); },
     /** The program's question at the moment of a destroy; `work`: what only the page knows. */

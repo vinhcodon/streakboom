@@ -24,13 +24,16 @@
   let slashSel = $state(0);
   const boxWindow = Number(new URLSearchParams(location.search).get("w") ?? 0); // ADR-0203: which window of the box this page is in
   const pageId = Math.random().toString(36).slice(2); // T3b2: tells the pet page a reload from the same page
+  // ADR-0203: these words reach the pet page through the program, which may handle two of them out of order: each says when this page was loaded and its own number
+  let seq = 0;
+  const stamp = () => ({ page: pageId, born: performance.timeOrigin, seq: ++seq });
   // T3b2 (row 30a): the unsent draft is kept by the pet page too (memory only, never logged), so that a lost or reloaded box does not lose it; not while a word is composed
-  $effect(() => { const d = draft; if (!composing) void emitTo("main", "chatbox-draft", { page: pageId, draft: d, applied: restores.ids() }).catch(() => {}); });
+  $effect(() => { const d = draft; if (!composing) void emitTo("main", "chatbox-draft", { ...stamp(), draft: d, applied: restores.ids() }).catch(() => {}); });
   const restores = new RestoreInbox(); // T2a (note 2): a return of unsent text is applied once per id and acknowledged
   const returnsHeld = new HeldReturns((id, text) => { // not while a word is composed
     const r = restores.apply(draft, id, text); // the whole text, also beyond the 300 characters of typing: returning is not sending
     if (r.applied) { draft = r.draft; settledDraft = draft; void tick().then(grow); }
-    void emitTo("main", "chatbox-restored", { page: pageId, id, draft, applied: restores.ids() }).catch(() => {}); // acknowledged also when already applied: the page stops retrying
+    void emitTo("main", "chatbox-restored", { ...stamp(), id, draft, applied: restores.ids() }).catch(() => {}); // acknowledged also when already applied: the page stops retrying
   });
   let composing = $state(false); // a word is being composed by a typing program (Telex, VNI, a Japanese IME): the field is left alone until it is done
   let settledDraft = $state(""); // the draft as the list of commands sees it: it does not move while a word is composed (ADR-0147)
@@ -224,7 +227,7 @@
       engaged = await invoke<boolean>("chatbox_mode").catch(() => false);
       void invoke("chatbox_pin", { on: pinned, w: boxWindow });
       offs.push(await listen("chatbox-open", () => { void refreshPresence(); setTimeout(() => input?.focus(), 30); void takePrefill(); }));
-      await emitTo("main", "chatbox-ready", { page: pageId, win: boxWindow, draft, applied: restores.ids() }).catch(() => {});
+      await emitTo("main", "chatbox-ready", { ...stamp(), win: boxWindow, draft, applied: restores.ids() }).catch(() => {});
     })();
     // the box is shown before this page has loaded the first time, so the event of opening can be missed: take the focus when the page is ready and whenever the window gets it
     const focusInput = () => input?.focus();

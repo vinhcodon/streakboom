@@ -124,7 +124,7 @@ test("sending Paws home during Peak's line cancels the invitation: no 'not here'
   assert.ok(!h.ev.includes("entry") && !h.ev.some((e) => e.includes(UI.vi.pawsNotIn)));
 });
 
-test("Codex on #29: a box lost during Peak's line cancels the invitation on the page's own functions: no entry, so no box opens again", async () => {
+test("Codex on #29: a box page loaded again during Peak's line cancels the invitation on the page's own functions: no entry, so no box opens again", async () => {
   const ev: string[] = [];
   let go: () => void = () => {};
   const pick = (name: string) => { const a = PAGE.indexOf(`  function ${name}(`); assert.ok(a > 0, name); return PAGE.slice(a, PAGE.indexOf("\n  }\n", a) + 4); };
@@ -142,7 +142,7 @@ test("Codex on #29: a box lost during Peak's line cancels the invitation on the 
   const api = new Function("env", `with (env) { ${code}; return { invitePaws, boxLost }; }`)(env);
   const first = api.invitePaws("tray", null);
   await tick();
-  api.boxLost("destroyed");
+  api.boxLost("reloaded");
   go();
   assert.equal(await first, "failed");
   assert.deepEqual(ev, ["lost waiting,draft"]);

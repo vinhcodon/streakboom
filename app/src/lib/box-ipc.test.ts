@@ -42,10 +42,14 @@ test("every command and event of the box page is listed, and nothing listed is g
   assert.deepEqual([...new Set(calls.map((c) => c.key))].sort(), Object.keys(BOX_PAGE).sort());
 });
 
+test("a stamped word carries the page, its load time and a growing number", () => {
+  assert.ok(page.includes("const stamp = () => ({ page: pageId, born: performance.timeOrigin, seq: ++seq });"));
+});
+
 test("each one marked as numbered does carry the window's number at every place it is used", () => {
   for (const c of calls) {
     if (BOX_PAGE[c.key] !== NUMBERED) continue;
     const here = page.slice(c.from, page.indexOf("\n", c.from));
-    assert.match(here, /w: boxWindow|win: boxWindow|page: pageId|e\.payload\.page === pageId/, `${c.key}: ${here}`);
+    assert.match(here, /w: boxWindow|win: boxWindow|page: pageId|e\.payload\.page === pageId|\.\.\.stamp\(\)/, `${c.key}: ${here}`);
   }
 });

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { DeferredPress, ENTRY_DEADLINE_MS, Entries, onDeferredEvent, Membership, Restorer, RestoreInbox, HeldReturns, BoxMirror, answerIdle, loseDraft, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
+import { DeferredPress, ENTRY_DEADLINE_MS, Entries, onDeferredEvent, Membership, Restorer, RestoreInbox, HeldReturns, BoxMirror, answerIdle, boxEvents, loseDraft, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
 import { SendQueue } from "./send-queue.ts";
 
 // T2a of ADR-0167 (issue 23), with the return of comment 7235779508. The page's whole continuation is entryTurn, its host is nativeEntryHost and its
@@ -914,7 +914,7 @@ test("T3b2 row 30a: the mirror gives the lost page's draft once, on a destroy an
 test("T3b2: the pages are wired to it (the draft mirrored outside composition, the loss handled before anything is sent to the new page)", () => {
   const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const page = read("../routes/+page.svelte");
-  assert.match(page, /lostVisit: \(how\) => boxLost\(how\), reloaded: \(w\) => void invoke\("chatbox_lost", \{ w \}\)/);
+  assert.match(page, /lostVisit: \(how\) => boxLost\(how\), newestEntry: \(\) => entries\.newest\(\), reloaded: \(w\) => void invoke\("chatbox_lost", \{ w \}\)/);
   assert.match(page, /if \(!box\.ready\(e\.payload\)\) return;/);
   assert.match(page, /box\.lost\(e\.payload\)/);
   assert.match(page, /box\.idleAsk\(e\.payload, \{ pending: fadeHeld\(fadePending\(\)\), inviting: invitation !== null \}\)/);
@@ -1144,4 +1144,20 @@ test("ADR-0203: after a yes the returned text reaches the living box when the wi
   }
   const reloaded = new BoxMirror(); // the pet page was loaded again: it knows no box page
   assert.equal(answerIdle(reloaded, 5, 1, idle), false);
+});
+
+test("Codex on #29: the page's own loss path, driven by the shared handler, ends only the entry the loss was about", () => {
+  for (const newer of [false, true]) {
+    const entries = new Entries();
+    const restorer = new Restorer(async () => {});
+    const mirror = new BoxMirror();
+    const first = entries.begin();
+    let token = first;
+    if (newer) { entries.end(); token = entries.begin(); }
+    const boxLost = pageLoss({ entries, restorer, boxMirror: mirror, sendQueue: { takeAll: () => [] }, deferred: { closed: () => {} }, sendGate: { end: () => {} }, invoke: async () => {}, bubbleOn: true, boxComposing: false, compositionWaiters: [], soloReturns: [] });
+    const box = boxEvents(mirror, restorer, { lostVisit: (how) => boxLost(how), newestEntry: () => entries.newest(), reloaded: () => {}, show: () => {} });
+    box.ready({ page: "p1", win: 1, draft: "", applied: [] });
+    box.lost({ win: 1, late: false, entry: first.g });
+    assert.equal(token.live(), newer, newer ? "the entry begun since goes on" : "the lost entry ends");
+  }
 });
