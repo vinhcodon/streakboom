@@ -133,7 +133,7 @@ test("Codex on #29: a box page loaded again during Peak's line cancels the invit
   const env: Record<string, unknown> = {
     pawsMode: "chat", pawsOutNow: false, peakOutNow: true, boxStays: true, quiet: false, away: false, pose: "idle", panel: null, bubbleDraft: "",
     entries: { busy: () => false, end: () => null, takeHeld: () => true }, deferred: { closed: () => {} }, sendGate: { end: () => {} },
-    sendQueue: { takeAll: () => ["waiting"] }, boxMirror: { take: () => ({ draft: "draft", applied: [], back: [] }) }, boxComposing: false, compositionWaiters: [], soloReturns: [], loseDraft,
+    sendQueue: { takeAll: () => ["waiting"] }, boxMirror: { take: () => ({ draft: "draft", applied: [] }) }, boxComposing: false, compositionWaiters: [], soloReturns: [], loseDraft,
     restorer: { give: () => {}, giveSolo: () => {}, loseBox: (t: string[]) => ev.push(`lost ${t.join()}`) },
     ui: UI.vi, sayOne: (l: string[]) => l[0], isDozing: () => false, shelveCard: () => {}, refreshPawsOut: async () => {}, closePanel: () => {}, pause: async () => {}, addNote: () => {},
     scripted: () => new Promise<void>((r) => { go = r; }), sayAs: async () => {}, enterChatVisit: async () => { ev.push("entry"); return { outcome: "committed", g: 1 }; },
@@ -157,7 +157,7 @@ test("C3 on #29: an open box destroyed during Peak's line leaves the invitation 
   const env: Record<string, unknown> = {
     pawsMode: "chat", pawsOutNow: false, peakOutNow: true, boxStays: true, quiet: false, away: false, pose: "idle", panel: null, bubbleDraft: "",
     entries: { busy: () => false, end: () => null, takeHeld: () => true }, deferred: { closed: () => {} }, sendGate: { end: () => {} },
-    sendQueue: { takeAll: () => ["waiting"] }, boxMirror: { take: () => ({ draft: "draft", applied: [], back: [] }) }, boxComposing: false, compositionWaiters: [], soloReturns: [], loseDraft,
+    sendQueue: { takeAll: () => ["waiting"] }, boxMirror: { take: () => ({ draft: "draft", applied: [] }) }, boxComposing: false, compositionWaiters: [], soloReturns: [], loseDraft,
     restorer: { give: () => {}, giveSolo: () => {}, loseBox: (t: string[]) => ev.push(`lost ${t.join()}`) },
     ui: UI.vi, introducePaws: async () => {}, sayOne: (l: string[]) => l[0], isDozing: () => false, shelveCard: () => {}, refreshPawsOut: async () => {}, closePanel: () => {}, pause: async () => {}, addNote: () => {},
     scripted: (p: string) => (p === "peak" ? new Promise<void>((r) => { go = r; }) : Promise.resolve()), sayAs: async () => {}, enterChatVisit: async () => { ev.push("entry"); return { outcome: "committed", g: 1 }; },

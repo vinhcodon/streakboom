@@ -1230,9 +1230,9 @@ pub fn paws_in(app: &AppHandle) -> bool { chat_member() && app.try_state::<Duo>(
 
 /// An invitation that failed leaves no box behind (the page asks only when the box was not open before it).
 #[tauri::command]
-pub fn duo_box_drop(app: AppHandle) {
-    // ADR-0203: no window number: the page asks within seconds of its own invitation, and a retiring window is left alone. A reload can replace a window that soon:
-    // a box the person then opens could be hidden by this, and they open it again
+pub fn duo_box_drop(app: AppHandle, g: u64) {
+    // ADR-0203: only the window entry `g` showed: a box built since (after a reload) is left alone, as is a retiring one
+    if !crate::boxlife::drop_stands(*ENTRY_SHOWN.lock().unwrap(), g, BOX_SERIAL.load(Ordering::SeqCst)) { return; }
     if !chat_member() || paws_in(&app) || BOX_RETIRED.load(Ordering::SeqCst) == BOX_SERIAL.load(Ordering::SeqCst) { return; }
     box_session(&app, false);
     if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box(&w, next_close_gen()); }
@@ -1322,6 +1322,7 @@ fn end_reloaded_box(app: &AppHandle, serial: u64) {
     box_lost(app); // before the window is marked: a retired window's session is not ended
     let Some(win) = app.get_webview_window(BOX_LABEL) else { return };
     BOX_RETIRED.store(serial, Ordering::SeqCst); // its end is not a second loss, and a showing waits for it and builds the next
+    if chat_member() { drop_composition(app); } // a start heard since the lost path: no entry waits on an ended window (none is taken from here on)
     // destroy() fails only when the event loop no longer takes messages (C3 reading tauri-runtime-wry): the program is ending, so no hidden window with a page
     // nobody knows stays behind
     if win.destroy().is_err() {
@@ -1543,6 +1544,8 @@ pub async fn duo_entry_arm(g: u64) { ENTRY.arm(g); }
 #[tauri::command]
 pub async fn duo_entry_disarm() { ENTRY.disarm(); }
 
+/// The newest entry that showed the box, and the window it showed.
+static ENTRY_SHOWN: Mutex<(u64, u64)> = Mutex::new((0, 0));
 /// The box shown for entry `g` without taking the keyboard, only if `g` is still the entry in progress when the window is shown; true if it was shown.
 #[tauri::command]
 pub fn duo_entry_show(app: AppHandle, g: u64) {
@@ -1553,7 +1556,7 @@ pub fn duo_entry_show(app: AppHandle, g: u64) {
             // also for a box still on the screen as the faded log or in a close's fade: a new entry's showing has to be known to the close
             Some(win) => { fade_reset(); emit_fade(&app, 1000); if !win.is_visible().unwrap_or(false) || !BOX_ENGAGED.load(Ordering::SeqCst) { show_ambient(&app, &win); } else { keep_box(&app); } }
             None => make_box(&app, false),
-        }).is_some(); });
+        }).is_some(); if reached { *ENTRY_SHOWN.lock().unwrap() = (g, BOX_SERIAL.load(Ordering::SeqCst)); } });
         if !done { log(&app, &format!("entry g={g}: the box is not shown, the entry ended")); }
         else if !reached { log(&app, &format!("entry g={g}: the box is not shown, its destroy has not finished")); }
     });
@@ -1772,7 +1775,7 @@ fn box_matters(inside: bool, win: &tauri::WebviewWindow) -> bool {
 /// The page says how tall the stack is: the window takes that height (within a part of the screen) and stays at the bottom right.
 #[tauri::command]
 pub fn chatbox_fit(app: AppHandle, h: f64, w: u64) {
-    if w != BOX_SERIAL.load(Ordering::SeqCst) { return; }
+    if !crate::boxlife::still_that_window(w, BOX_SERIAL.load(Ordering::SeqCst), BOX_RETIRED.load(Ordering::SeqCst)) { return; }
     if chat_member() && BOX_COMPOSITION.lock().unwrap().blocks_fit() { return; }
     let s = scale(&app);
     let cap = monitors(&app).first().map(|m| (m.h as f64 * 0.6 / s).round()).unwrap_or(600.0);
@@ -1791,7 +1794,7 @@ static BOX_STATE_STAMP: Mutex<(u64, u64)> = Mutex::new((0, 0));
 /// What the page knows that the pointer watcher needs: whether the field is empty and whether anything is showing.
 #[tauri::command]
 pub fn chatbox_state(empty: bool, content: bool, w: u64, seq: u64) {
-    if w != BOX_SERIAL.load(Ordering::SeqCst) { return; } // the late word of an older window's page (ADR-0203)
+    if !crate::boxlife::still_that_window(w, BOX_SERIAL.load(Ordering::SeqCst), BOX_RETIRED.load(Ordering::SeqCst)) { return; } // the late word of an ended window's page (ADR-0203)
     // the order in which two of a page's commands reach the program is not promised: an older report does not undo a newer one
     let mut last = BOX_STATE_STAMP.lock().unwrap();
     if !crate::boxlife::newer(*last, (w, seq)) { return; }
@@ -2313,6 +2316,13 @@ fn next_close_gen() -> u64 {
     BOX_COMPOSITION.lock().unwrap().drop_now()
 }
 
+/// A window starts with no composition, and the pet page is told when one was open: a start can be heard from a window as it ends.
+fn drop_composition(app: &AppHandle) {
+    let was = BOX_COMPOSITION.lock().unwrap().active;
+    reset_box_composition();
+    if was { let _ = app.emit_to("main", "chatbox-composing", false); }
+}
+
 fn reset_box_composition() {
     BOX_COMPOSITION.lock().unwrap().lose();
 }
@@ -2605,7 +2615,7 @@ fn make_box(app: &AppHandle, engaged: bool) {
     let serial = BOX_SERIAL.load(Ordering::SeqCst) + 1;
     BOX_SERIAL.store(serial, Ordering::SeqCst);
     forget_box_page(); // also when the old window's end has not arrived yet
-    if chat_member() { reset_box_composition(); } // a word the old window's page began composing, heard as it was ending, does not hold the new one
+    if chat_member() { drop_composition(app); } // a word the old window's page began composing, heard as it was ending, does not hold the new one
     let app_load = app.clone();
     let loads = AtomicU64::new(0);
     let built = WebviewWindowBuilder::new(app, BOX_LABEL, WebviewUrl::App(format!("chatbox?w={serial}").into()))
@@ -2727,7 +2737,7 @@ pub fn chatbox_hide(app: AppHandle, w: u64) {
 
 /// The pin of the box: pinned, it stays when it loses focus.
 #[tauri::command]
-pub fn chatbox_pin(on: bool, w: u64) { if w != BOX_SERIAL.load(Ordering::SeqCst) { return; } BOX_PINNED.store(on, Ordering::SeqCst); fade_reset(); }
+pub fn chatbox_pin(on: bool, w: u64) { if !crate::boxlife::still_that_window(w, BOX_SERIAL.load(Ordering::SeqCst), BOX_RETIRED.load(Ordering::SeqCst)) { return; } BOX_PINNED.store(on, Ordering::SeqCst); fade_reset(); }
 
 /// T3a: the pet page's report of pending work (P of ADR-0167), numbered; it holds the fade once the hold acts (`fade::HOLD_ACTS_ON_FADE`).
 #[tauri::command]

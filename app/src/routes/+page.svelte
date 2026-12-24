@@ -2590,7 +2590,7 @@
     giveCarried(entry.outcome === "committed" || entry.outcome === "committed-quiet");
     if (entry.outcome === "committed-quiet") { addNote(ui.pawsRowIn); await introducePaws(); return "entered"; }
     if (entry.outcome !== "committed" || !entries.takeHeld(entry.g)) {
-      if (!wasOpen && entry.outcome !== "committed") void invoke("duo_box_drop").catch(() => {}); // a failed invitation leaves no box behind
+      if (!wasOpen && entry.outcome !== "committed") void invoke("duo_box_drop", { g: entry.g }).catch(() => {}); // a failed invitation leaves no box behind
       return "failed";
     }
     addNote(ui.pawsRowIn);

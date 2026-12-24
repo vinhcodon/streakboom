@@ -53,3 +53,25 @@ test("each one marked as numbered does carry the window's number at every place 
     assert.match(here, /w: boxWindow|win: boxWindow|page: pageId|e\.payload\.page === pageId|\.\.\.stamp\(\)/, `${c.key}: ${here}`);
   }
 });
+
+// The program's side, read in its source (no window is built here): a command from an ended window acts on nothing, and no window starts with a composition.
+const program = readFileSync(new URL("../../src-tauri/src/duo.rs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const body = (head: string) => { const a = program.indexOf(head); assert.ok(a >= 0, head); return program.slice(a, program.indexOf("\n}\n", a)); };
+const pin = program.split("\n").find((l) => l.startsWith("pub fn chatbox_pin("))!;
+
+test("every command of the box page that acts refuses an ended window, not only an older one", () => {
+  for (const [name, code] of [["composition", body("pub fn chatbox_composition(")], ["fit", body("pub fn chatbox_fit(")], ["state", body("pub fn chatbox_state(")], ["pin", pin], ["hide", body("pub fn chatbox_hide(")], ["take_prefill", program.split("\n").find((l) => l.startsWith("pub fn chatbox_take_prefill("))!]])
+    assert.ok(code.includes("still_that_window(w"), name);
+});
+
+test("a composition start heard as a window ends is dropped, with a word to the pet page: after the window is marked ended, and again before the next is built", () => {
+  const ended = body("fn end_reloaded_box(");
+  assert.ok(ended.indexOf("BOX_RETIRED.store(serial") < ended.indexOf("drop_composition(app)"));
+  assert.ok(body("\nfn make_box(").includes("drop_composition(app)"));
+  assert.match(body("fn drop_composition("), /if was \{ let _ = app\.emit_to\("main", "chatbox-composing", false\); \}/);
+});
+
+test("a failed invitation says which entry's window it means to drop", () => {
+  assert.ok(body("pub fn duo_box_drop(").includes("drop_stands(*ENTRY_SHOWN.lock().unwrap(), g,"));
+  assert.ok(readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").includes('invoke("duo_box_drop", { g: entry.g })'));
+});
