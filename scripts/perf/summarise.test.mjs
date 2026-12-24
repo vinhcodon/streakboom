@@ -176,6 +176,21 @@ test("latency pairs each write with its own receipt in order, stops at the launc
   assert.deepEqual(l.map((x) => x.ambiguous), [1, 0, 0], "a call 20 ms before the next receipt: either command's");
 });
 
+test("latency: a program that answers before the runner notes the receipt keeps its own line (the full-speed dry run, 2026-12-24)", () => {
+  // as seen: the receipt is noted by polling, so the line of each message is logged a few ms BEFORE its receipt row
+  const events = [
+    { launch: "1", kind: "written", cmd: "type:a", t_ms: "1000" }, { launch: "1", kind: "received", cmd: "type:a", t_ms: "1030" },
+    { launch: "1", kind: "written", cmd: "type:b", t_ms: "6000" }, { launch: "1", kind: "received", cmd: "type:b", t_ms: "6065" },
+    { launch: "1", kind: "written", cmd: "type:c", t_ms: "12000" }, { launch: "1", kind: "received", cmd: "type:c", t_ms: "12035" },
+    { launch: "1", kind: "written", cmd: "pawsleave", t_ms: "20000" }, { launch: "1", kind: "received", cmd: "pawsleave", t_ms: "20030" },
+  ];
+  const log = ["1020 call peak solo", "1021 line peak say to=person a", "6040 call peak solo", "6041 line peak say to=person b",
+    "12020 call peak solo", "12021 line peak say to=person c", "20010 paws left the chat"];
+  const l = latency(events, log);
+  assert.deepEqual(l.map((x) => [x.cmd, x.lines, x.calls, x.first_ms, x.ambiguous]),
+    [["type:a", 1, 1, -9, 0], ["type:b", 1, 1, -24, 0], ["type:c", 1, 1, -14, 0]], "was: a got b's line at +5011 ms, c got none");
+});
+
 test("each interval says how many scripted lines were planned and how many were written; the phase sums them", () => {
   const ivs = [{ launch: "b2.1", phase: "b2/3_visit_talk", interval: "1", valid: true }, { launch: "b2.1", phase: "b2/3_visit_talk", interval: "2", valid: true }, { launch: "b2.1", phase: "b2/1_solo_idle", interval: "1", valid: true }];
   const ev = [{ launch: "b2.1", kind: "talk", cmd: "b2/3_visit_talk|1|3|3" }, { launch: "b2.1", kind: "talk", cmd: "b2/3_visit_talk|2|3|2" }];

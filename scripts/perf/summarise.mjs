@@ -184,9 +184,13 @@ export function trend(intervals) {
  * Latency and calls per scripted message, from the program's own log ("<ms> <text>", duo-log.txt). For each command that sends a message
  * (cmd starts with "type:"), in order within a launch:
  * - its write is the earliest unpaired write of the same text before its receipt (FIFO), so two identical commands never share one write;
- * - its window runs from the receipt to the next receipt in the launch, and never past the launch's stop, so a line of another launch is not counted;
+ * - its window runs from its own write to the next command's write (or, for a command without a write event, its receipt), and never past the
+ *   launch's stop, so a line of another launch is not counted. Not from receipt to receipt: the runner notes a receipt by polling for the file to
+ *   be gone, a few ms after the program took it, and a program that answers at once logs its line before that note; a receipt-to-receipt window
+ *   then gave each message its successor's line (seen in the full-speed dry run, 2026-12-24). The program can never act on a command before its write;
  * - channel_ms is write to receipt (the runner's proxy: the program consumed the file); first_ms and last_ms are receipt to the first and last "line "
- *   row: dispatch to enqueue, NOT on-screen presentation; calls are the "call " rows (canned calls are logical dispatches, not network requests);
+ *   row: dispatch to enqueue, NOT on-screen presentation, and may be slightly negative (by at most channel_ms) when the line came before the poll saw
+ *   the file gone; calls are the "call " rows (canned calls are logical dispatches, not network requests);
  * - ambiguous is 1 when a line or a call falls in the last OVERLAP_MS of a window that the next command cut: the reply may still have been running,
  *   so its last line and its count may belong to either command (Codex on #9). Such rows are kept and flagged, not merged.
  */
@@ -206,12 +210,14 @@ export function latency(events, logLines) {
       if (e.kind === "written") pending.push(e);
       else if (e.kind === "received") { const i = pending.findIndex((w) => w.cmd === e.cmd); if (i >= 0) { writeOf.set(e, pending[i]); pending.splice(i, 1); } }
     }
-    received.forEach((r, i) => {
+    const bounds = evs.filter((e) => e.kind === "written" || (e.kind === "received" && !writeOf.has(e))).map((e) => e.t).sort((a, b) => a - b);
+    received.forEach((r) => {
       if (!r.cmd.startsWith("type:")) return;
-      const next = i + 1 < received.length ? received[i + 1].t : Infinity;
-      const until = Math.min(next, stop);
       const written = writeOf.get(r);
-      const inWin = log.filter((l) => l.t >= r.t && l.t < until);
+      const from = written ? written.t : r.t;
+      const next = bounds.find((t) => t > from) ?? Infinity;
+      const until = Math.min(next, stop);
+      const inWin = log.filter((l) => l.t >= from && l.t < until);
       const lines = inWin.filter((l) => l.text.startsWith("line "));
       const calls = inWin.filter((l) => l.text.startsWith("call "));
       const cut = next <= stop && Number.isFinite(next);
