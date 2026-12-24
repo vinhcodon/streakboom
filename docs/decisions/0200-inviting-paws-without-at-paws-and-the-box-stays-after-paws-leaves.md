@@ -1,6 +1,6 @@
 # ADR-0200: Inviting Paws without `@paws`, and the box stays after Paws leaves
 
-- **Status:** accepted on 2026-12-12 **as the direction** for the duo experiment. **Nothing is built from it.** It stays behind `STREAKBOOM_DUO`; no merge, release, key use or art is authorised. The sequence and timings below are proposals that need the author's look at a test build. Amends ADR-0164 points 3, 4, 5, 6 and 9, ADR-0165 point 2 and point 5, and ADR-0167 (the contract text: the automatic fade and the end of a visit; decision 3 is kept).
+- **Status:** (added to on 2026-12-23 by Vinh: the copy's four choices, see "Update 2026-12-23") accepted on 2026-12-12 **as the direction** for the duo experiment. **Nothing is built from it.** It stays behind `STREAKBOOM_DUO`; no merge, release, key use or art is authorised. The sequence and timings below are proposals that need the author's look at a test build. Amends ADR-0164 points 3, 4, 5, 6 and 9, ADR-0165 point 2 and point 5, and ADR-0167 (the contract text: the automatic fade and the end of a visit; decision 3 is kept).
 - **Date:** 2026-12-12
 - **Decided by:** Vinh (author), as multiple choices on 2026-12-12 while looking at the T3b1 test build: the invite package (below) and, for the way from the duo back to solo, **option C**. Recorded by Claude (the duo engineer, C2); the number was assigned by the coordinator.
 
@@ -32,6 +32,18 @@ In the T3b1 test build the author looked at Peak's bubble in solo and at how Paw
 **Copy (C4, Vietnamese; proposals, the final lines come from C4; English and Japanese later):** accepted phrases "gọi Paws", "rủ Paws vào", "mời Paws", "cho Paws vào", with or without accents, any case, an optional "Peak ơi," in front and a trailing "đi", "nhé", "nha", "với", "giúp mình" or "giúp tôi"; not accepted: questions, negations, sentences that merely mention Paws, longer text, and "Paws ơi" while Paws is in. Peak's accepting lines: "Được. Mình nhích sang một tí.", "Ừ. Chỗ này rộng, chia được.", "Gọi rồi. Nó sắp lạch bạch tới." System rows "Paws vào" and "Paws về"; the failure text "Lúc này không mời Paws vào được."; the tray items "Mời Paws vào" and "Tiễn Paws về"; the introduction, once: a Peak line "Mình có một con chó, tên Paws. Nó chỉ ghé khi được mời." and a system hint "Gõ “gọi Paws” hoặc chọn “Mời Paws vào” trong menu khay.". C4 checked these against the charter and the character canon.
 
 **Open point for the author (a persona wording, not part of this decision):** `paws-voice.md` says Paws "lives in the corner of the user's screen", while ADR-0164 and the website have Paws only visiting; the copy above follows the visit model.
+
+## Update 2026-12-23 (Vinh)
+
+Vinh approved C4's copy and all four of its choices ("Duyệt cả bốn", 2026-12-23, relayed by the coordinator). The copy is `docs/plans/invite-paws-copy.md`.
+
+- **The leaving row is "Paws về"** (EN "Paws went home", JA 「Pawsが帰ったよ」), never "Paws ra": in Vietnamese "ra" also means coming out, as in "gọi Paws ra". This replaces "Paws ra" in the option C details above. The arriving row is "Paws vào".
+- **A. The persona:** the first sentence of `persona/paws-voice.md` now says Paws "drops by the user's screen when invited, to visit a cat named Peak", not that it "lives in the corner of the user's screen". This settles the open point above: the persona follows the visit model. No model line written with the new sentence has been read.
+- **B. The send-in wordings:** a wording that reads as coming in no longer sends Paws home, in all three languages ("Paws vào", "send Paws in", "Paws go in", "Paws入って", "Paws戻って" and the others in the copy's section 1a). It amends ADR-0179 point 1; the note is in ADR-0179 on `main`.
+- **C. "Paws ơi" is not an invitation:** a greeting is too easy to type by chance. The accepted phrases are those of the copy's section 3.
+- **D. Paws's Japanese goodbye** uses 「またね」 (ordinary, no plea to come back).
+
+Not verified: nothing is built; no native speaker has read the Japanese or the English.
 
 ## Amends
 - **ADR-0164 point 3** (how to invite): `@paws` removed; the typed call stays; the tray item is added. **Point 4** (a visit ends when the person hides the box, it fades away, or at a restart): it ends only by an explicit close or a restart; no fade. **Point 5** (the tray in solo and with the box): a tray click still hides or shows Peak in solo; with the box open it hides the box (an explicit close) as today; the new menu item is a different thing from the click. **Point 6** (while a visit is open Peak's bubble stays quiet and its words go to the box): kept while Paws is in; after Paws left and the box stays, Peak's words go to the box (it is its surface) and the bubble stays quiet until the box is closed. **Point 9**: see decision 5.

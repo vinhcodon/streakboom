@@ -84,7 +84,8 @@
     recordDailyAsk,
     setDailyCounts,
     shouldAskDaily,
-    AI_CHAT_DAILY_CAP,
+    chatCap,
+    markPawsJoined,
     AI_PROACTIVE_DAILY_CAP,
     aiGate,
     bandOf,
@@ -2484,12 +2485,15 @@
   }
   const outNow = () => ({ peak: peakOutNow, paws: pawsOutNow });
   async function initDuo() {
-    if (duoOn === null) { duoOn = await invoke<boolean>("duo_enabled").catch(() => false); duoFake = duoOn && (await invoke<boolean>("duo_fake").catch(() => false)); pawsMode = duoOn ? await invoke<string>("duo_paws_mode").catch(() => "walk") : "walk"; noBrain = duoOn && (await invoke<boolean>("dev_flag", { name: "STREAKBOOM_DUO_NOBRAIN" }).catch(() => false)); pawsPortrait = pawsMode !== "walk"; }
+    if (duoOn === null) { duoOn = await invoke<boolean>("duo_enabled").catch(() => false); duoFake = duoOn && (await invoke<boolean>("duo_fake").catch(() => false)); testBuild = duoOn && (await invoke<boolean>("duo_test_build").catch(() => false)); pawsMode = duoOn ? await invoke<string>("duo_paws_mode").catch(() => "walk") : "walk"; noBrain = duoOn && (await invoke<boolean>("dev_flag", { name: "STREAKBOOM_DUO_NOBRAIN" }).catch(() => false)); pawsPortrait = pawsMode !== "walk"; }
   }
   let pawsPortrait = false; // issue 15 or 17: Paws visits one opening of the chat (a round portrait, or a chat member with no window); Peak does not nod for it
   let pawsMode = "walk"; // "walk", "portrait" (#15 r1) or "chat" (#17 r1)
   let noBrain = false; // test aid: STREAKBOOM_DUO_NOBRAIN=1 runs the talk as with no key, while a key is stored (the key is never touched)
   let duoFake = false; // developer channel: canned replies instead of the model, so the talk can be checked without a key
+  let testBuild = false; // the duospike build: the only one whose log takes words
+  /** A log line that carries words (the person's or a pet's): sent in the test build only. Every other duo_log line carries names and numbers. */
+  const wordsLog = (line: string) => { if (testBuild) void invoke("duo_log", { line }).catch(() => {}); };
   function fakeReply(pet: PetId, role: "first" | "second" | "relayed", said: string): string {
     if (role === "relayed") return pet === "paws" ? "[happy] The cushion is in perfect order, as asked." : "[neutral] Fine, as usual, since you ask.";
     if (pet === "peak") return "[neutral] Fine, as usual.";
@@ -2507,7 +2511,6 @@
     set: (d) => { data = d; },
     persist: () => petWriter.save(), // acknowledged: the request waits for it (R2)
     now: () => Date.now(),
-    duo: true,
     log: (line) => void invoke("duo_log", { line }).catch(() => {}),
   });
   /** The charge of a request could not be written (T2d, R2; ADR-0170): no request is issued and the in-memory count was taken back; the pet addressed makes a
@@ -2689,7 +2692,10 @@
         if (press === "second-start") void invoke("duo_second_start_resume").catch(() => {}); void invoke("duo_focus_box").catch(() => {});
       },
       log: (line) => void invoke("duo_log", { line }).catch(() => {}),
-    }).then((r) => { if (r.outcome.startsWith("committed") || !fromBubbleOnly) notices.settle(); return r; /* a failed entry that drops no box leaves it established */ });
+    }).then((r) => {
+      // Paws has joined (a failed or closed entry has not): today's cap is the higher one, written at once so a restart keeps it (ADR-0205)
+      if (r.outcome.startsWith("committed")) { data = markPawsJoined(data, Date.now()); void petWriter.save().catch(() => {}); }
+      if (r.outcome.startsWith("committed") || !fromBubbleOnly) notices.settle(); return r; /* a failed entry that drops no box leaves it established */ });
   }
   const soloWork = new SoloWork(); // the identity of Peak's solo work with the experiment: moved by Quiet, a cancel, a clear, the end of a visit, a tuck, a newer turn
   const sendGate = new SendGate(); // one dispatch per send, also after its visit ended; a send made before the end is not sent after it (R1)
@@ -2787,7 +2793,7 @@
   // invitation, and what is queued behind it, waits for that (also one sent after the call settled, while the line is read); a plain message goes as before
   const deliveries = new Deliveries();
   const sendQueue = new SendQueue(
-    (t) => { void invoke("duo_log", { line: `dispatch: ${t.slice(0, 40)}` }).catch(() => {}); return sendChatNow(t); },
+    (t) => { wordsLog(`dispatch: ${t.slice(0, 40)}`); return sendChatNow(t); },
     async () => { let c: Promise<void>; do { c = lineChain; await c; } while (c !== lineChain); },
     () => syncLog(),
     { holds: (t) => isInvitation(t, outNow()), delivering: () => deliveries.pending() > 0, delivered: () => deliveries.idle() },
@@ -2854,7 +2860,7 @@
   function enqueueLine(l: Line) {
     if (l.act === "say") presenter.written(l.turnId, l.pet); // written into the talk now, shown when presented below
     syncLog();
-    void invoke("duo_log", { line: `line ${l.pet} ${l.act} to=${l.to.join("+")} ${l.text}` }).catch(() => {});
+    wordsLog(`line ${l.pet} ${l.act} to=${l.to.join("+")} ${l.text}`);
     const g = lineGen;
     chainSteps++;
     lineChain = lineChain
@@ -2971,7 +2977,7 @@
         talk.room = addTurn(talk.room, { from: "paws", to: ["person"], text: line, at: Date.now(), act: "say" }).room; // the person's turn is already in the room (sendChat)
         syncLog();
         supersede("a new turn");
-        void invoke("duo_log", { line: `line paws say to=person (authored, no brain) ${line}` }).catch(() => {});
+        wordsLog(`line paws say to=person (authored, no brain) ${line}`);
         await sayAs("paws", line);
       }
       return true;
@@ -2998,7 +3004,7 @@
     const gate = duoQuota.gate();
     if (gate !== "ok" && !(quiet || away)) { // in Quiet no line is spoken: the turn below makes gestures, with no request (row 14a)
       const line = gate === "cap" ? ui.capHit[Math.floor(Math.random() * ui.capHit.length)] : ui.err.rate_limit;
-      void invoke("duo_log", { line: `line ${to[0]} say to=person (${gate} line, no request) ${line}` }).catch(() => {}); // the evidence of row 14c: the pet addressed first says it
+      wordsLog(`line ${to[0]} say to=person (${gate} line, no request) ${line}`); // the evidence of row 14c: the pet addressed first says it
       talk.notePerson(text, to);
       talk.room = addTurn(talk.room, { from: to[0], to: ["person"], text: line, at: Date.now(), act: "say" }).room;
       syncLog();
@@ -3345,7 +3351,7 @@
     const kind = replyKind(text);
     // With a brain, a reply the table does not know is read by the model, which knows the whole talk and can tell a yes, a no or a
     // corrected day; the open question goes with the message for this one turn (ADR-0115 addendum). Without a brain the table decides.
-    if (kind !== "yes" && kind !== "no" && canChat && aiGate(data, "chat", now, duoOn ? 2 : 1) === "ok") return false;
+    if (kind !== "yes" && kind !== "no" && canChat && aiGate(data, "chat", now) === "ok") return false;
     if (kind === "short" && pendingTries < MAX_CLARIFY) {
       // a few words that are neither yes nor no ("uh"): the model does not know there is a question and would ask it again, so Peak says
       // how to answer, keeps the question, and does not send the words on
@@ -3520,13 +3526,13 @@
       talk.gestureFor("peak"); // a local gesture: no path that can call the model (second return)
       return;
     }
-    const gate = aiGate(data, "chat", Date.now(), duoOn ? 2 : 1); // the duo prototype counts two calls for a message to both, so its limit is twice as high (ADR-0152)
+    const gate = aiGate(data, "chat", Date.now()); // higher on a day when Paws has joined (ADR-0205)
     void invoke("chat_trace", { step: `chat gate=${gate} chars=${text.length} day=${data.ai.chat}` }).catch(() => {});
     if (gate !== "ok") {
       chatUser = text;
       chatReply = soloLineText({ kind: "gate", gate }, ui, (n) => Math.floor(Math.random() * n)); // the same words as before, for both builds
       chatPhase = "reply";
-      if (duoOn) { void invoke("duo_log", { line: `line peak say to=person (${gate} line, no request) ${chatReply}` }).catch(() => {}); soloSay(chatReply, text); } // the old chat bubble is not shown with the box: Peak says so in the box and above itself, not nothing
+      if (duoOn) { wordsLog(`line peak say to=person (${gate} line, no request) ${chatReply}`); soloSay(chatReply, text); } // the old chat bubble is not shown with the box: Peak says so in the box and above itself, not nothing
       resetMenuTimer();
       return;
     }
@@ -3542,7 +3548,7 @@
       const { line, holdMs } = fakeSoloReply(text);
       if (holdMs > 0) await pause(holdMs); // test aid only (`[fake:slow]`): the reply is held so that further submits can be made
       mirrorPeak(text, line);
-      void invoke("duo_log", { line: `line peak say to=person ${line}` }).catch(() => {});
+      wordsLog(`line peak say to=person ${line}`);
       if (panel === "chat") { chatUser = text; chatReply = line; chatPhase = "reply"; } // the bubble's own question and answer (the log is not shown alone, ADR-0199)
       else soloSay(line);
       return;
@@ -3803,7 +3809,7 @@
       keys: { gemini: providerInfo.gemini, claude: providerInfo.claude, openai: providerInfo.openai },
       usage: {
         chat: data.ai.day === dayKey(Date.now()) ? data.ai.chat : 0,
-        chatCap: AI_CHAT_DAILY_CAP * (duoOn ? 2 : 1),
+        chatCap: chatCap(data.ai, Date.now()),
         proactive: data.ai.day === dayKey(Date.now()) ? data.ai.proactive : 0,
         proactiveCap: AI_PROACTIVE_DAILY_CAP,
       },

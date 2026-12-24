@@ -35,6 +35,7 @@ param([string]$Exe = "", [Parameter(Mandatory = $true)][string]$Out,
       [int]$IdleCapSec = 360, [int]$IdleMarginMs = 10000, [string]$IdleFile = "",
       [int]$StartWaitSec = 9,
       [switch]$Dry, [ValidateSet("", "dropdouble", "fgother", "bubbleloss", "spont", "boxloss", "deaf", "nobubble", "noentry", "badread", "spontline", "stuckbubble")][string]$Fault = "", [string]$FakeProgram = "")
+if (-not $Dry) { . (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe }
 $ErrorActionPreference = "Stop"
 if ($Dry -and ($Data -eq "$env:APPDATA\com.streakboom.duospike")) { Write-Host "a dry run needs a scratch -Data folder, never the test data"; exit 2 }
 if ($Dry -and -not $FakeProgram) { $FakeProgram = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "a4-fakeprogram.ps1" } # $PSScriptRoot is empty in a default of PowerShell 5.1

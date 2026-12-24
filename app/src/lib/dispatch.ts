@@ -8,8 +8,6 @@
 
 import { aiGate, coolDown, dayKey, recordAi, type PetData } from "./state.ts";
 
-/** The cap scale of the experiment: 60 x 2 = 120 chats a day (ADR-0165, decision 1). */
-export const DUO_CAP_SCALE = 2;
 
 // ---------------------------------------------------------------- sends (row 13)
 
@@ -81,7 +79,7 @@ export class ChargeNotSaved extends Error { readonly reason: unknown; constructo
 export class NotIssued extends Error { constructor() { super("not issued"); } }
 
 /** The quota as the Conversation's `allow` and the model call see it. `persist` is the page's acknowledged write (PetWriter.save). */
-export interface QuotaHost { get(): PetData; set(d: PetData): void; persist(): Promise<void>; now(): number; duo: boolean; log?(line: string): void }
+export interface QuotaHost { get(): PetData; set(d: PetData): void; persist(): Promise<void>; now(): number; log?(line: string): void }
 
 /** The charge taken back: the in-memory count of the day it was made goes down by one (never below zero, never on another day). */
 export function unrecordChat(d: PetData, day: string): PetData {
@@ -90,11 +88,10 @@ export function unrecordChat(d: PetData, day: string): PetData {
 }
 
 export function quota(h: QuotaHost) {
-  const scale = h.duo ? DUO_CAP_SCALE : 1;
   const usage = () => { const a = h.get().ai; return `usage chat=${a.chat} day=${a.day} cool=${a.coolUntil > h.now() ? "on" : "off"}`; };
   return {
     /** "ok", "cooldown" or "cap", for one more chat request now. */
-    gate: () => aiGate(h.get(), "chat", h.now(), scale),
+    gate: () => aiGate(h.get(), "chat", h.now()),
     /** One request is about to be issued: it is counted and the count is written; resolves when the write is acknowledged (the day it was charged to).
      *  A failed write takes the count back in memory and rejects with ChargeNotSaved: the request must not be issued. */
     async charge(): Promise<string> {

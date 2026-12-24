@@ -1,5 +1,6 @@
 # The matrix of DU-12 (docs/plans/duo-mentions-review.md, section 3): each row is a start state (who is out), one message and what must follow: who is on the screen, who spoke, and that the saved state and the windows agree. Canned replies, no key. Clicks only inside windows of the program under test.
 param([switch]$OldShow, [string]$Out = "$env:TEMP\duo-focus", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

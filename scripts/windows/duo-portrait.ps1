@@ -1,5 +1,6 @@
 # Issue 15 (revision r1) check: Paws as an invited round portrait. Rows for AC1, AC6, AC7 and the captures of AC9; canned replies (STREAKBOOM_DUO_FAKE), the portrait flag on. Keys only while the program under test has the keyboard.
 param([switch]$OldShow, [string]$Out = "$env:TEMP\duo-focus", [string]$Exe = "D:\Claude\projects\streakboom-i15\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

@@ -1,5 +1,6 @@
 # Issue 17 (Codex return of d17bf45) and issue 18: the indicator with a draft (typing, cancelling, sending an invite), an interrupted fade, an invitation at the daily cap (synthetic usage in the test data, the normal gate, no fake replies), and Peak's own turn in the box. Keys only while the program under test has the keyboard.
 param([switch]$OldShow, [string]$Out = "$env:TEMP\duo-focus", [string]$Exe = "D:\Claude\projects\streakboom-i17\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

@@ -2,6 +2,7 @@
 # that the real keys (Ctrl+Alt+P, Ctrl+Alt+Shift+P) show the chat box and send everyone in, and the Settings section. Keys are sent only after the program reports both registered:
 # a registered combination is taken by Windows before any window sees it, so it cannot reach the person's own programs. Canned replies; no brain, no key.
 param([string]$Out = "$env:TEMP\duo-hotkeys", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

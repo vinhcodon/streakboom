@@ -1,5 +1,6 @@
 # Issue 18, report 3: when Paws answers first and Peak second, Peak's chat row and its expression must begin on the same beat. Canned replies (Peak "Fine, as usual.", Paws "Duty is done…" / "Splendid…"). Reads the log: when Peak's line was written, when its row was presented, when its expression began.
 param([switch]$OldShow, [string]$Out = "$env:TEMP\duo-focus", [string]$Exe = "D:\Claude\projects\streakboom-i17\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

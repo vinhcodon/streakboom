@@ -71,10 +71,11 @@ export interface UiStrings {
   memCallMe: string;
   shortcutsTitle: string;
   shortcutsIntro: string;
-  shortcutInvite: string; // ADR-0177: the help's one line on inviting Paws (the Shortcuts card, shown with the experiment only)
+  shortcutInvite: string; // ADR-0177: the help's one line on inviting Paws (the Shortcuts card)
   shortcutBox: string;
   shortcutPress: string;
   shortcutReset: string;
+  shortcutNone: string;
   shortcutInBox: string;
   shortcutNeeds: string;
   shortcutNotActive: string;
@@ -291,11 +292,12 @@ export const UI: Record<Lang, UiStrings> = {
     memLearn: "Remember my habits (when I show up, how often I touch it)",
     memCallMe: "Call me",
     shortcutsTitle: "Shortcuts",
-    shortcutsIntro: "One shortcut works from any program while Streakboom runs: it opens the chat box. Streakboom learns only that this combination was pressed, never any other key. Press the keys to change it; Esc cancels.",
+    shortcutsIntro: "You can set one shortcut that opens the chat box from any program while Streakboom runs. None is set at first: click the button and press the keys (Esc cancels); “Remove the shortcut” clears it. Streakboom learns only that this combination was pressed, never any other key.",
     shortcutInvite: "To invite Paws into the chat, type “call Paws” or choose “Invite Paws in” from the tray menu. In the chat box, @Paws speaks to Paws alone.",
     shortcutBox: "Open the chat box",
     shortcutPress: "Press the keys…",
-    shortcutReset: "Back to the defaults",
+    shortcutReset: "Remove the shortcut",
+    shortcutNone: "Not set",
     shortcutInBox: "In the chat box: Enter sends, Shift+Enter breaks the line, Esc clears the field and then hides the box, the up arrow brings back the last message, a name or @name in a message picks one pet (otherwise whoever is out hears), and / opens the commands.",
     shortcutNeeds: "Hold Ctrl, Alt or Win and press a letter, a digit, F1 to F12 or Space.",
     shortcutNotActive: "is not active",
@@ -334,7 +336,7 @@ export const UI: Record<Lang, UiStrings> = {
         step3: "Copy the key and paste it below.",
         open: "Open Anthropic Console",
         age: "I am 18 or older (Anthropic requires this)",
-        cost: "Paid: Anthropic bills you per use and the account needs credit. A Claude Pro or Team subscription does not include the API. I keep answers short and cap daily use (60 chats, 6 unprompted lines). Tip: set a low monthly spend limit in the Console.",
+        cost: "Paid: Anthropic bills you per use and the account needs credit. A Claude Pro or Team subscription does not include the API. I keep answers short and cap daily use (60 chats, or 120 on a day Paws joins, and 6 unprompted lines). Tip: set a low monthly spend limit in the Console.",
         dataNote: "What you send me goes to Anthropic to be answered; see Anthropic's terms for how it handles API data. Don't tell me anything sensitive. I also jot down a few lasting facts from our chats; they stay on this computer and go to Anthropic with each chat (you can see, edit or turn this off in Memory).",
         keyNote: "Your key stays on this computer and is only sent to Anthropic. Tip: make a key just for me so it's easy to revoke.",
       },
@@ -347,7 +349,7 @@ export const UI: Record<Lang, UiStrings> = {
         step3: "Copy the key and paste it below.",
         open: "Open OpenAI Platform",
         age: "I am 18 or older (OpenAI requires this)",
-        cost: "Paid: OpenAI bills you per use. A ChatGPT Plus subscription does not include the API. I keep answers short and cap daily use (60 chats, 6 unprompted lines). Tip: set a low monthly spend limit in the platform's billing settings.",
+        cost: "Paid: OpenAI bills you per use. A ChatGPT Plus subscription does not include the API. I keep answers short and cap daily use (60 chats, or 120 on a day Paws joins, and 6 unprompted lines). Tip: set a low monthly spend limit in the platform's billing settings.",
         dataNote: "What you send me goes to OpenAI to be answered; see OpenAI's terms for how it handles API data. Don't tell me anything sensitive. I also jot down a few lasting facts from our chats; they stay on this computer and go to OpenAI with each chat (you can see, edit or turn this off in Memory).",
         keyNote: "Your key stays on this computer and is only sent to OpenAI. Tip: make a key just for me so it's easy to revoke.",
       },
@@ -561,11 +563,12 @@ export const UI: Record<Lang, UiStrings> = {
     memLearn: "Nhớ thói quen của tôi (giờ tôi hay mở, số lần chạm)",
     memCallMe: "Hãy gọi tôi là",
     shortcutsTitle: "Phím tắt",
-    shortcutsIntro: "Một phím tắt hoạt động từ mọi chương trình khi Streakboom đang chạy: nó mở hộp chat. Streakboom chỉ biết tổ hợp này vừa được bấm, không biết phím nào khác. Nhấn tổ hợp mới để đổi; Esc để hủy.",
+    shortcutsIntro: "Bạn có thể đặt một phím tắt để mở hộp chat từ mọi chương trình khi Streakboom đang chạy. Ban đầu chưa có phím nào: bấm vào nút rồi nhấn tổ hợp phím (Esc để hủy); “Bỏ phím tắt” để xóa. Streakboom chỉ biết tổ hợp này vừa được bấm, không biết phím nào khác.",
     shortcutInvite: "Để mời Paws vào trò chuyện, gõ “gọi Paws” hoặc chọn “Mời Paws vào” trong menu khay. Trong khung trò chuyện, @Paws là để nói riêng với Paws.",
     shortcutBox: "Mở hộp chat",
     shortcutPress: "Nhấn tổ hợp phím…",
-    shortcutReset: "Về mặc định",
+    shortcutReset: "Bỏ phím tắt",
+    shortcutNone: "Chưa đặt",
     shortcutInBox: "Trong hộp chat: Enter để gửi, Shift+Enter xuống dòng, Esc xóa ô rồi ẩn hộp, mũi tên lên gọi lại câu trước, gõ tên hoặc @tên trong tin để chọn một con (không thì con nào đang ở ngoài cũng nghe), và / mở danh sách lệnh.",
     shortcutNeeds: "Giữ Ctrl, Alt hoặc Win rồi nhấn một chữ cái, một chữ số, F1 đến F12 hoặc Space.",
     shortcutNotActive: "chưa hoạt động",
@@ -604,7 +607,7 @@ export const UI: Record<Lang, UiStrings> = {
         step3: "Sao chép key rồi dán vào ô bên dưới.",
         open: "Mở Anthropic Console",
         age: "Mình từ 18 tuổi trở lên (Anthropic yêu cầu)",
-        cost: "Trả phí: Anthropic tính tiền theo lượt dùng và tài khoản cần có tiền. Gói Claude Pro hay Team không bao gồm API. Mình giữ câu trả lời ngắn và giới hạn mỗi ngày (60 lượt chat, 6 câu tự nói). Mẹo: đặt giới hạn chi tiêu hằng tháng thấp trong Console.",
+        cost: "Trả phí: Anthropic tính tiền theo lượt dùng và tài khoản cần có tiền. Gói Claude Pro hay Team không bao gồm API. Mình giữ câu trả lời ngắn và giới hạn mỗi ngày (60 lượt chat, hoặc 120 vào ngày có Paws ghé, và 6 câu tự nói). Mẹo: đặt giới hạn chi tiêu hằng tháng thấp trong Console.",
         dataNote: "Những gì bạn gửi cho mình sẽ đến Anthropic để được trả lời; xem điều khoản của Anthropic về cách họ xử lý dữ liệu API. Đừng kể điều nhạy cảm nhé. Mình cũng ghi lại vài điều lâu dài từ các cuộc trò chuyện; chúng nằm trên máy này và được gửi cho Anthropic cùng mỗi lần chat (bạn xem, sửa hoặc tắt trong mục Trí nhớ).",
         keyNote: "Key chỉ nằm trên máy này và chỉ được gửi cho Anthropic. Mẹo: tạo một key riêng cho mình để dễ thu hồi.",
       },
@@ -617,7 +620,7 @@ export const UI: Record<Lang, UiStrings> = {
         step3: "Sao chép key rồi dán vào ô bên dưới.",
         open: "Mở OpenAI Platform",
         age: "Mình từ 18 tuổi trở lên (OpenAI yêu cầu)",
-        cost: "Trả phí: OpenAI tính tiền theo lượt dùng. Gói ChatGPT Plus không bao gồm API. Mình giữ câu trả lời ngắn và giới hạn mỗi ngày (60 lượt chat, 6 câu tự nói). Mẹo: đặt giới hạn chi tiêu hằng tháng thấp trong phần thanh toán của trang đó.",
+        cost: "Trả phí: OpenAI tính tiền theo lượt dùng. Gói ChatGPT Plus không bao gồm API. Mình giữ câu trả lời ngắn và giới hạn mỗi ngày (60 lượt chat, hoặc 120 vào ngày có Paws ghé, và 6 câu tự nói). Mẹo: đặt giới hạn chi tiêu hằng tháng thấp trong phần thanh toán của trang đó.",
         dataNote: "Những gì bạn gửi cho mình sẽ đến OpenAI để được trả lời; xem điều khoản của OpenAI về cách họ xử lý dữ liệu API. Đừng kể điều nhạy cảm nhé. Mình cũng ghi lại vài điều lâu dài từ các cuộc trò chuyện; chúng nằm trên máy này và được gửi cho OpenAI cùng mỗi lần chat (bạn xem, sửa hoặc tắt trong mục Trí nhớ).",
         keyNote: "Key chỉ nằm trên máy này và chỉ được gửi cho OpenAI. Mẹo: tạo một key riêng cho mình để dễ thu hồi.",
       },
@@ -831,11 +834,12 @@ export const UI: Record<Lang, UiStrings> = {
     memLearn: "習慣を覚える（いつ来るか、どのくらいさわるか）",
     memCallMe: "わたしの呼び方",
     shortcutsTitle: "ショートカット",
-    shortcutsIntro: "Streakboomの実行中は、どのプログラムからでも使えるショートカットが1つあります。チャットボックスを開きます。Streakboomが知るのはこの組み合わせが押されたことだけで、ほかのキーは一切見ません。変えるにはキーを押してください。Escで取り消し。",
+    shortcutsIntro: "Streakboomの実行中、どのプログラムからでもチャットボックスを開けるショートカットを1つ設定できます。最初は何も設定されていません。ボタンを押してからキーを押してください（Escで取り消し）。「ショートカットを解除」で消せます。Streakboomが知るのはこの組み合わせが押されたことだけで、ほかのキーは一切見ません。",
     shortcutInvite: "Pawsをチャットに呼ぶには「Pawsを呼んで」と入力するか、トレイメニューの「Pawsを呼ぶ」を選んでね。チャットボックスでは、@PawsでPawsだけに話しかけられるよ。",
     shortcutBox: "チャットボックスを開く",
     shortcutPress: "キーを押してください…",
-    shortcutReset: "初期設定に戻す",
+    shortcutReset: "ショートカットを解除",
+    shortcutNone: "未設定",
     shortcutInBox: "チャットボックス内：Enterで送信、Shift+Enterで改行、Escで入力欄を消し、もう一度で閉じる、↑で直前のメッセージ、名前や@名前で1匹だけに話しかけ（なければ外にいる子みんなに届く）、/でコマンド一覧。",
     shortcutNeeds: "Ctrl、Alt、Winのいずれかを押しながら、英字・数字・F1〜F12・Spaceを押してください。",
     shortcutNotActive: "は無効です",
@@ -874,7 +878,7 @@ export const UI: Record<Lang, UiStrings> = {
         step3: "キーをコピーして、下に貼りつけてね。",
         open: "Anthropic Console を開く",
         age: "18歳以上です（Anthropicの条件）",
-        cost: "有料だよ。Anthropicが使った分だけ請求して、アカウントにクレジットが必要なんだ。ClaudeのProやTeamの契約にはAPIは入ってないよ。返事は短くして、1日の使いすぎにも上限をつけてるよ（チャット60回、自分から話すのは6回）。ヒント：Consoleで月の上限額を低めにしておいてね。",
+        cost: "有料だよ。Anthropicが使った分だけ請求して、アカウントにクレジットが必要なんだ。ClaudeのProやTeamの契約にはAPIは入ってないよ。返事は短くして、1日の使いすぎにも上限をつけてるよ（チャット60回、Pawsが来た日は120回、自分から話すのは6回）。ヒント：Consoleで月の上限額を低めにしておいてね。",
         dataNote: "送った内容は返事のためにAnthropicに届くよ。APIデータの扱いはAnthropicの利用規約を見てね。大事なことは話さないでね。それと、おしゃべりから長く覚えておきたいことをメモするよ。メモはこのパソコンにだけ残って、チャットのたびにAnthropicにも送られるんだ（「記憶」で見たり、直したり、オフにしたりできるよ）。",
         keyNote: "キーはこのパソコンにだけ残って、Anthropicにだけ送られるよ。ヒント：わたし専用のキーを作ると、あとで取り消しやすいよ。",
       },
@@ -887,7 +891,7 @@ export const UI: Record<Lang, UiStrings> = {
         step3: "キーをコピーして、下に貼りつけてね。",
         open: "OpenAI Platform を開く",
         age: "18歳以上です（OpenAIの条件）",
-        cost: "有料だよ。OpenAIが使った分だけ請求するんだ。ChatGPT Plusの契約にはAPIは入ってないよ。返事は短くして、1日の使いすぎにも上限をつけてるよ（チャット60回、自分から話すのは6回）。ヒント：プラットフォームの支払い設定で月の上限額を低めにしておいてね。",
+        cost: "有料だよ。OpenAIが使った分だけ請求するんだ。ChatGPT Plusの契約にはAPIは入ってないよ。返事は短くして、1日の使いすぎにも上限をつけてるよ（チャット60回、Pawsが来た日は120回、自分から話すのは6回）。ヒント：プラットフォームの支払い設定で月の上限額を低めにしておいてね。",
         dataNote: "送った内容は返事のためにOpenAIに届くよ。APIデータの扱いはOpenAIの利用規約を見てね。大事なことは話さないでね。それと、おしゃべりから長く覚えておきたいことをメモするよ。メモはこのパソコンにだけ残って、チャットのたびにOpenAIにも送られるんだ（「記憶」で見たり、直したり、オフにしたりできるよ）。",
         keyNote: "キーはこのパソコンにだけ残って、OpenAIにだけ送られるよ。ヒント：わたし専用のキーを作ると、あとで取り消しやすいよ。",
       },

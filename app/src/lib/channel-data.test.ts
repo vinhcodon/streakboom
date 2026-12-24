@@ -99,3 +99,16 @@ test("ADR-0200 decision 2c: pawsIntroduced is added with a default; an older mem
   assert.equal(m.pawsIntroduced, true);
   assert.deepEqual(parseMemory(JSON.stringify(m)), m, "read back the same");
 });
+
+test("ai.pawsDay is add-only: a file without it, or with a wrong type, reads as never joined, and it is kept when written back", () => {
+  const d = JSON.parse(JSON.stringify(defaultData(NOW))) as Record<string, any>;
+  delete d.ai.pawsDay;
+  assert.equal(parse(JSON.stringify(d), NOW).ai.pawsDay, "");
+  d.ai.pawsDay = 7;
+  assert.equal(parse(JSON.stringify(d), NOW).ai.pawsDay, "");
+  d.ai.pawsDay = "2026-11-14";
+  d.ai.chat = 70;
+  const p = parse(JSON.stringify(d), NOW);
+  assert.equal(p.ai.pawsDay, "2026-11-14");
+  assert.equal(p.ai.chat, 70);
+});

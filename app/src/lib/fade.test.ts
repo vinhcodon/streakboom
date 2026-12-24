@@ -90,11 +90,11 @@ function lineChainOf(throwAt?: number) {
   const src = stripTypeScriptTypes(slice("  function enqueueLine(l: Line) {", "\n      .finally(() => { chainSteps--; });\n  }"));
   let resolveRead: (() => void)[] = [];
   let n = 0;
-  const fn = new Function("presenter", "syncLog", "invoke", "presentable", "quiet", "away", "talk", "pose", "enter", "moodBeat", "data", "sayAs", "clipReply", "readBeat", "pause",
+  const fn = new Function("presenter", "syncLog", "invoke", "wordsLog", "presentable", "quiet", "away", "talk", "pose", "enter", "moodBeat", "data", "sayAs", "clipReply", "readBeat", "pause",
     `let lineGen = 0; let lineChain = Promise.resolve(); let chainSteps = 0; ${src}; return { enqueueLine, steps: () => chainSteps, chain: () => lineChain };`);
   const pause = () => new Promise<void>((r) => resolveRead.push(r));
   const api = fn(
-    { written() {}, present: () => true, drop: () => ({ dropped: 0 }) }, () => {}, () => Promise.resolve(), () => true, false, false, { room: {} }, "idle", () => {},
+    { written() {}, present: () => true, drop: () => ({ dropped: 0 }) }, () => {}, () => Promise.resolve(), () => {}, () => true, false, false, { room: {} }, "idle", () => {},
     () => ({ steps: [{ pose: null }] }), { settings: { gentle: false } },
     async () => { n++; if (n === throwAt) throw new Error("bubble failed"); return true; }, (t: string) => t, () => 1000, pause);
   return { api, release: () => { const r = resolveRead; resolveRead = []; r.forEach((f) => f()); } };
@@ -158,6 +158,7 @@ function pageDispatch(soloPanel = "none", startPhase = "compose") {
       if (cmd === "duo_log") log.push(String(args.line)); else log.push(`${cmd} ${args.round ?? ""}`.trim());
       return Promise.resolve();
     },
+    wordsLog: (line: string) => { log.push(line); }, // the page's gate for lines with words, open here as in the test build
     refreshPawsOut: () => g.presence.p,
     outNow: () => ({ peak: true, paws: false }),
     isDuoCommand: () => false, parseCallMe: () => null, summons: () => [], parseRelay: () => null, addressees: () => ["peak"],

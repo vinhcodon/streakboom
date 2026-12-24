@@ -2,6 +2,7 @@
 # person to try), the box at the bottom right, text pasted into the real input (only when the program under test has the keyboard), the box hiding when focus
 # goes to a pet, and a single click cancelled by the double click that follows it. Canned replies (STREAKBOOM_DUO_FAKE): no brain, no key.
 param([string]$Out = "$env:TEMP\duo-box", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

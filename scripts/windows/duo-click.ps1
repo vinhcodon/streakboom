@@ -3,6 +3,7 @@
 # Step "start" launches the program and leaves it running; the other steps act on the running program. Pictures and the trace go to -Out.
 param([ValidateSet("start", "dblclick", "click", "type", "flow", "stop")][string]$Step, [int]$InX = 0, [int]$InY = 0, [string]$Out = "$env:TEMP\duo-click", [string]$Who = "paws", [int]$X = 0, [int]$Y = 0, [string]$Text = "",
       [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

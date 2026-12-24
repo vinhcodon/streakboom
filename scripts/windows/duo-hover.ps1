@@ -2,6 +2,7 @@
 # Clicks only inside the windows of the program under test; keys only while it has the keyboard. No click is made on the ambient box (it is click-through: that is the point).
 # Clicks only inside the windows of the program under test; keys only while it has the keyboard.
 param([string]$Out = "$env:TEMP\duo-ambient", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

@@ -507,6 +507,8 @@ try {
   if (-not (Test-Path $Data)) { VoidErr "no data folder $Data (the runner makes it)" }
   CheckNoProvider # the earlier program's log, before it is removed
   Remove-Item (Join-Path $Data "duo-log.txt"), (Join-Path $Data "duo.json"), (Join-Path $Data "duo-cmd.txt"), (Join-Path $Data "dry-front.txt"), (Join-Path $Data "dry-key.txt"), (Join-Path $Data "dry-input.txt") -ErrorAction SilentlyContinue
+  # no shortcut is set by default (ADR-0205): the test data folder gets the one the real-keys case presses, read by the program at its start
+  [System.IO.File]::WriteAllText((Join-Path $Data "duo-keys.json"), '{"box":"Ctrl+Alt+P"}', [System.Text.Encoding]::ASCII)
   Note "STEP" "starting the test's own stand-in window"
   StartStandIn
   Note "STEP" "stand-in window up"

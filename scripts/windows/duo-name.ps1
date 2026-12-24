@@ -1,6 +1,7 @@
 # What the pets call the person (ADR-0144), exp/duo-prototype only: the hint in the empty chat box, "call me X" typed through the developer channel, /name X typed with the real keys,
 # the field on the General page of Settings. Pictures are cropped to our own windows. Canned replies; no brain, no key.
 param([string]$Out = "$env:TEMP\duo-name", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

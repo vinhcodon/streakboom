@@ -1,5 +1,5 @@
-//! The duo prototype (exp/duo-prototype only, ADR-0139): who is on the screen, Peak and Paws. **Behind the developer flag
-//! `STREAKBOOM_DUO=1`, off by default; never on main, never in a release.** The rule is the one of `app/src/lib/duo.ts` (pure logic, tested there);
+//! The duo (ADR-0139, ADR-0205): who is on the screen, Peak and Paws. **On in every build; `STREAKBOOM_DUO=0` switches it
+//! off, for baselines and tests.** The rule is the one of `app/src/lib/duo.ts` (pure logic, tested there);
 //! the tray needs it while the pet page may be hidden, so it is mirrored here with its own tests. The state is `duo.json` in the data
 //! folder (not `pet.json`: a Stable build rewrites that file and drops fields it does not know).
 //!
@@ -146,20 +146,34 @@ pub fn nearest_entrance(x: i32, y: i32, size: i32, mons: &[Mon]) -> Option<Entra
 
 pub struct Duo { state: Mutex<DuoState>, path: PathBuf, busy: AtomicBool }
 
-pub fn enabled() -> bool { std::env::var("STREAKBOOM_DUO").is_ok_and(|v| v == "1") }
+pub fn enabled() -> bool { duo_on(std::env::var("STREAKBOOM_DUO").ok().as_deref()) }
+pub fn duo_on(var: Option<&str>) -> bool { var != Some("0") }
+/// Whether this is the test build, noted once at the start of the setup for the questions asked without a handle to the app. Not noted reads as "no".
+static TEST_BUILD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+pub fn note_build(app: &AppHandle) { let _ = TEST_BUILD.set(test_build(app)); }
 
-/// Issue 15 (revision r1): Paws as an invited round portrait beside the chat, instead of the walking window. A developer flag on top of the duo flag; off,
-/// the walking prototype is unchanged (the way back).
-pub fn portrait() -> bool { enabled() && std::env::var("STREAKBOOM_PAWS_PORTRAIT").is_ok_and(|v| v == "1") }
+/// The identifier of the test build (`tauri.duospike.conf.json`). The developer channels of the duo are honoured there and nowhere else: the command file with
+/// its result and dump files, the log, the canned replies and the no-brain switch. Decided from the app's own identifier, never from the environment, so no
+/// program on the computer can open one; any other identifier means off.
+pub const TEST_IDENTIFIER: &str = "com.streakboom.duospike";
+pub fn is_test_build(identifier: &str) -> bool { identifier == TEST_IDENTIFIER }
+pub fn test_build(app: &AppHandle) -> bool { is_test_build(&app.config().identifier) }
+/// For the pages: they send no word of the person or of a pet to the log outside the test build.
+#[tauri::command]
+pub fn duo_test_build(app: AppHandle) -> bool { test_build(&app) }
+
+/// Issue 15's round portrait beside the chat: a reference kept for the test build only (`STREAKBOOM_PAWS_PORTRAIT=1`); no release reaches it.
+pub fn portrait() -> bool { portrait_on(enabled(), *TEST_BUILD.get().unwrap_or(&false), std::env::var("STREAKBOOM_PAWS_PORTRAIT").ok().as_deref()) }
+pub fn portrait_on(duo: bool, test_build: bool, var: Option<&str>) -> bool { duo && test_build && var == Some("1") }
 #[tauri::command]
 pub fn duo_portrait() -> bool { portrait() }
 
-/// Issue 17 (revision r1, option A): Paws joins the chat as a member, with no window at all; Peak stays the only pet on the desktop. A developer flag on top of
-/// the duo flag (`STREAKBOOM_PAWS_CHAT=1`); the portrait of #15 (`STREAKBOOM_PAWS_PORTRAIT=1`) stays as the reference, and with neither the walking Paws runs.
-pub fn chat_member() -> bool { enabled() && !portrait() && std::env::var("STREAKBOOM_PAWS_CHAT").is_ok_and(|v| v == "1") }
+/// Paws joins the chat as a member (issue 17, ADR-0165, ADR-0205), with no window at all; Peak stays the only pet on the desktop. The only way Paws appears
+/// outside the test build's portrait: the walking Paws of the prototype is not reached while the duo is on.
+pub fn chat_member() -> bool { enabled() && !portrait() }
 /// A visit: Paws belongs to one opening of the chat (the portrait and the chat member both).
 pub fn visit_mode() -> bool { portrait() || chat_member() }
-/// How Paws appears: "walk" (the prototype), "portrait" (#15 r1) or "chat" (#17 r1). The pages ask it once.
+/// How Paws appears: "chat", "portrait" (test build), or "walk" with the duo switched off (the pages then ignore it). The pages ask it once.
 #[tauri::command]
 pub fn duo_paws_mode() -> String { (if chat_member() { "chat" } else if portrait() { "portrait" } else { "walk" }).into() }
 const PORTRAIT: f64 = 104.0; // logical px: the round frame beside the chat
@@ -217,7 +231,7 @@ pub fn duo_membership(app: AppHandle, out: bool) -> String {
     }
 }
 
-/// Called at the end of the setup, only with the flag: restores who was out.
+/// Called at the end of the setup, unless the duo is switched off: restores who was out.
 pub fn init(app: &AppHandle) {
     let Ok(dir) = app.path().app_data_dir() else { return };
     let path = dir.join("duo.json");
@@ -235,7 +249,7 @@ pub fn init(app: &AppHandle) {
     crate::duo_keys::init(app);
     let _ = APP.set(app.clone());
     presence_changed(); // at start
-    spawn_dev_commands(app.clone(), dir);
+    if test_build(app) { spawn_dev_commands(app.clone(), dir); }
     let a = app.clone();
     std::thread::spawn(move || loop { std::thread::sleep(Duration::from_secs(3)); sync_windows(&a); });
 }
@@ -350,7 +364,8 @@ pub fn duo_enabled() -> bool { enabled() }
 
 /// Developer channel: canned replies instead of the model (`STREAKBOOM_DUO_FAKE=1`), so the talk is checked without a key.
 #[tauri::command]
-pub fn duo_fake() -> bool { enabled() && std::env::var("STREAKBOOM_DUO_FAKE").is_ok_and(|v| v == "1") }
+pub fn duo_fake(app: AppHandle) -> bool { fake_on(enabled(), std::env::var("STREAKBOOM_DUO_FAKE").ok().as_deref(), &app.config().identifier) }
+pub fn fake_on(duo: bool, var: Option<&str>, identifier: &str) -> bool { duo && var == Some("1") && is_test_build(identifier) }
 
 fn label_of(pet: &str) -> &'static str { if pet == "paws" { PAWS_LABEL } else { "main" } }
 
@@ -933,6 +948,7 @@ pub fn duo_log(app: AppHandle, line: String) { log(&app, &line); }
 
 pub fn log(app: &AppHandle, line: &str) {
     use std::io::Write;
+    if !test_build(app) { return; } // a release writes no duo log at all
     let Ok(dir) = app.path().app_data_dir() else { return };
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("duo-log.txt")) {
         let _ = writeln!(f, "{} {}", now_ms(), line.chars().take(200).collect::<String>());

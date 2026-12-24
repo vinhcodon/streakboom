@@ -11,6 +11,7 @@
 # the run; a script error makes the run VOID (exit 2), a FAIL exits 1. This file is saved as UTF-8 with a BOM (Windows PowerShell 5.1 needs it for the words).
 param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Out,
       [string]$Data = "$env:APPDATA\com.streakboom.duospike") # the test build's own data folder (a dry run passes another)
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force $Out | Out-Null
 $logFile = Join-Path $Out "duo-hint-log.txt"

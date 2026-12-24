@@ -3,12 +3,11 @@ mod claude;
 mod fastpass;
 mod ground;
 mod platform;
-mod spike; // the duo render spike (exp/duo-prototype only)
 mod duo;
 mod fade; // T3a: the clock of the chat box's automatic fade and the tray's act on the box (pure)
 mod boxlife; // ADR-0203: when the closed box window may be destroyed (pure)
 mod press; // T3b1: where a press goes with the group chat (pure)
-mod duo_keys; // the duo prototype, behind STREAKBOOM_DUO=1 (exp/duo-prototype only)
+mod duo_keys; // the duo's global shortcut (ADR-0159, ADR-0205)
 mod openai;
 mod picture;
 mod layout;
@@ -1074,17 +1073,19 @@ fn current_model(state: &AppState) -> String {
 
 /// A test build never contacts a provider (C1, 2026-12-23): a canned-reply run (`STREAKBOOM_DUO_FAKE`), or `STREAKBOOM_TEST_NO_BRAIN=1` in the duospike build
 /// only; Stable and Preview never honour that variable. The duospike build reads the same stored key as the installed Peak, so the cut is here, before the key
-/// is read and before any network.
+/// is read and before any network. The release-check build (`tauri.releasecheck.conf.json`, never released) is cut off the same way, by its identifier alone:
+/// everywhere else it behaves as a release, the developer channels off.
+const RELEASE_CHECK_IDENTIFIER: &str = "com.streakboom.releasecheck";
 fn provider_is_blocked(fake: bool, no_brain: Option<&str>, identifier: &str) -> bool {
-    fake || (no_brain == Some("1") && identifier == "com.streakboom.duospike")
+    identifier == RELEASE_CHECK_IDENTIFIER || fake || (no_brain == Some("1") && duo::is_test_build(identifier))
 }
 
 /// The guard of every command that contacts a provider. A refusal is a network error (as offline: no key marked bad, no setting changed) and a line in duo-log
 /// with the command's name only.
 fn provider_blocked(app: &AppHandle, command: &str) -> Result<(), AiError> {
-    if !provider_is_blocked(duo::duo_fake(), std::env::var("STREAKBOOM_TEST_NO_BRAIN").ok().as_deref(), &app.config().identifier) {
+    if !provider_is_blocked(duo::duo_fake(app.clone()), std::env::var("STREAKBOOM_TEST_NO_BRAIN").ok().as_deref(), &app.config().identifier) {
         // every request passes here: in the duospike build each one leaves a line, so that a run can show that none was made
-        if app.config().identifier == "com.streakboom.duospike" { duo::log(app, &format!("provider request: {command}")); }
+        if duo::test_build(app) { duo::log(app, &format!("provider request: {command}")); }
         return Ok(());
     }
     duo::log(app, &format!("provider blocked: {command}"));
@@ -1094,7 +1095,7 @@ fn provider_blocked(app: &AppHandle, command: &str) -> Result<(), AiError> {
 /// A line for a measuring run: written in the duospike build only, with the experiment on or off.
 #[tauri::command]
 fn test_log(app: AppHandle, line: String) {
-    if app.config().identifier == "com.streakboom.duospike" { duo::log(&app, &line); }
+    if duo::test_build(&app) { duo::log(&app, &line); }
 }
 
 /// One request to the active provider, with failover to another model when the model is unknown,
@@ -1946,8 +1947,13 @@ fn perch_trace(app: AppHandle, step: String) {
 /// A test aid (E29): whether a named switch is set in the environment. Only the names listed here can be asked; they change a behaviour
 /// being measured and are never set for a person.
 #[tauri::command]
-fn dev_flag(name: String) -> bool {
-    matches!(name.as_str(), "STREAKBOOM_NO_SETTLE" | "STREAKBOOM_DUO_NOBRAIN") && std::env::var(&name).as_deref() == Ok("1")
+fn dev_flag(app: AppHandle, name: String) -> bool {
+    dev_flag_on(&name, std::env::var(&name).ok().as_deref(), &app.config().identifier)
+}
+
+fn dev_flag_on(name: &str, value: Option<&str>, identifier: &str) -> bool {
+    let asked = name == "STREAKBOOM_NO_SETTLE" || (name == "STREAKBOOM_DUO_NOBRAIN" && duo::is_test_build(identifier)); // no-brain: the test build only
+    asked && value == Some("1")
 }
 
 /// The chat gate and the chat count (`chat-trace.log`, E28): a number of characters and the count of the day, never the words.
@@ -2149,10 +2155,8 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(updater::PendingUpdate::default())
         .setup(|app| {
+            duo::note_build(app.handle()); // before anything asks how Paws appears
             brain::forget_retired_keys(); // Groq is retired (ADR-0150); its stored key goes with it
-            if let Some(m) = spike::mode() {
-                return spike::setup(app, &m); // a measurement scenario, not the pet
-            }
             let dir = app.path().app_data_dir()?;
             let _ = fs::create_dir_all(&dir);
             let path = dir.join("state.json");
@@ -2259,7 +2263,6 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            spike::spike_phase,
             duo::duo_stage,
             duo::duo_pos,
             duo::duo_paws_drag,
@@ -2308,6 +2311,7 @@ pub fn run() {
             duo_second_start_resume,
             duo::chatbox_take_prefill,
             duo::duo_fake,
+            duo::duo_test_build,
             duo::duo_face,
             duo::duo_nod,
             brain_paws_store_key,
@@ -2383,6 +2387,41 @@ mod away_tests {
 
     use super::*;
 
+    #[test]
+    fn the_duo_is_on_unless_switched_off_and_the_portrait_is_the_test_builds() {
+        assert!(duo::duo_on(None) && duo::duo_on(Some("1")) && duo::duo_on(Some("")));
+        assert!(!duo::duo_on(Some("0")));
+        assert!(duo::portrait_on(true, true, Some("1")));
+        assert!(!duo::portrait_on(true, false, Some("1")), "no portrait in a release");
+        assert!(!duo::portrait_on(true, true, None) && !duo::portrait_on(false, true, Some("1")));
+    }
+
+    #[test]
+    fn the_release_check_build_never_reaches_a_provider_and_is_otherwise_a_release() {
+        let check = "com.streakboom.releasecheck";
+        assert!(provider_is_blocked(false, None, check) && provider_is_blocked(false, Some("1"), check));
+        for id in ["com.streakboom.app", "com.streakboom.duospike", "com.streakboom.releasecheck2", "com.streakboom.unknown"] {
+            assert!(!provider_is_blocked(false, None, id), "{id}");
+        }
+        assert!(provider_is_blocked(true, None, "com.streakboom.duospike") && provider_is_blocked(false, Some("1"), "com.streakboom.duospike"));
+        assert!(!provider_is_blocked(false, Some("1"), "com.streakboom.app") && !provider_is_blocked(false, Some("1"), "com.streakboom.unknown"));
+        assert!(!duo::is_test_build(check) && !duo::fake_on(true, Some("1"), check) && !dev_flag_on("STREAKBOOM_DUO_NOBRAIN", Some("1"), check));
+    }
+
+    #[test]
+    fn the_developer_channels_exist_in_the_test_build_only() {
+        assert!(duo::is_test_build("com.streakboom.duospike"));
+        for id in ["com.streakboom.app", "com.streakboom.preview", "com.streakboom.releasecheck", "com.streakboom.duospike2", "COM.STREAKBOOM.DUOSPIKE", ""] {
+            assert!(!duo::is_test_build(id), "{id}");
+            assert!(!duo::fake_on(true, Some("1"), id), "canned replies: {id}");
+            assert!(!dev_flag_on("STREAKBOOM_DUO_NOBRAIN", Some("1"), id), "no-brain: {id}");
+        }
+        let test = "com.streakboom.duospike";
+        assert!(duo::fake_on(true, Some("1"), test) && dev_flag_on("STREAKBOOM_DUO_NOBRAIN", Some("1"), test));
+        assert!(!duo::fake_on(false, Some("1"), test) && !duo::fake_on(true, Some("0"), test) && !duo::fake_on(true, None, test));
+        assert!(dev_flag_on("STREAKBOOM_NO_SETTLE", Some("1"), "com.streakboom.app"), "the older switch is as it was");
+        assert!(!dev_flag_on("STREAKBOOM_OTHER", Some("1"), test));
+    }
     #[test]
     fn a_test_build_never_contacts_a_provider() {
         let dev = "com.streakboom.duospike";

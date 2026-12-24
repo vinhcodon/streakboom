@@ -20,6 +20,7 @@
 param([Parameter(Mandatory = $true)][ValidateSet("after", "pending", "close", "quiet")][string]$Plan,
       [Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Out,
       [string]$Data = "$env:APPDATA\com.streakboom.duospike") # the test build's own data folder (a dry run passes another)
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force $Out | Out-Null
 # $data below is the parameter $Data (PowerShell names ignore case)
