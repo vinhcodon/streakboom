@@ -285,6 +285,7 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
                 "boxreload" => { let ok = app.get_webview_window(BOX_LABEL).is_some_and(|w| w.eval("location.reload()").is_ok()); log(&app, &format!("boxreload: {}", if ok { "yes" } else { "no" })); }
                 "pawsinvite" => paws_invite(&app), // what the tray's items call (ADR-0200)
                 "pawsleave" => paws_leave(&app),
+                "boxgap" => box_gap(&app), // test aid (ADR-0203): a showing of the box inside the moment of its idle destroy
                 "bubblegap" => crate::arm_bubble_gap(), // test aid (V-249): a bubble_ensure inside the moment of the destroy
                 // a message typed to the pets without the box: `type:<text>` (the page routes it like the chat box does)
                 l if l.starts_with("type:") => { let _ = app.emit_to("main", "duo-type", l[5..].to_string()); }
@@ -2338,6 +2339,26 @@ static BOX_RETIRED: AtomicU64 = AtomicU64::new(0);
 static BOX_PAGE_BUSY: AtomicBool = AtomicBool::new(false);
 #[tauri::command]
 pub fn chatbox_keep(busy: bool) { BOX_PAGE_BUSY.store(busy, Ordering::SeqCst); }
+
+/// TEST AID (developer command `boxgap`, duo experiment only): the idle destroy of a closed box is run now, without its 45 s, with the event loop held so that the
+/// moment is certain, and a showing is asked for while the window is still recorded. Each step is logged; what cannot be exercised is said as such.
+fn box_gap(app: &AppHandle) {
+    let say = |l: &str| log(app, &format!("boxgap: {l}"));
+    let Some(old) = app.get_webview_window(BOX_LABEL) else { return say("skipped: no box window") };
+    if old.is_visible().unwrap_or(true) { return say("skipped: the box is showing"); }
+    let old_handle = old.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    drop(old);
+    let _ = app.run_on_main_thread(|| std::thread::sleep(Duration::from_millis(800)));
+    let app2 = app.clone();
+    let seen = BOX_COMPOSITION.lock().unwrap().generation;
+    let destroyer = std::thread::spawn(move || destroy_idle_box(&app2, seen, crate::boxlife::IDLE_MS));
+    std::thread::sleep(Duration::from_millis(200)); // the destroyer holds the lock and waits for the event loop
+    say(&format!("showing asked, the old window still recorded: {}", if app.get_webview_window(BOX_LABEL).is_some() { "yes" } else { "no" }));
+    open_box_now(app);
+    if let Err(why) = destroyer.join().unwrap_or(Err("the destroyer failed")) { say(&format!("rejected: {why}")); }
+    let new_handle = app.get_webview_window(BOX_LABEL).and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    say(&format!("done: a new window: {}", if new_handle != 0 && new_handle != old_handle { "yes" } else { "no" }));
+}
 
 /// ADR-0203: the box has been hidden for `hidden_ms` with nothing showing it since generation `seen`: destroy its window if nothing speaks for keeping it. The
 /// conditions are read here, under the lock, at the moment of the destroy. Returns the reason when it is kept.
