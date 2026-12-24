@@ -34,6 +34,8 @@ export function validate(sc) {
   else {
     for (const [k, v] of Object.entries(sc.env)) { if (typeof v !== "string") p.push(`env ${k} is not a string`); if (/KEY|TOKEN|SECRET/i.test(k)) p.push(`env ${k}: no key in a scenario`); }
   }
+  // ADR-0205: from 0.12.0 the group visit is on unless STREAKBOOM_DUO=0, so a baseline without it would measure the duo; with older builds "0" is the same as unset
+  if (sc?.build === "baseline" && sc?.env?.STREAKBOOM_DUO !== "0") p.push("a baseline sets STREAKBOOM_DUO to \"0\" (ADR-0205: the duo is on without it)");
   if (!(sc?.warmupSec >= 10)) p.push("warm-up under 10 s");
   if (!(sc?.commandGapSec > 0)) p.push("no commandGapSec");
   if (sc?.seedPet !== undefined && sc.seedPet !== "returning") p.push("seedPet is 'returning' (the shared helper) or absent");

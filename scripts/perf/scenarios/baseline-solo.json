@@ -1,8 +1,8 @@
 {
   "name": "baseline-solo",
   "build": "baseline",
-  "about": "The A/B baseline for T5: Peak alone, idle, with no duo flag. The build is -BaselineExe (main built with the duospike identifier) when given, otherwise the T5 build itself with the duo flags off, and the report says which. No commands: the solo build has no developer channel to rely on.",
-  "env": {},
+  "about": "The A/B baseline for T5: Peak alone, idle, with the duo switched off (STREAKBOOM_DUO=0: from 0.12.0 the duo is on without it, ADR-0205; for older builds 0 is the same as unset). The build is -BaselineExe (main built with the duospike identifier) when given, otherwise the T5 build itself with the duo flags off, and the report says which. No commands: the solo build has no developer channel to rely on.",
+  "env": { "STREAKBOOM_DUO": "0" },
   "warmupSec": 30,
   "commandGapSec": 5,
   "seedPet": "returning",

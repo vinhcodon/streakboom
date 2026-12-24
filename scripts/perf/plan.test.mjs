@@ -96,3 +96,11 @@ test("every T5 scenario starts as a returning user and needs the build that logs
   assert.ok(validate({ ...load("t5-duo.json"), seedPet: "seed.json" }).some((x) => /seedPet/.test(x)), "only the shared helper");
   assert.ok(validate({ ...load("t5-duo.json"), startLine: "(" }).some((x) => /startLine/.test(x)));
 });
+
+test("a baseline switches the duo off explicitly, since 0.12.0 has it on without a variable (ADR-0205)", () => {
+  assert.equal(load("baseline-solo.json").env.STREAKBOOM_DUO, "0");
+  assert.deepEqual(validate(load("baseline-solo.json")), []);
+  assert.ok(validate({ ...base, build: "baseline", phases: [{ name: "a", intervals: 1, intervalSec: 10 }] }).some((x) => x.includes("STREAKBOOM_DUO")), "a baseline without it is refused");
+  assert.ok(validate({ ...base, build: "baseline", env: { STREAKBOOM_DUO: "1" }, phases: [{ name: "a", intervals: 1, intervalSec: 10 }] }).some((x) => x.includes("STREAKBOOM_DUO")), "a baseline with the duo on is refused");
+  for (const f of ["t5-duo.json", "t5-repeats.json"]) assert.equal(load(f).env.STREAKBOOM_DUO, "1", f);
+});

@@ -40,6 +40,7 @@ Check (Test-Path (Join-Path $f.root "done.txt")) "pass: done.txt"
 $ph = if (Test-Path (Join-Path $f.root "phases.csv")) { Import-Csv (Join-Path $f.root "phases.csv") } else { @() }
 $ev = if (Test-Path (Join-Path $f.root "events.csv")) { @(Get-Content (Join-Path $f.root "events.csv")) } else { @() }
 Check (@($ev | Where-Object { $_ -match '^b1\.1,env,.*STREAKBOOM_TEST_NO_BRAIN=1' }).Count -eq 1) "pass: the baseline launch runs with STREAKBOOM_TEST_NO_BRAIN=1 (C2: no provider is contacted)"
+Check (@($ev | Where-Object { $_ -match '^b1\.1,env,.*STREAKBOOM_DUO=0' }).Count -eq 1) "pass: the baseline launch runs with STREAKBOOM_DUO=0, the duo switched off (ADR-0205)"
 Check (@($ev | Where-Object { $_ -match '^b2\.1,env,.*STREAKBOOM_DUO_FAKE=1' -and $_ -match 'STREAKBOOM_TEST_NO_BRAIN=1' }).Count -eq 1) "pass: the T5 launch has STREAKBOOM_TEST_NO_BRAIN=1 too, set explicitly beside the fake flag (Codex on #9)"
 $want = @("b1/0_baseline_idle", "b2/1_solo_idle", "b2/2_visit_idle", "b2/3_visit_talk", "b2/4_box_open_paws_gone", "b2/5a_closed_kept", "b2/5b_after_destroy", "b2/6a_repeat_visit", "b2/6b_repeat_paws_gone", "b2/6c_repeat_after_close", "b2/7_teardown")
 foreach ($w in $want) { Check ([bool]($ph | Where-Object { $_.phase -eq $w -and [int]$_.valid -ge 1 })) "pass: phase $w has valid intervals" }

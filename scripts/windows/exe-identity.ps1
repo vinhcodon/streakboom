@@ -6,11 +6,11 @@
 #   - the exe must carry that identifier as text and must not carry com.streakboom.app.
 # It reads only the exe (never the data). The approved identifier binds the build to the one isolated test-data location.
 $script:TestIdentifiers = @("com.streakboom.duospike")
-function Assert-ExeIdentity([string]$Exe, [string]$Data, [string]$AppDataRoot = $env:APPDATA) { # $AppDataRoot is for the inert tests only
+function Assert-ExeIdentity([string]$Exe, [string]$Data, [string]$AppDataRoot = $env:APPDATA, [string[]]$Approved = $script:TestIdentifiers) { # $AppDataRoot is for the inert tests only; $Approved: the release check passes its own identifier
   $full = [System.IO.Path]::GetFullPath($Data).TrimEnd('\', '/')
   $id = Split-Path $full -Leaf
   if ($id -eq "com.streakboom.app") { throw "the data folder $Data is the installed Peak's real data: a live run never touches it. Refused, nothing was started" }
-  if ($script:TestIdentifiers -notcontains $id) { throw "the data folder name '$id' is not an approved test identifier ($($script:TestIdentifiers -join ', ')): refused, nothing was started (scratch folders are for dry runs only)" }
+  if ($Approved -notcontains $id) { throw "the data folder name '$id' is not an approved test identifier ($($Approved -join ', ')): refused, nothing was started (scratch folders are for dry runs only)" }
   $parent = (Split-Path $full -Parent).TrimEnd('\', '/')
   $appdata = [System.IO.Path]::GetFullPath($AppDataRoot).TrimEnd('\', '/')
   if ($parent -ne $appdata) { throw "the data folder $Data is not directly under $appdata, where the test identifier's isolated data lives: refused, nothing was started" }
