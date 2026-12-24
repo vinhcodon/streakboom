@@ -2687,7 +2687,7 @@
         if (press === "second-start") void invoke("duo_second_start_resume").catch(() => {}); void invoke("duo_focus_box").catch(() => {});
       },
       log: (line) => void invoke("duo_log", { line }).catch(() => {}),
-    }).then((r) => { if (r.outcome.startsWith("committed")) notices.done(); return r; });
+    }).then((r) => { if (r.outcome.startsWith("committed") || !fromBubbleOnly) notices.settle(); return r; /* a failed entry that drops no box leaves it established */ });
   }
   const soloWork = new SoloWork(); // the identity of Peak's solo work with the experiment: moved by Quiet, a cancel, a clear, the end of a visit, a tuck, a newer turn
   const sendGate = new SendGate(); // one dispatch per send, also after its visit ended; a send made before the end is not sent after it (R1)
@@ -2760,7 +2760,7 @@
       cancelTalk("clear");
       talk.room = newRoom();
       boxNotes = [];
-      notices.done();
+      notices.settle();
       talk.lastSpoken = null;
       syncLog();
       return;
@@ -4176,7 +4176,7 @@
         // an explicit close (Esc, the tray, its button) or the end of the fade: an entry in progress ends at this instant (note 3; row 9)
         cancelInvitation();
         endEntry("the box was closed");
-        notices.done();
+        notices.settle();
         bubbleOn = false; // a line that the box covered does not come back when the box is closed
         // row 4 (T2b): in solo, an invitation still queued and every message behind it go back as unsent text (the draft is kept, they follow it); messages
         // before it go as usual. During an entry the entry gives its own text back (T2a)

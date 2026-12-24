@@ -195,17 +195,18 @@ function RawLog {
 function Count-Line([string]$raw, [string]$text) { [regex]::Matches($raw, "(?m)^\d{13} " + [regex]::Escape($text) + "\r?$").Count }
 $BodyHandled = "box shows: no bubble for paws"; $BodyRepair = "sync_fix peak state_out=true"
 # Codex on #29: the accept line's bubble and the box. $samples, in time order: {ms, bubble, box} (the windows as read); $said: when the page logged the line. The
-# window must be seen with the line and without the box, and then be gone beside the box while the line's own time (4000 ms at least) still runs. A bubble still
-# up 500 ms after the box was first read is beside it.
-function Judge-Beside($samples, [long]$said) {
+# window must be seen with the line and without the box, and then be gone beside the box, after the commit, while the line's own time (4000 ms at least) still runs.
+# A bubble still up 500 ms after the box was first read, or at any reading from the commit on, is beside it.
+function Judge-Beside($samples, [long]$said, [long]$commit) {
   $first = @($samples | Where-Object { $_.box }) | Select-Object -First 1
   if (-not $first) { return @{ verdict = "void"; why = "the box was never read on screen"; seen = "no box in $(@($samples).Count) reads" } }
   $before = @($samples | Where-Object { $_.ms -ge $said -and $_.ms -lt $first.ms -and $_.bubble -and -not $_.box })
   $seen = "bubble read before the box $($before.Count) times; box first read $($first.ms - $said) ms after the line"
   if (-not $before.Count) { return @{ verdict = "void"; why = "the bubble window was not seen before the box took over"; seen = $seen } }
   if (@($samples | Where-Object { $_.box -and $_.bubble -and $_.ms -ge $first.ms + 500 }).Count) { return @{ verdict = "fail"; why = "the bubble stayed up beside the box"; seen = $seen } }
-  $gone = @($samples | Where-Object { $_.box -and -not $_.bubble -and $_.ms - $said -lt 4000 }) | Select-Object -First 1
-  if (-not $gone) { return @{ verdict = "void"; why = "the box was not read without the bubble while the line's own time ran"; seen = $seen } }
+  if (@($samples | Where-Object { $_.box -and $_.bubble -and $_.ms -ge $commit }).Count) { return @{ verdict = "fail"; why = "the bubble was beside the box at or after the commit"; seen = $seen } }
+  $gone = @($samples | Where-Object { $_.box -and -not $_.bubble -and $_.ms -ge $commit -and $_.ms - $said -lt 4000 }) | Select-Object -First 1
+  if (-not $gone) { return @{ verdict = "void"; why = "the box was not read without the bubble after the commit while the line's own time ran"; seen = $seen } }
   @{ verdict = "pass"; why = ""; seen = "$seen; gone $($gone.ms - $said) ms after the line" }
 }
 
@@ -236,6 +237,8 @@ function Route([long]$after, [string]$press) { $l = WaitLine $after ("^press " +
 # ---------------------------------------------------------------- windows (titles compared, never written)
 function Win([string]$title, [bool]$visible = $true) { [T3]::Find($script:progPid, $title, $visible) }
 function Shown([string]$title) { (Win $title) -ne [IntPtr]::Zero }
+# a window that must not come is watched for a while, not read once: a single read can be made before the window it looks for
+function StaysAway([string]$title, [int]$ms = 700) { $end = (Get-Date).AddMilliseconds($ms); do { if (Shown $title) { return $false }; Start-Sleep -Milliseconds 40 } while ((Get-Date) -lt $end); $true }
 function WaitShown([string]$title, [bool]$want, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { if ($title -eq $BUBBLE) { BubbleSample }; if ((Shown $title) -eq $want) { if ($title -eq $BUBBLE) { BubbleSample }; return $true }; Start-Sleep -Milliseconds 100 }; (Shown $title) -eq $want }
 $PEAK = "Streakboom"; $BUBBLE = "Streakboom bubble"; $BOX = "Streakboom chat"
 Add-Type @"
@@ -561,7 +564,7 @@ try {
     Check ((Route $t "double click") -eq "SoloInput { show_peak: false }") "dblclick: routed to Peak's solo input"
     Check ([bool](WaitLine $t '^solo input \(double click\): open$' 3000)) "dblclick: the page opens the input"
     Check (WaitShown $BUBBLE $true 3000) "dblclick: the bubble shows"
-    Check (-not (Shown $BOX)) "dblclick: the box does not show"
+    Check (StaysAway $BOX) "dblclick: the box does not show"
     $b = Win $BUBBLE
     if (WaitFront $b 3000) {
       Note "PASS" "dblclick: the bubble has the keyboard"
@@ -576,7 +579,7 @@ try {
     $t = Cmd "press:shortcut"
     Check ((Route $t "shortcut") -eq "SoloInput { show_peak: false }") "shortcut: routed to Peak's solo input"
     Check (WaitShown $BUBBLE $true 3000) "shortcut: the bubble shows"
-    Check (-not (Shown $BOX)) "shortcut: the box does not show"
+    Check (StaysAway $BOX) "shortcut: the box does not show"
     BubbleEsc
     if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 } # a double click closes an open input (as without the experiment)
     # the real shortcut, from the test's own stand-in (another program): Peak's bubble takes the keyboard by the person's press
@@ -594,7 +597,7 @@ try {
     $t = Cmd "press:tray"
     Check ((Route $t "tray") -eq "TogglePeak") "tray: routed to Peak"
     Check (WaitShown $PEAK $false 3000) "tray: Peak is hidden"
-    Check (-not (Shown $BOX)) "tray: the box does not show"
+    Check (StaysAway $BOX) "tray: the box does not show"
     Start-Sleep 5 # the check of ADR-0158 runs every few seconds: a hide that the saved state did not follow would be undone here
     Check (-not (Shown $PEAK)) "tray: Peak stays hidden (the saved state followed)"
     $t = Cmd "press:tray"
@@ -608,7 +611,7 @@ try {
     Check ((Route $t "shortcut") -eq "SoloInput { show_peak: true }") "hidden: routed to show Peak and open the input"
     Check (WaitShown $PEAK $true 3000) "hidden: Peak is shown"
     Check (WaitShown $BUBBLE $true 3000) "hidden: the bubble shows"
-    Check (-not (Shown $BOX)) "hidden: the box does not show"
+    Check (StaysAway $BOX) "hidden: the box does not show"
     BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
   }
 
@@ -640,7 +643,7 @@ try {
     Check ((Route $t "second-start") -eq "ShowPeak") "second: routed to show Peak"
     Check (WaitShown $PEAK $true 5000) "second: Peak is shown"
     Start-Sleep 5; Check (Shown $PEAK) "second: Peak stays shown (the saved state followed)"
-    Check (-not (Shown $BOX)) "second: the box does not show"
+    Check (StaysAway $BOX) "second: the box does not show"
   }
 
   if ($list -contains "visit" -or $list -contains "ending") {
@@ -650,13 +653,16 @@ try {
     $t = Cmd "type:call Paws"
     $seenAt = New-Object System.Collections.ArrayList
     if ($list -contains "visit") {
-      # both windows read from the line's dispatch until the box has been up a moment: the log only says the page decided to show the line
-      $until = (Get-Date).AddSeconds(10); $boxFrom = 0
+      # both windows read from the line's dispatch until the visit is committed and a reading after that has seen the box without the bubble (or the line's own
+      # time is over): a reading made before the commit says nothing about what stands beside the box afterwards
+      $until = (Get-Date).AddSeconds(10); $said = 0; $commit = 0
       while ((Get-Date) -lt $until) {
+        if (-not $said) { $l = @(LinesAfter $t '^shown peak \d+$') | Select-Object -First 1; if ($l) { $said = $l.ms } }
+        if (-not $commit) { $l = @(LinesAfter $t '^entry g=\d+: committed') | Select-Object -First 1; if ($l) { $commit = $l.ms } }
         $at = NowMs; $onBox = [bool](Shown $BOX); $onBubble = [bool](Shown $BUBBLE)
         [void]$seenAt.Add([pscustomobject]@{ ms = $at; bubble = $onBubble; box = $onBox })
-        if ($onBox -and -not $boxFrom) { $boxFrom = $at }
-        if ($boxFrom -and $at - $boxFrom -ge 800) { break }
+        if ($commit -and $at -ge $commit -and $onBox -and ((-not $onBubble) -or $at -ge $commit + 500)) { break }
+        if ($said -and $at - $said -gt 4500) { break }
         Start-Sleep -Milliseconds 30
       }
     }
@@ -667,7 +673,7 @@ try {
     if ($list -contains "visit") {
       $said = @(LinesAfter $t '^shown peak \d+$') | Select-Object -First 1
       if (-not $said) { VoidErr "visit: Peak said no line at the invitation: the check for a bubble beside the box would prove nothing" }
-      $j = Judge-Beside @($seenAt) $said.ms
+      $j = Judge-Beside @($seenAt) $said.ms $c.ms
       Note "INFO" "visit: $($j.seen)"
       if ($j.verdict -eq "void") { VoidErr "visit: $($j.why)" }
       Check ($j.verdict -eq "pass") "visit: no bubble beside the box after Paws enters$(if ($j.why) { ': ' + $j.why })"
@@ -680,7 +686,7 @@ try {
         $t = if ($p -eq "second-start") { SecondStart } else { Cmd "press:$p" }
         Check ((Route $t $p) -eq "FocusBox") "visit, ${p}: routed to the box"
         Check (WaitFront (Win $BOX) 3000) "visit, ${p}: the box has the keyboard again"
-        Check (-not (Shown $BUBBLE)) "visit, ${p}: no bubble beside the box"
+        Check (StaysAway $BUBBLE) "visit, ${p}: no bubble beside the box"
       }
     }
     if ($list -contains "ending") {
@@ -723,12 +729,12 @@ try {
       $t = Cmd "press:$p"
       Check ((Route $t $p) -eq "FocusBox") "stays, ${p}: routed to the box"
       Check (WaitFront (Win $BOX) 3000) "stays, ${p}: the box has the keyboard"
-      Check (-not (Shown $BUBBLE)) "stays, ${p}: no bubble beside the box"
+      Check (StaysAway $BUBBLE) "stays, ${p}: no bubble beside the box"
     }
     $t = Cmd "type:still there"
     Check ([bool](WaitLine $t '^line peak say' 9000)) "stays: Peak answers"
     Start-Sleep -Seconds 1
-    Check (-not (Shown $BUBBLE)) "stays: the bubble stays quiet"
+    Check (StaysAway $BUBBLE) "stays: the bubble stays quiet"
     $t = Cmd "press:tray"
     Check (WaitShown $BOX $false 3000) "stays: a tray click closes the box"
     Check ([bool](WaitLine $t 'box session ends' 3000)) "stays: the box session ends"
@@ -862,8 +868,8 @@ try {
       Check ([bool](WaitLine $t 'visit ended with the chat' 5000)) "boxlost (${aid}): the visit ends"
       Start-Sleep -Seconds 3
       Check (@(LinesAfter $t 'visit ended with the chat').Count -eq 1) "boxlost (${aid}): it ends once"
-      Check (-not (Shown $BOX)) "boxlost (${aid}): the box is off the screen"
-      Check (-not (Shown $BUBBLE)) "boxlost (${aid}): nothing opens by itself"
+      Check (StaysAway $BOX) "boxlost (${aid}): the box is off the screen"
+      Check (StaysAway $BUBBLE) "boxlost (${aid}): nothing opens by itself"
       [void](Cmd "press:double click")
       if (-not (WaitShown $BUBBLE $true 4000)) { VoidErr "boxlost ($aid): the bubble input did not open" }
       $b = Win $BUBBLE

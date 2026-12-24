@@ -18,13 +18,16 @@ $results = @()
 if (-not $Only -or $Only -eq "beside") {
   $src = Get-Content $Harness -Raw; $from = $src.IndexOf("function Judge-Beside"); $to = $src.IndexOf("# Codex on #29 (row 29): the outcome"); Invoke-Expression $src.Substring($from, $to - $from)
   function Both($ms, $bubble, $box) { [pscustomobject]@{ ms = $ms; bubble = $bubble; box = $box } }
-  function BesideCase($name, $want, $samples) { $j = Judge-Beside $samples 1000; $script:results += $(if ($j.verdict -eq $want) { "PASS beside-$name ($($j.verdict))" } else { "FAIL beside-$name ($($j.verdict) $($j.why), wanted $want)" }) }
+  function BesideCase($name, $want, $samples, $commit = 2400) { $j = Judge-Beside $samples 1000 $commit; $script:results += $(if ($j.verdict -eq $want) { "PASS beside-$name ($($j.verdict))" } else { "FAIL beside-$name ($($j.verdict) $($j.why), wanted $want)" }) }
   BesideCase "gone-in-time" "pass" @((Both 1100 $true $false), (Both 2300 $true $true), (Both 2500 $false $true))
   BesideCase "stays" "fail" @((Both 1100 $true $false), (Both 2300 $true $true), (Both 2900 $true $true))
   BesideCase "never-seen" "void" @((Both 1100 $false $false), (Both 2300 $false $true))
   BesideCase "with-the-box-at-once" "void" @((Both 2300 $true $true), (Both 2400 $false $true))
   BesideCase "after-its-time" "void" @((Both 1100 $true $false), (Both 5200 $false $true))
   BesideCase "no-box" "void" @((Both 1100 $true $false))
+  # Codex on #29: readings that all come before the commit prove nothing; a bubble back at the commit is beside the box
+  BesideCase "only-before-commit" "void" @((Both 1100 $true $false), (Both 2300 $false $true), (Both 3100 $false $true)) 3300
+  BesideCase "back-at-commit" "fail" @((Both 1100 $true $false), (Both 2300 $false $true), (Both 3100 $false $true), (Both 3350 $true $true)) 3300
 }
 # the judgement of the body case on readings no dry run can time: no window, no program (-Only judge)
 if (-not $Only -or $Only -eq "judge") {
