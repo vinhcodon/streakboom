@@ -4144,6 +4144,7 @@
       }));
       cleanups.push(await win.listen<{ page: string; draft: string; applied: string[] }>("chatbox-draft", (e) => boxMirror.draft(e.payload.page, e.payload.draft, e.payload.applied)));
       cleanups.push(await win.listen("chatbox-lost", () => { boxMirror.destroyed(); boxLost("destroyed"); }));
+      cleanups.push(await win.listen("chatbox-retired", () => boxMirror.retired())); // ADR-0203: a closed box destroyed by the program is not a loss
       cleanups.push(await win.listen<string>("bubble-restored", (e) => {
         if (!soloReturns.some((r) => r.id === e.payload)) return; // a repeat of one already acknowledged
         restorer.acked(e.payload, "solo");
@@ -4163,7 +4164,13 @@
       }));
       // T3a (rows 16 to 19): the page tells the native clock when its pending work changes, and answers a completed fade for that completion only: end it,
       // or (once the hold acts) hold it, the guards rechecked here in the same step as the answer
-      const holdTimer = setInterval(() => { if (duoOn) holdReporter.report(fadeHeld(fadePending())); }, 200);
+      let boxBusy = false; // ADR-0203: whether the page has something for the box, told to the native side when it changes: then its closed window is not destroyed
+      const holdTimer = setInterval(() => {
+        if (!duoOn) return;
+        holdReporter.report(fadeHeld(fadePending()));
+        const busy = fadeHeld(fadePending()) || restorer.waitsForBox(); // a reply still on its way counts too
+        if (busy !== boxBusy) { boxBusy = busy; void invoke("chatbox_keep", { busy }).catch(() => {}); }
+      }, 200);
       cleanups.push(() => clearInterval(holdTimer));
       cleanups.push(await win.listen<number>("chatbox-fade-done", (e) => {
         const pending = fadeHeld(fadePending());

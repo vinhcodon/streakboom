@@ -10,7 +10,7 @@
 #   noline      a typed command never brings a reply line (no stimulus);   lateline  the line comes 2.5 s late, after the typing;
 #   nopresent   the reply line is logged but never presented in the bubble (no `shown` line, no change);   latepresent  it is presented 2.5 s late
 #   latepress   a shortcut in the box's hide-out is routed 600 ms late (outside the 0.3 s);   nobox  an invitation commits without showing the box
-param([Parameter(Mandatory = $true)][string]$Data, [string]$Fault = "none", [switch]$Second, [int]$DestroySec = 3)
+param([Parameter(Mandatory = $true)][string]$Data, [string]$Fault = "none", [switch]$Second, [int]$DestroySec = 3, [double]$BoxSec = 3)
 $ErrorActionPreference = "Stop"
 $cmdFile = Join-Path $Data "duo-cmd.txt"; $logFile = Join-Path $Data "duo-log.txt"; $frontFile = Join-Path $Data "dry-front.txt"; $keyFile = Join-Path $Data "dry-key.txt"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -37,6 +37,16 @@ $S = @{ entry = $false; visit = $false; panel = $null; pose = "idle"; ending = 0
 $script:later = New-Object System.Collections.ArrayList
 function Later([int]$ms, [scriptblock]$do, $arg = $null) { [void]$script:later.Add(@(((NowMs) + $ms), $do, $arg)) }
 
+$script:boxGen = 0; $script:boxGone = $false
+function NewBox { $script:box = NewWindow "Streakboom chat" 900 400 340 300; $script:boxField = New-Object System.Windows.Controls.TextBox; $script:box.Content = $script:boxField; [void](Hwnd $script:box) }
+# ADR-0203 in the stand-in; the faults: keepbox never destroys, destroydraft takes a box with text, lostbox says the destroy was a loss, nobuild shows nothing again
+function BoxIdle($g) {
+  if ($script:boxGen -ne $g -or $box.IsVisible -or $Fault -eq "keepbox") { return }
+  if ($boxField.Text -and $Fault -ne "destroydraft") { Log "box kept: a draft is in the field"; return }
+  $script:kept = $boxField.Text; $box.Close(); $script:boxGone = $true; Log "box destroyed after 45 s hidden"
+  if ($Fault -eq "lostbox") { Log "box lost" }
+}
+function BoxShowing { $script:boxGen++; if ($script:boxGone) { NewBox; $script:boxGone = $false; if ($Fault -eq "nobuild" -and -not $script:brokeOnce) { $script:brokeOnce = $true; $script:box = NewWindow "not the box" 0 0 10 10 } else { Log "box built" } } }
 function BubbleWin {
   if (-not $script:bubble) {
     $script:bubble = NewWindow "Streakboom bubble" 560 380 260 90
@@ -56,7 +66,7 @@ function BubbleHide {
   $g = ++$script:bubbleGen
   if ($Fault -ne "nodestroy") { Later ($DestroySec * 1000) { param($g) if ($script:bubbleGen -eq $g -and $script:bubble -and -not $script:bubble.IsVisible) { $script:bubble.Close(); $script:bubble = $null } } $g }
 }
-function OpenInput { $b = BubbleWin; $given = $script:returned; $script:returned = ""; $script:bubbleGen++; $script:bubbleField.Text = ""; $script:bubbleField.IsEnabled = $true; $script:hold = $false; $script:reveal = $null; $script:bubbleLine.Text = ""; $b.Show(); $S.panel = "chat"; if ($given -and $Fault -ne "lostdraft") { $script:bubbleField.Text = $given }; SetFront (Hwnd $b) }
+function OpenInput { $b = BubbleWin; $given = $script:returned; $script:returned = ""; $script:bubbleGen++; $script:bubbleField.Text = ""; $script:bubbleField.IsEnabled = ($Fault -ne "deaf"); $script:hold = $false; $script:reveal = $null; $script:bubbleLine.Text = ""; $b.Show(); $S.panel = "chat"; if ($given -and $Fault -ne "lostdraft") { $script:bubbleField.Text = $given }; SetFront (Hwnd $b) }
 function PeakShow([bool]$on) { if ($on) { $peak.Show() } else { $peak.Hide(); BubbleHide } }
 
 function Press([string]$p) {
@@ -96,20 +106,26 @@ function Handle([string]$c) {
     Later 600 {
       param($g)
       if ($Fault -ne "besidebox" -and $script:bubble) { BubbleHide }
+      BoxShowing
       Log "entry g=${g}: committed"; if ($Fault -ne "nobox") { $box.Show(); SetFront (Hwnd $box) }; $S.visit = $true
       Log "entry g=${g}: the box shown and focused at the commit"
       Later 1200 { Log "box hold false" }
     } $g
   }
   elseif ($c -like "type:*") { Submit $c.Substring(5) }
-  elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat"; if ($Fault -eq "reopened") { Log "box session ends"; Log "box session begins"; Log "panel open tour" }; if ($Fault -eq "tourcard") { Later 2000 { Log "panel open consent"; (BubbleWin).Show() }; Later 3000 { BubbleHide } } }
+  elseif ($c -eq "pawsinvite") { BoxShowing; $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat"; $S.gen++; Log "entry g=$($S.gen): committed"; if ($Fault -eq "reopened") { Log "box session ends"; Log "box session begins"; Log "panel open tour" }; if ($Fault -eq "tourcard") { Later 2000 { Log "panel open consent"; (BubbleWin).Show() }; Later 3000 { BubbleHide } } }
   elseif ($c -eq "pawsleave") { Log "paws left the chat"; if ($Fault -eq "fades") { $box.Hide(); Log "box fade begins" } }
   elseif ($c -like "draft:*") { $boxField.Text = $c.Substring(6) }
+  elseif ($c -eq "boxgap") {
+    Log "boxgap: showing asked, the old window still recorded: yes"
+    if ($Fault -eq "nogapbuild") { Log "boxgap: done: a new window: no"; return }
+    NewBox; $box.Show(); $script:boxGone = $false; $script:boxGen++; Log "box built"; Log "boxgap: done: a new window: yes"
+  }
   elseif ($c -eq "boxdestroy" -or $c -eq "boxreload") {
     Log "${c}: yes"; $script:returned = $boxField.Text; $boxField.Text = ""
     if ($Fault -ne "noend") { $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "visit ended with the chat: paws is no longer a member" }
   }
-  elseif ($c -eq "boxclose") { $was = $box.IsVisible; $box.Hide(); $S.visit = $false; if ($was) { Log "box session ends" } } # as the app's end_box_session (C3 for T5: its expect)
+  elseif ($c -eq "boxclose") { $was = $box.IsVisible; $box.Hide(); $S.visit = $false; if ($was) { Log "box session ends"; $g = ++$script:boxGen; Later ([int]($BoxSec * 1000)) { param($g) BoxIdle $g } $g } } # as the app's end_box_session (C3 for T5: its expect)
   elseif ($c -eq "say:paws:a line while peak is hidden") { # Peak was hidden by the harness from outside; the real program repairs that by itself (ADR-0158)
     $repair = { Log "sync_fix peak state_out=true"; $peak.Hide(); $peak.Show() }
     if ($Fault -eq "bodyearly") { & $repair }

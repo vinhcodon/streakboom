@@ -85,6 +85,13 @@ Case "nogapfix" 1 @("FAIL\s+gap: the ensure left a new bubble window") @("-IdleF
 Case "stays" 0 @("PASS\s+stays: no automatic fade", "PASS\s+stays: the bubble input opens") @("-IdleFile", $idle, "-Cases", "stays")
 Case "fades" 1 @("FAIL\s+stays: the box is still showing after Paws left") @("-IdleFile", $idle, "-Fault", "fades", "-Cases", "stays")
 Case "lostview" 1 @("FAIL\s+gap: it is the marked line") @("-IdleFile", $idle, "-Fault", "lostview", "-Cases", "gap")
+# ADR-0203: the closed box destroyed and built again; the faults each fail their own check
+Case "reopen" 0 @("PASS\s+reopen \(pawsinvite\): the closed box is destroyed", "PASS\s+reopen \(type:call Paws\): it is a new window", "PASS\s+reopen \(draft\): the typed text is still there", "PASS\s+reopen \(gap\): the showing waited and built a new window") @("-IdleFile", $idle, "-Cases", "reopen")
+Case "keepbox" 1 @("FAIL\s+reopen \(pawsinvite\): the closed box is destroyed") @("-IdleFile", $idle, "-Fault", "keepbox", "-Cases", "reopen")
+Case "destroydraft" 1 @("FAIL\s+reopen \(draft\): it is not destroyed") @("-IdleFile", $idle, "-Fault", "destroydraft", "-Cases", "reopen")
+Case "lostbox" 1 @("FAIL\s+reopen \(pawsinvite\): no lost path") @("-IdleFile", $idle, "-Fault", "lostbox", "-Cases", "reopen")
+Case "nobuild" 1 @("FAIL\s+reopen \(pawsinvite\): the invitation builds and shows the box again") @("-IdleFile", $idle, "-Fault", "nobuild", "-Cases", "reopen")
+Case "nogapbuild" 1 @("FAIL\s+reopen \(gap\): the showing waited and built a new window") @("-IdleFile", $idle, "-Fault", "nogapbuild", "-Cases", "reopen")
 Case "boxlost" 0 @("PASS\s+boxlost \(boxreload\): the unsent text is the draft") @("-IdleFile", $idle, "-Cases", "boxlost")
 Case "lostdraft" 1 @("FAIL\s+boxlost \(boxdestroy\): the unsent text is the draft") @("-IdleFile", $idle, "-Fault", "lostdraft", "-Cases", "boxlost")
 Case "noend" 2 @("FAIL\s+boxlost \(boxdestroy\): the visit ends") @("-IdleFile", $idle, "-Fault", "noend", "-Cases", "boxlost")
@@ -102,6 +109,9 @@ Case "earlycard" 1 @("FAIL\s+firstcards: no card opens during the box session", 
 Case "reopened" 2 @("firstcards: the box session ended before the close") @("-IdleFile", $idle, "-Fault", "reopened", "-Cases", "firstcards")
 Case "firstcards" 0 @("PASS\s+firstcards: no card opens during the box session", "PASS\s+firstcards: a deferred card opens after the close") @("-IdleFile", $idle, "-Cases", "firstcards")
 Case "quick" 0 @("PASS\s+quick: both refused texts are back in the field, in order, once", "PASS\s+quick: only the later refused text comes back", "PASS\s+quick: two sends in all, no duplicate") @("-IdleFile", $idle, "-Cases", "quick")
+# Codex on #29 (V-252): the input that never becomes editable is VOID, with the evidence that tells a refused keyboard from a field without focus
+Case "deafquick" 2 @("VOID\s+quick: the bubble input did not take the keyboard", "evidence \(quick\): field enabled: False; shown: True", "evidence \(quick\): in front: ") @("-IdleFile", $idle, "-Fault", "deaf", "-Cases", "quick")
+Case "deaftyping" 2 @("VOID\s+typing: the bubble input did not take the keyboard", "evidence \(typing\): field enabled: False; shown: True", "evidence \(typing\): in front: ") @("-IdleFile", $idle, "-Fault", "deaf", "-Cases", "typing", "-Trials", "1")
 Case "lostgive" 1 @("FAIL\s+quick: both refused texts are back in the field") @("-IdleFile", $idle, "-Fault", "lostgive", "-Cases", "quick")
 # R2: no stimulus, a stimulus after the typing: inconclusive, never a pass (before: exit 0)
 # R2: row 28b: a press outside the box's hide-out did not test it; the ending needs an open visit (before: a pass)

@@ -6,6 +6,7 @@ mod platform;
 mod spike; // the duo render spike (exp/duo-prototype only)
 mod duo;
 mod fade; // T3a: the clock of the chat box's automatic fade and the tray's act on the box (pure)
+mod boxlife; // ADR-0203: when the closed box window may be destroyed (pure)
 mod press; // T3b1: where a press goes with the group chat (pure)
 mod duo_keys; // the duo prototype, behind STREAKBOOM_DUO=1 (exp/duo-prototype only)
 mod openai;
@@ -2137,7 +2138,7 @@ pub fn run() {
         // whoever starts it again most likely cannot find it.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // T3b1: with the group chat a second start is routed (a hidden Peak shown with the system pair in solo, the box focused in a visit, deferred during an entry)
-            if duo::chat_member() { duo::press(app, press::Press::SecondStart); return; }
+            if duo::chat_member() { let app = app.clone(); std::thread::spawn(move || duo::press(&app, press::Press::SecondStart)); return; } // off the main thread: showing the box takes its lock (ADR-0203)
             // T2a (row 28a): while the page enters a group visit, a second start waits for the entry; the page then focuses its box (experiment only)
             { let g = duo::entry_gen(); if g != 0 { let _ = app.emit_to("main", "duo-open-deferred", duo::deferred_payload("second-start", g)); return; } }
             second_start_show(app);
@@ -2281,6 +2282,7 @@ pub fn run() {
             duo::chatbox_composition,
             duo::chatbox_pin,
             duo::chatbox_hold,
+            duo::chatbox_keep,
             duo::chatbox_end,
             duo::chatbox_mode,
             duo::chatbox_state,

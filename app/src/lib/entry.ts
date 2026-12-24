@@ -368,6 +368,8 @@ export class Restorer {
     this.pending.delete(id);
     if (was?.solo) this.soloChanged(this.solo());
   }
+  /** True while a return to the box waits for its acknowledgement. */
+  waitsForBox(): boolean { return [...this.pending.values()].some((p) => !p.solo); }
   /** The box is ready again (made or reloaded): every box return not yet acknowledged is sent again, with its own id. */
   retry() { for (const id of this.pending.keys()) this.deliver(id); }
   /** T3b2 (row 30a, ADR-0186 decision 3): the box is lost or was reloaded. Every return it has not acknowledged goes to Peak's solo input instead, then `unsent`
@@ -420,6 +422,8 @@ export class BoxMirror {
     return reloaded;
   }
   destroyed() { this.keep(); this.current = null; }
+  /** ADR-0203: the program destroyed a closed box with an empty field: the page is forgotten, so the next one is not a reload, and nothing counts as lost. */
+  retired() { this.current = null; this.last = { draft: "", applied: [] }; }
   /** The draft of the lost page, taken once. */
   take(): { draft: string; applied: string[] } { const t = this.lost; this.lost = { draft: "", applied: [] }; return t; }
   private keep() {
