@@ -488,9 +488,12 @@ try {
     Start-Sleep -Seconds 1
     $t2 = Cmd "press:tray"
     # the interval of the box session ends at the program's own line, not at the command's time; on equal times the log's order decides
-    if (-not (WaitLine $t2 '^box session ends$' 3000)) { VoidErr "firstcards: no 'box session ends' line: the box session's interval cannot be told" }
+    $closed = WaitLine $t2 '^box session ends$' 3000
+    if (-not $closed) { VoidErr "firstcards: no 'box session ends' line after the close: the box session's interval cannot be told" }
     $since = @(LinesAfter $t '.')
-    $end = 0; while ($end -lt $since.Count -and $since[$end].t -ne "box session ends") { $end++ }
+    # the interval ends at that very line, by its place in the log; an end before the close means the session was not one piece
+    $end = 0; while ($end -lt $since.Count -and -not ($since[$end].ms -eq $closed.ms -and $since[$end].t -eq $closed.t)) { $end++ }
+    if (@($since | Select-Object -First $end | Where-Object { $_.t -eq "box session ends" }).Count -gt 0) { VoidErr "firstcards: the box session ended before the close: the case needs one uninterrupted session" }
     Check (@($since | Select-Object -First $end | Where-Object { $_.t -match '^panel open ' }).Count -eq 0) "firstcards: no card opens during the box session"
     $until = (Get-Date).AddSeconds(30); $after = $false
     while (-not $after -and (Get-Date) -lt $until) { $after = [bool](@(LinesAfter $t '.' | Select-Object -Skip ($end + 1) | Where-Object { $_.t -match '^panel open (tour|consent)$' }).Count); if (-not $after) { Start-Sleep -Milliseconds 200 } }

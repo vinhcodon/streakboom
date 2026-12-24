@@ -95,7 +95,7 @@ function Handle([string]$c) {
     Later 1200 { Log "box hold false" }
   }
   elseif ($c -like "type:*") { Submit $c.Substring(5) }
-  elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat"; if ($Fault -eq "tourcard") { Later 2000 { Log "panel open consent"; (BubbleWin).Show() }; Later 3000 { BubbleHide } } }
+  elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat"; if ($Fault -eq "reopened") { Log "box session ends"; Log "box session begins"; Log "panel open tour" }; if ($Fault -eq "tourcard") { Later 2000 { Log "panel open consent"; (BubbleWin).Show() }; Later 3000 { BubbleHide } } }
   elseif ($c -eq "pawsleave") { Log "paws left the chat"; if ($Fault -eq "fades") { $box.Hide(); Log "box fade begins" } }
   elseif ($c -like "draft:*") { $boxField.Text = $c.Substring(6) }
   elseif ($c -eq "boxdestroy" -or $c -eq "boxreload") {

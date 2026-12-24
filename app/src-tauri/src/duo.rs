@@ -1740,15 +1740,16 @@ pub fn chatbox_state(empty: bool, content: bool) {
 /// The box goes off the screen (the shortcut, the tray, Esc): the only thing besides showing it.
 /// The box goes after a fade (ADR-0159: a window never vanishes on the spot): the page fades (its own 0.3 s transition), then the window is hidden, unless
 /// it was shown again meanwhile. It stops taking clicks and keys at once.
-static HIDE_GEN: AtomicU64 = AtomicU64::new(0);
 static BOX_CLOSING: AtomicBool = AtomicBool::new(false);
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct BoxComposition {
     active: bool,
     pending_hide: Option<(u64, u64)>, // a close waiting for the composition: (its hide generation, the newest entry it cancelled)
-    shown_by_entry: u64,  // the entry that made the latest showing of an entry (0: none yet)
-    shown_otherwise: u64, // the generation of the latest showing that no entry made: the person's, a message's, a blur's
+    generation: u64,      // the box's generation: every showing and every close takes the next one
+    latest_close: u64,    // the generation of the latest close of any kind (a loss and a hide at once are closes too)
+    since_other: bool,    // since that close: a showing that no entry made (the person's, a message's, a blur's)
+    since_entry: u64,     // since that close: the newest entry that showed the box (0: none)
 }
 
 impl BoxComposition {
@@ -1759,18 +1760,52 @@ impl BoxComposition {
         self.pending_hide = None;
     }
 
-    /// The box is shown with generation `g` by entry `entry` (0: not by an entry). A close waiting for the composition is dropped, unless the showing is the late
+    /// The box is shown by entry `entry` (0: not by an entry). A close waiting for the composition is dropped, unless the showing is the late
     /// effect of an entry that close cancelled.
-    fn showing(&mut self, g: u64, entry: u64) {
-        if entry == 0 { self.shown_otherwise = g; } else { self.shown_by_entry = entry; }
+    fn showing(&mut self, entry: u64) {
+        if entry == 0 { self.since_other = true; } else { self.since_entry = self.since_entry.max(entry); }
         if !matches!(self.pending_hide, Some((_, cancelled)) if entry != 0 && entry <= cancelled) { self.cancel_hide(); }
     }
 
-    /// Whether the close (`close_g`, `cancelled`) may still hide the box now that the generation is `current`; the generation the hide is then for. Nothing shown
-    /// since: yes. Shown only by late effects of the entries it cancelled: yes, the close wins. Anything else shown it: no, the new showing stays.
-    fn may_hide(&self, close_g: u64, current: u64, cancelled: u64) -> Option<u64> {
-        let only_cancelled = self.shown_otherwise <= close_g && self.shown_by_entry != 0 && self.shown_by_entry <= cancelled;
-        (current == close_g || only_cancelled).then_some(current)
+    /// Whether the close (`close_g`, `cancelled`) may still hide the box; the generation the hide is then for. Only the latest close may, and only while nothing
+    /// has shown the box since it but late effects of the entries it cancelled.
+    fn may_hide(&self, close_g: u64, cancelled: u64) -> Option<u64> {
+        (close_g == self.latest_close && !self.since_other && self.since_entry <= cancelled).then_some(self.generation)
+    }
+
+    /// A showing by entry `entry` (0: not an entry); its generation.
+    fn show(&mut self, entry: u64) -> u64 {
+        self.generation += 1;
+        self.showing(entry);
+        self.generation
+    }
+
+    /// An explicit close that cancels every entry up to `cancelled`: its generation, and whether it waits for the composition (`may_wait`: the group chat).
+    fn close(&mut self, cancelled: u64, may_wait: bool) -> (u64, bool) {
+        let g = self.drop_now();
+        (g, may_wait && self.defer_hide(g, cancelled))
+    }
+
+    /// A close that hides at once (a completed fade, a dropped box): the latest close from here; a close still waiting is over.
+    fn drop_now(&mut self) -> u64 {
+        self.generation += 1;
+        self.latest_close = self.generation;
+        self.since_other = false;
+        self.since_entry = 0;
+        self.pending_hide = None;
+        self.generation
+    }
+
+    /// The box is lost or destroyed: a close, and the composition is gone with it.
+    fn lose(&mut self) {
+        self.drop_now();
+        self.active = false;
+    }
+
+    /// The end of a close's fade: refused (nothing is touched) or the generation the hide is for, with what became of the composition.
+    fn last_step(&mut self, close_g: u64, cancelled: u64) -> Option<(u64, CompositionEnd)> {
+        let g = self.may_hide(close_g, cancelled)?;
+        Some((g, self.on_blur()))
     }
 
     fn defer_hide(&mut self, generation: u64, cancelled: u64) -> bool {
@@ -1848,41 +1883,118 @@ mod box_composition_tests {
         assert_eq!(state.on_blur(), CompositionEnd::Idle);
     }
 
-    /// Codex on #29: one close keeps its identity (generation 5, entries up to 3 cancelled) to the final hide; decided by the order of what showed the box.
-    #[test]
-    fn a_close_wins_over_the_cancelled_entrys_late_effect_and_loses_to_any_later_showing() {
-        let judge = |shown: &[(u64, u64)]| {
-            let mut state = BoxComposition::default();
-            state.showing(3, 3); // the entry that had shown the box before the close
-            let mut current = 5;
-            for &(g, entry) in shown { state.showing(g, entry); current = g; }
-            state.may_hide(5, current, 3)
-        };
-        assert_eq!(judge(&[]), Some(5), "nothing since");
-        assert_eq!(judge(&[(6, 3)]), Some(6), "the cancelled entry's late show or focus");
-        assert_eq!(judge(&[(6, 4)]), None, "a new entry");
-        assert_eq!(judge(&[(6, 0)]), None, "a reopening");
-        assert_eq!(judge(&[(6, 0), (7, 3)]), None, "a reopening, then the late effect");
-        assert_eq!(judge(&[(6, 3), (7, 4)]), None, "the late effect, then a new entry");
-        assert_eq!(judge(&[(6, 3), (7, 0)]), None, "the late effect, then a reopening");
+    /// Codex on #29, over every order rather than chosen ones. The rule, written apart from the code: the box is hidden by a close if and only if that is the latest close and nothing but late effects of entries it
+    /// cancelled has shown the box since. An old close takes nothing with it: no composition and no waiting close of anything newer.
+    #[derive(Clone, Default)]
+    struct Model {
+        closes: Vec<u64>,        // per close, the newest entry it cancelled
+        shown_since: Vec<u64>,   // who showed the box since the latest close (0: no entry)
+        composing: bool,
+        waiting: Option<usize>,  // the close waiting for the composition, by its place in `closes`
+        entries: u64,
+    }
+
+    #[derive(Clone, Default)]
+    struct Run {
+        real: BoxComposition,
+        model: Model,
+        workers: Vec<(u64, u64, usize)>, // (generation, cancelled, model's close) of every fade under way
+        gens: Vec<u64>,
+    }
+
+    const EVENTS: [&str; 12] = ["new entry", "late effect of the newest cancelled entry", "late effect of the oldest entry", "reopening", "composition begins",
+        "close", "close while composing", "blur", "box lost", "hide at once", "newest worker ends", "oldest worker ends"];
+
+    impl Run {
+        fn show(&mut self, entry: u64) {
+            self.real.show(entry);
+            let m = &mut self.model;
+            if let Some(k) = m.waiting { if !(entry != 0 && entry <= m.closes[k]) { m.waiting = None; } }
+            m.shown_since.push(entry);
+        }
+        fn close(&mut self) {
+            let cancelled = self.model.entries;
+            let (g, deferred) = self.real.close(cancelled, true);
+            let m = &mut self.model;
+            m.closes.push(cancelled);
+            m.shown_since.clear();
+            let k = m.closes.len() - 1;
+            self.gens.push(g);
+            assert_eq!(deferred, m.composing, "a close waits exactly for a composition");
+            if m.composing { m.waiting = Some(k); } else { m.waiting = None; self.workers.push((g, cancelled, k)); }
+        }
+        fn may(&self, k: usize) -> bool {
+            let m = &self.model;
+            k + 1 == m.closes.len() && m.shown_since.iter().all(|&e| e != 0 && e <= m.closes[k])
+        }
+        /// False when the event cannot happen here.
+        fn step(&mut self, event: usize) -> bool {
+            let cancelled_so_far = self.model.closes.last().copied().unwrap_or(0);
+            match event {
+                0 => { self.model.entries += 1; let e = self.model.entries; self.show(e); }
+                1 => { if cancelled_so_far == 0 { return false; } self.show(cancelled_so_far); }
+                2 => { if cancelled_so_far < 2 { return false; } self.show(1); }
+                3 => self.show(0),
+                4 => { self.real.begin(); self.model.composing = true; }
+                5 => self.close(),
+                6 => { self.real.begin(); self.model.composing = true; self.close(); }
+                7 => {
+                    let released = self.real.on_blur();
+                    self.model.composing = false;
+                    match self.model.waiting.take() {
+                        Some(k) => { assert_eq!(released, CompositionEnd::Close(self.gens[k], self.model.closes[k])); self.workers.push((self.gens[k], self.model.closes[k], k)); }
+                        None => assert!(!matches!(released, CompositionEnd::Close(..)), "a blur releases only a waiting close"),
+                    }
+                }
+                8 | 9 => {
+                    let g = if event == 8 { self.real.lose(); 0 } else { let g = self.real.drop_now(); self.real.on_blur(); g };
+                    let m = &mut self.model;
+                    m.closes.push(m.entries);
+                    m.shown_since.clear();
+                    m.composing = false;
+                    m.waiting = None;
+                    self.gens.push(g);
+                }
+                10 | 11 => {
+                    if self.workers.is_empty() { return false; }
+                    let (g, cancelled, k) = if event == 10 { self.workers.pop().unwrap() } else { self.workers.remove(0) };
+                    let may = self.may(k);
+                    assert_eq!(self.real.may_hide(g, cancelled).is_some(), may, "the judgement");
+                    assert_eq!(self.real.last_step(g, cancelled).is_some(), may, "the hide");
+                    if may { self.model.composing = false; self.model.waiting = None; }
+                }
+                _ => unreachable!(),
+            }
+            // nothing is consumed that the rule does not consume
+            assert_eq!(self.real.blocks_leave(), self.model.composing, "the composition");
+            assert_eq!(self.real.pending_hide.map(|p| p.0), self.model.waiting.map(|k| self.gens[k]), "the waiting close");
+            true
+        }
+    }
+
+    fn all_orders(run: &Run, left: usize, path: &mut Vec<usize>, count: &mut u64) {
+        if left == 0 { return; }
+        for event in 0..EVENTS.len() {
+            let mut next = run.clone();
+            path.push(event);
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| next.step(event))) {
+                Ok(true) => { *count += 1; all_orders(&next, left - 1, path, count); }
+                Ok(false) => {}
+                Err(panic) => {
+                    eprintln!("the order: {:?}", path.iter().map(|&e| EVENTS[e]).collect::<Vec<_>>());
+                    std::panic::resume_unwind(panic);
+                }
+            }
+            path.pop();
+        }
     }
 
     #[test]
-    fn a_waiting_close_and_the_composition_survive_or_not_by_who_showed_the_box() {
-        let mut late = BoxComposition::default();
-        late.begin();
-        assert!(late.defer_hide(5, 3));
-        late.showing(6, 3);
-        assert_eq!(late.on_blur(), CompositionEnd::Close(5, 3), "the cancelled entry's effect does not drop the close");
-        for newer in [4, 0] {
-            let mut state = BoxComposition::default();
-            state.begin();
-            assert!(state.defer_hide(5, 3));
-            state.showing(6, newer);
-            assert!(state.blocks_leave(), "the newer showing's composition stays");
-            assert_eq!(state.may_hide(5, 6, 3), None, "so no hide and no reset for the old close");
-            assert_eq!(state.on_blur(), CompositionEnd::Settled);
-        }
+    fn every_order_of_up_to_six_events_agrees_with_the_rule() {
+        let mut count = 0;
+        all_orders(&Run::default(), 6, &mut Vec::new(), &mut count);
+        println!("orders checked: {count}");
+        assert_eq!(count, 448_190, "every order that can happen, up to six events");
     }
 
     #[test]
@@ -1908,7 +2020,7 @@ mod box_composition_tests {
             let start = &src[declaration..];
             &start[..start.find("\n}").unwrap()]
         };
-        assert!(body("fn hide_box_soft(").contains("composition.defer_hide(g, cancelled)"));
+        assert!(body("fn hide_box_soft(").contains(".close(cancelled, may_wait)"));
         assert!(body("fn hide_box_soft(").contains("if !deferred { start_box_hide("));
         assert!(body("fn start_box_hide(").contains("run_on_main_thread(") && body("fn finish_close(").contains("close_takes_effect(app, close_g, cancelled, true)"));
         assert!(body("fn chatbox_fit(").contains(".blocks_fit() { return; }"));
@@ -1920,20 +2032,19 @@ mod box_composition_tests {
         assert!(!body("fn start_box_hide(").contains("end_box_session("));
         assert!(body("fn show_box(").contains("keep_box(app);") && body("fn keep_box(").contains("cancel_box_hide(app);"));
         assert!(body("fn show_ambient(").contains("keep_box(app);"));
-        assert!(body("fn cancel_box_hide(").contains("composition.showing(g, EFFECT_ENTRY"));
-        assert!(body("fn hide_box(").contains("reset_box_page(win.app_handle(), g)") && !body("fn hide_box(").contains("HIDE_GEN"));
+        assert!(body("fn cancel_box_hide(").contains("composition.show(EFFECT_ENTRY"));
+        assert!(body("fn hide_box(").contains("reset_box_page(win.app_handle(), g)") && !body("fn hide_box(").contains("BOX_COMPOSITION.lock().unwrap().drop_now"));
         assert!(!body("fn finish_box_composition(").contains("chatbox-reset"));
         assert!(!body("fn start_box_hide(").contains("effects()"));
         assert!(body("fn cancel_box_hide(").contains("\"chatbox-shown\", g"));
     }
 }
 
-static BOX_COMPOSITION: Mutex<BoxComposition> = Mutex::new(BoxComposition { active: false, pending_hide: None, shown_by_entry: 0, shown_otherwise: 0 });
+static BOX_COMPOSITION: Mutex<BoxComposition> = Mutex::new(BoxComposition { active: false, pending_hide: None, generation: 0, latest_close: 0, since_other: false, since_entry: 0 });
 
 fn cancel_box_hide(app: &AppHandle) {
     let mut composition = BOX_COMPOSITION.lock().unwrap();
-    let g = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    composition.showing(g, EFFECT_ENTRY.with(|e| e.get()));
+    let g = composition.show(EFFECT_ENTRY.with(|e| e.get()));
     BOX_CLOSING.store(false, Ordering::SeqCst);
     let _ = app.emit_to(BOX_LABEL, "chatbox-shown", g); // the box's generation: a reset of an earlier close is ignored by the page
 }
@@ -1943,11 +2054,11 @@ fn cancel_box_hide(app: &AppHandle) {
 /// `last`: the end of the fade, where the native composition, the engagement and the session are given up under the same lock.
 fn close_takes_effect(app: &AppHandle, close_g: u64, cancelled: u64, last: bool) -> Option<u64> {
     let mut composition = BOX_COMPOSITION.lock().unwrap();
-    let g = composition.may_hide(close_g, HIDE_GEN.load(Ordering::SeqCst), cancelled)?;
+    let (g, end) = if last { composition.last_step(close_g, cancelled)? } else { (composition.may_hide(close_g, cancelled)?, CompositionEnd::Idle) };
     reset_box_page(app, g);
     BOX_CLOSING.store(!last, Ordering::SeqCst);
     if last {
-        if composition.on_blur() != CompositionEnd::Idle { let _ = app.emit_to("main", "chatbox-composing", false); }
+        if end != CompositionEnd::Idle { let _ = app.emit_to("main", "chatbox-composing", false); }
         BOX_ENGAGED.store(false, Ordering::SeqCst);
         if g != close_g && chat_member() { box_session(app, false); } // the late effect of a cancelled entry had opened it again
     }
@@ -1970,14 +2081,11 @@ fn reset_box_page(app: &AppHandle, g: u64) {
 
 /// The generation of a hide made at once (a completed fade, a dropped or lost box): a close of its own.
 fn next_close_gen() -> u64 {
-    let _composition = BOX_COMPOSITION.lock().unwrap();
-    HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1
+    BOX_COMPOSITION.lock().unwrap().drop_now()
 }
 
 fn reset_box_composition() {
-    let mut composition = BOX_COMPOSITION.lock().unwrap();
-    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
-    *composition = BoxComposition::default();
+    BOX_COMPOSITION.lock().unwrap().lose();
 }
 
 fn finish_box_composition(app: &AppHandle, win: &tauri::WebviewWindow) -> bool {
@@ -2010,11 +2118,8 @@ fn hide_box_soft(app: &AppHandle, win: &tauri::WebviewWindow) {
     fade_reset(); // a completed fade still asked about is void: the close is the end (row 30b: no second end)
     ENTRY.set_now(0);
     let _ = app.emit_to("main", "chatbox-closed", ()); // T2a (note 3): an explicit close ends an entry in progress at this instant, even while the box still fades
-    let (g, deferred) = {
-        let mut composition = BOX_COMPOSITION.lock().unwrap();
-        let g = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-        (g, chat_member() && composition.defer_hide(g, cancelled))
-    };
+    let may_wait = chat_member();
+    let (g, deferred) = BOX_COMPOSITION.lock().unwrap().close(cancelled, may_wait);
     if !deferred { start_box_hide(app, win, g, cancelled); }
     end_box_session(app); // ADR-0200: close the session immediately, including during composition
 }
