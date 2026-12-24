@@ -36,7 +36,14 @@ if ($Dry) {
   $full = [System.IO.Path]::GetFullPath($Data).TrimEnd('\')
   if ((Split-Path $full -Leaf) -like "com.streakboom*") { throw "a dry run needs a scratch -Data folder, never an app's data folder" }
   if ($LockFile -eq $script:LiveLockDefault) { throw "a dry run needs a scratch -LockFile, never the live lock" }
-} elseif ($TimeScale -ne 1) { throw "-TimeScale is for dry runs only" }
+} else {
+  if ($TimeScale -ne 1) { throw "-TimeScale is for dry runs only" }
+  # live: only the one shared lock of ADR-0190 (Codex on #9), checked before anything else
+  if ([System.IO.Path]::GetFullPath($LockFile) -ne [System.IO.Path]::GetFullPath($script:LiveLockDefault)) { throw "a live run uses only the live lock $script:LiveLockDefault, not $LockFile. Refused, nothing was written" }
+}
+# -Root and -Data never overlap and are not redirected, in dry runs too (lib\path-guard.ps1), before any write
+. (Join-Path $here "lib\path-guard.ps1")
+Assert-RunPaths $Data $Root
 
 # 1. the plan (pure: nothing is touched): the steps and the minutes, refused if a scenario has a problem or the segment is over 85 minutes
 $planArgs = @(); foreach ($p in ($Plan | ForEach-Object { $_ -split "," } | Where-Object { $_ })) { $kv = $p -split "=", 2; $planArgs += @($kv[0].Trim(), $(if ($kv.Count -gt 1) { $kv[1].Trim() } else { "1" })) }
@@ -53,8 +60,8 @@ $need = [int][math]::Ceiling($pl.segment.needLeaseMinutes * $(if ($Dry) { [math]
 # 2. the lease, before the process check, the backup or any data use
 $null = Assert-LiveLease $LockFile $Lease $need
 $builds = @($Exe); if ($BaselineExe) { $builds += $BaselineExe }
-# no provider is ever contacted (C1 and C2, 2026-12-23): every launch that does not set STREAKBOOM_DUO_FAKE gets STREAKBOOM_TEST_NO_BRAIN=1, which only a
-# duospike build with C2's guard (a1868eb on) honours; live, every build, the baseline included, must carry the guard (lib\provider-guard.ps1) or is refused.
+# no provider is ever contacted (C1 and C2, 2026-12-23): every launch gets STREAKBOOM_TEST_NO_BRAIN=1, which only a duospike build with C2's guard honours;
+# live, every build, the baseline included, must carry the guard and its request line (lib\provider-guard.ps1) or is refused.
 . (Join-Path $here "lib\provider-guard.ps1")
 if (-not $Dry) {
   foreach ($b in $builds) { if (Test-Path $b) { Assert-ProviderGuard $b } } # before the identity and the process checks: reads the exe only
@@ -142,7 +149,7 @@ function Sample-Interval($launch, $phase, $label, [double]$sec, $rootPid, $membe
   $n = [math]::Max(2, [int][math]::Round($sec) + 1)
   $t0 = Get-Date
   $queue = [System.Collections.Generic.Queue[string]]::new(); foreach ($c in $during) { if ($c) { $queue.Enqueue($c) } }
-  $nextSend = 0.0
+  $nextSend = 0.0; $intended = $queue.Count; $issued = 0
   for ($i = 0; $i -lt $n; $i++) {
     $due = $t0.AddSeconds($i * $sec / ($n - 1))
     while ((Get-Date) -lt $due) { Start-Sleep -Milliseconds 20 }
@@ -150,8 +157,10 @@ function Sample-Interval($launch, $phase, $label, [double]$sec, $rootPid, $membe
     $lines = foreach ($r in (Get-TreeSample -RootPid $rootPid -Members $members -Job $job)) { "$launch,$phase,$label,$i,$t,$($r.pid),$($r.start),$($r.name),$($r.cpu_s),$($r.private_b),$($r.ws_b),$($acc.CpuS),$($r.in_job),$busy" }
     $lines | Add-Content -Encoding ascii $samplesCsv
     $el = ((Get-Date) - $t0).TotalSeconds
-    if ($queue.Count -and $el -ge $nextSend -and $i -lt $n - 1) { Send-Step $launch $queue.Dequeue(); $nextSend = $el + $gapSec } # a scripted talk sends inside the interval
+    if ($queue.Count -and $el -ge $nextSend -and $i -lt $n - 1) { Send-Step $launch $queue.Dequeue(); $issued++; $nextSend = $el + $gapSec } # a scripted talk sends inside the interval
   }
+  # planned against written (Codex on #9): late samples or slow command handling can end the interval with lines still queued
+  if ($intended) { Add-Event $launch "talk" "$phase|$label|$intended|$issued" }
 }
 # the processes of a launch still alive, by pid and creation time (a reused pid is another process and is never touched)
 function Alive-Members($members) {
@@ -170,7 +179,7 @@ try {
       $launch = "b$bi.$l"
       Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | ForEach-Object { Remove-Item "env:$($_.Name)" }
       foreach ($p in $b.env.PSObject.Properties) { Set-Item -Path "env:$($p.Name)" -Value $p.Value }
-      if ($env:STREAKBOOM_DUO_FAKE -ne "1") { $env:STREAKBOOM_TEST_NO_BRAIN = "1" }
+      $env:STREAKBOOM_TEST_NO_BRAIN = "1" # in every launch, both arms, also with the fake flag (which blocks only with the experiment on; Codex on #9)
       Add-Event $launch "env" ((@(Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" })) -join " ")
       $null = Assert-LiveLease $LockFile $Lease 3
       # every launch starts from the same data: the folder as backed up, then the scenario's seed as pet.json (only into the checked test folder,
@@ -243,8 +252,8 @@ if (-not $stopped) { throw "a program of the run is still running: the data was 
 if (-not $same) { throw "the data could not be put back exactly; the backup is kept in $bak and the lock is kept" }
 if (-not $released) { throw "the lock was not released (the lease changed or the file is not accessible); report it to the coordinator" }
 $use = Get-ProviderUse @(Get-Content (Join-Path $Root "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue)
-Add-Content (Join-Path $Root "runner.txt") ("provider: {0} requests, {1} refused by the test build's guard" -f $use.requests, $use.refused)
-if ($use.requests -gt 0) { Write-Warning "a provider was contacted during the run ($($use.requests) requests in duo-log.txt): report it to the coordinator"; $code = 3 }
+Add-Content (Join-Path $Root "runner.txt") ("provider: {0} attempts admitted past the guard, {1} refused by the test build's guard" -f $use.admitted, $use.refused)
+if ($use.admitted -gt 0) { Write-Warning "a provider request was let through the guard during the run ($($use.admitted) in duo-log.txt): the run fails; report it to the coordinator"; $code = 3 }
 & node (Join-Path $repo "scripts\perf\summarise.mjs") $Root
 if ($LASTEXITCODE -ne 0) { Write-Warning "the summary failed: the raw files are in $Root (run node scripts\perf\summarise.mjs on them)"; if ($code -eq 0) { $code = 3 } }
 "done" | Set-Content (Join-Path $Root "done.txt")

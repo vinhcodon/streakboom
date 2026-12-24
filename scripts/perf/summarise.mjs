@@ -52,7 +52,7 @@ const num = (v) => (v === "" || v === undefined || v === null ? NaN : Number(v))
 /**
  * Raw sample rows (one per process per sample) -> samples grouped by interval.
  * Columns: launch, phase, interval, sample, t_ms, pid, start, name, cpu_s, private_b, ws_b, job_cpu_s (same on every row of a sample, or empty),
- * in_job (1/0/empty).
+ * in_job (1 in the job, 0 outside it, -1 or empty unknown).
  */
 export function groupIntervals(rows) {
   const byInterval = new Map();
@@ -67,7 +67,7 @@ export function groupIntervals(rows) {
   return [...byInterval.values()].map((iv) => ({ ...iv, samples: [...iv.samples.values()].sort((a, b) => a.t - b.t) }));
 }
 
-/** One interval -> its figures. `cores` is the number of logical cores (for the exit-loss bound), `periodS` the sampling period. */
+/** One interval -> its figures. `cores` is the number of logical cores (for the exit-loss estimate); `periodS` is kept for older callers (the actual gaps are used). */
 export function summariseInterval(iv, { cores = 1, periodS = 1 } = {}) {
   const s = iv.samples;
   const out = { launch: iv.launch, phase: iv.phase, interval: iv.interval, samples: s.length };
@@ -98,14 +98,32 @@ export function summariseInterval(iv, { cores = 1, periodS = 1 } = {}) {
     lastSeen += b - a;
   }
   out.cpu_lastseen_pct = round(pct(lastSeen, wallS), 1);
-  out.lastseen_loss_bound_pct = round(pct(exited.length * periodS * cores, wallS), 1);
-  // job: its own counter, if recorded at both ends
-  out.cpu_job_pct = Number.isFinite(first.jobCpu) && Number.isFinite(last.jobCpu) ? round(pct(last.jobCpu - first.jobCpu, wallS), 1) : "";
-  // the machine's other load: all cores' busy time minus the app's (the job figure if there is one, else lastSeen), in % of one core
-  const appCpu = Number.isFinite(first.jobCpu) && Number.isFinite(last.jobCpu) ? last.jobCpu - first.jobCpu : lastSeen;
-  out.machine_other_pct = Number.isFinite(first.sysBusy) && Number.isFinite(last.sysBusy) ? round(Math.max(0, pct(last.sysBusy - first.sysBusy - appCpu, wallS)), 1) : "";
+  // An estimate, not a bound (Codex on #9): each observed exit may have burned at most every core for the actual gap after its last sample. It assumes
+  // the exits were observed; a process that started and ended between two samples was never seen and is not in it.
+  let lostS = 0;
+  for (const [, e] of seen) if (e.lastIdx < s.length - 1) lostS += ((s[e.lastIdx + 1].t - s[e.lastIdx].t) / 1000) * cores;
+  out.lastseen_loss_est_pct = round(pct(lostS, wallS), 1);
+  // job coverage: every process seen in every sample inside the job, or not (Codex on #9). Only a complete job gives the job figure and the
+  // machine's other load on its basis; partial (a process outside) and unknown (membership -1 or empty) are kept apart, never in the same column.
   const outside = [...seen.keys()].filter((k) => s.some((x) => x.procs.get(k)?.inJob === "0"));
+  const unknown = [...seen.keys()].filter((k) => !outside.includes(k) && s.some((x) => x.procs.has(k) && x.procs.get(k).inJob !== "1"));
   out.procs_outside_job = outside.length;
+  out.procs_unknown_job = unknown.length;
+  const hasJob = Number.isFinite(first.jobCpu) && Number.isFinite(last.jobCpu);
+  out.job_coverage = !hasJob ? "none" : outside.length ? "partial" : unknown.length ? "unknown" : "complete";
+  const jobS = hasJob ? last.jobCpu - first.jobCpu : NaN;
+  out.cpu_job_pct = out.job_coverage === "complete" ? round(pct(jobS, wallS), 1) : "";
+  out.cpu_job_incomplete_pct = out.job_coverage === "partial" || out.job_coverage === "unknown" ? round(pct(jobS, wallS), 1) : "";
+  // the machine's other load: all cores' busy time minus the app's, in % of one core. Complete: minus the job. Otherwise an estimate, apart: minus the
+  // job and the processes seen outside it (partial or unknown), or minus lastSeen when there is no job counter.
+  const cpuOf = (k) => { const e = seen.get(k); return s[e.lastIdx].procs.get(k).cpu - (e.firstIdx === 0 ? s[0].procs.get(k).cpu : 0); };
+  const busyS = Number.isFinite(first.sysBusy) && Number.isFinite(last.sysBusy) ? last.sysBusy - first.sysBusy : NaN;
+  out.machine_other_pct = ""; out.machine_other_incomplete_pct = ""; out.machine_other_basis = "";
+  if (Number.isFinite(busyS)) {
+    if (out.job_coverage === "complete") { out.machine_other_pct = round(Math.max(0, pct(busyS - jobS, wallS)), 1); out.machine_other_basis = "job"; }
+    else if (hasJob) { out.machine_other_incomplete_pct = round(Math.max(0, pct(busyS - jobS - sum(outside.map(cpuOf)), wallS)), 1); out.machine_other_basis = "job+outside"; }
+    else { out.machine_other_incomplete_pct = round(Math.max(0, pct(busyS - lastSeen, wallS)), 1); out.machine_other_basis = "lastseen"; }
+  }
   // memory: summed over the tree per sample
   const privMb = s.map((x) => sum([...x.procs.values()].map((p) => p.priv)) / 1048576);
   const wsMb = s.map((x) => sum([...x.procs.values()].map((p) => p.ws)) / 1048576);
@@ -128,7 +146,13 @@ export function summarisePhases(intervals) {
       return v.length ? { n: v.length, median: round(median(v), 1), min: round(Math.min(...v), 1), max: round(Math.max(...v), 1) } : { n: 0, median: "", min: "", max: "" };
     };
     const row = { phase, launches: new Set(all.map((x) => x.launch)).size, intervals: all.length, valid: ok.length, churn_intervals: ok.filter((x) => x.churn).length, card_intervals: all.filter((x) => x.card).length, remark_intervals: ok.filter((x) => x.remark).length };
-    for (const key of ["cpu_stable_pct", "cpu_lastseen_pct", "cpu_job_pct", "private_mb_mean", "ws_mb_mean", "machine_other_pct"]) {
+    // the scripted messages: planned and actually written, over all intervals of the phase (a shortfall means the interval ended with lines queued)
+    const talked = all.filter((x) => x.intended_msgs !== "" && x.intended_msgs !== undefined);
+    row.talk_intended = talked.length ? sum(talked.map((x) => x.intended_msgs)) : "";
+    row.talk_issued = talked.length ? sum(talked.map((x) => x.issued_msgs)) : "";
+    // coverage of the valid intervals: the denominators of the job figures (each figure's own _n says how many intervals it rests on)
+    for (const c of ["complete", "partial", "unknown", "none"]) row[`job_${c}`] = ok.filter((x) => x.job_coverage === c).length;
+    for (const key of ["cpu_stable_pct", "cpu_lastseen_pct", "cpu_job_pct", "cpu_job_incomplete_pct", "private_mb_mean", "ws_mb_mean", "machine_other_pct", "machine_other_incomplete_pct"]) {
       const st = stat(key);
       row[`${key}_n`] = st.n; row[`${key}_median`] = st.median; row[`${key}_min`] = st.min; row[`${key}_max`] = st.max;
     }
@@ -157,36 +181,69 @@ export function trend(intervals) {
 }
 
 /**
- * Latency and calls, from the harness's events (event rows: launch, kind=written|received|timeout, cmd, t_ms) and the app's log lines
- * ("<ms> <text>", the duo prototype's duo-log.txt). For each command that sends a message (cmd starts with "type:"):
- *   channel_ms   - written -> received (the app took the command file; harness slack, reported, not part of the app's latency)
- *   first_ms / last_ms - received -> the first / last "line " row before the next command: dispatch to enqueue, NOT on-screen presentation
- *   calls        - "call " rows in the same window: requests issued after their charge was saved (the app's own record)
+ * Latency and calls per scripted message, from the program's own log ("<ms> <text>", duo-log.txt). For each command that sends a message
+ * (cmd starts with "type:"), in order within a launch:
+ * - its write is the earliest unpaired write of the same text before its receipt (FIFO), so two identical commands never share one write;
+ * - its window runs from the receipt to the next receipt in the launch, and never past the launch's stop, so a line of another launch is not counted;
+ * - channel_ms is write to receipt (the runner's proxy: the program consumed the file); first_ms and last_ms are receipt to the first and last "line "
+ *   row: dispatch to enqueue, NOT on-screen presentation; calls are the "call " rows (canned calls are logical dispatches, not network requests);
+ * - ambiguous is 1 when a line or a call falls in the last OVERLAP_MS of a window that the next command cut: the reply may still have been running,
+ *   so its last line and its count may belong to either command (Codex on #9). Such rows are kept and flagged, not merged.
  */
+export const OVERLAP_MS = 1000;
 export function latency(events, logLines) {
   const log = logLines.map((l) => { const m = /^(\d+) (.*)$/.exec(l.trim()); return m ? { t: Number(m[1]), text: m[2] } : null; }).filter(Boolean);
   const byLaunch = new Map();
   for (const e of events) { if (!byLaunch.has(e.launch)) byLaunch.set(e.launch, []); byLaunch.get(e.launch).push({ ...e, t: num(e.t_ms) }); }
   const out = [];
   for (const [launch, evs] of byLaunch) {
-    const received = evs.filter((e) => e.kind === "received").sort((a, b) => a.t - b.t);
+    evs.sort((a, b) => a.t - b.t);
+    const stop = evs.find((e) => e.kind === "stopped")?.t ?? Infinity;
+    const received = evs.filter((e) => e.kind === "received");
+    const pending = [];
+    const writeOf = new Map();
+    for (const e of evs) {
+      if (e.kind === "written") pending.push(e);
+      else if (e.kind === "received") { const i = pending.findIndex((w) => w.cmd === e.cmd); if (i >= 0) { writeOf.set(e, pending[i]); pending.splice(i, 1); } }
+    }
     received.forEach((r, i) => {
       if (!r.cmd.startsWith("type:")) return;
-      const until = i + 1 < received.length ? received[i + 1].t : Infinity;
-      const written = evs.find((e) => e.kind === "written" && e.cmd === r.cmd && e.t <= r.t);
+      const next = i + 1 < received.length ? received[i + 1].t : Infinity;
+      const until = Math.min(next, stop);
+      const written = writeOf.get(r);
       const inWin = log.filter((l) => l.t >= r.t && l.t < until);
       const lines = inWin.filter((l) => l.text.startsWith("line "));
+      const calls = inWin.filter((l) => l.text.startsWith("call "));
+      const cut = next <= stop && Number.isFinite(next);
       out.push({
         launch, cmd: r.cmd,
         channel_ms: written ? r.t - written.t : "",
         first_ms: lines.length ? lines[0].t - r.t : "",
         last_ms: lines.length ? lines[lines.length - 1].t - r.t : "",
         lines: lines.length,
-        calls: inWin.filter((l) => l.text.startsWith("call ")).length,
+        calls: calls.length,
+        ambiguous: cut && [...lines, ...calls].some((l) => l.t >= until - OVERLAP_MS) ? 1 : 0,
       });
     });
   }
   return out;
+}
+
+/**
+ * The scripted messages of each interval: the runner writes one "talk" event per interval with "<phase>|<interval>|<intended>|<issued>", since
+ * Sample-Interval can end with lines still queued (Codex on #9). Intervals get intended_msgs and issued_msgs ("" when the interval had none planned).
+ */
+export function markTalk(intervals, events) {
+  const talk = new Map();
+  for (const e of events) {
+    if (e.kind !== "talk") continue;
+    const [phase, interval, intended, issued] = String(e.cmd).split("|");
+    talk.set(`${e.launch}|${phase}|${interval}`, { intended: Number(intended), issued: Number(issued) });
+  }
+  return intervals.map((iv) => {
+    const t = talk.get(`${iv.launch}|${iv.phase}|${iv.interval}`);
+    return { ...iv, intended_msgs: t ? t.intended : "", issued_msgs: t ? t.issued : "" };
+  });
 }
 
 /**
@@ -249,6 +306,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const log = read("duo-log.txt").split("\n");
     intervals = markRemarks(markCards(intervals, cardSpans(log, starts)), log);
   }
+  if (existsSync(join(dir, "events.csv"))) intervals = markTalk(intervals, parseCsv(read("events.csv")));
   writeFileSync(join(dir, "intervals.csv"), toCsv(intervals));
   writeFileSync(join(dir, "phases.csv"), toCsv(summarisePhases(intervals)));
   writeFileSync(join(dir, "phases-no-remark.csv"), toCsv(summarisePhases(intervals.filter((x) => !x.remark)))); // the same, without the intervals with a remark

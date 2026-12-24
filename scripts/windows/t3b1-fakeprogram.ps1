@@ -204,4 +204,5 @@ Log "env DUO=$env:STREAKBOOM_DUO FAKE=$env:STREAKBOOM_DUO_FAKE PAWS=$env:STREAKB
 $app = New-Object System.Windows.Application
 $app.ShutdownMode = "OnExplicitShutdown"
 Log "panel log on"
+if ($Fault -eq "providerleak") { Log "provider request: brain_chat" } # a request let through the guard, as the duospike build logs it (C3 for T5: the runner must fail)
 [void]$app.Run()

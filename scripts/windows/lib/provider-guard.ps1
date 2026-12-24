@@ -10,13 +10,17 @@ function Assert-ProviderGuard([string]$Exe) {
   foreach ($needle in @("STREAKBOOM_TEST_NO_BRAIN", "provider blocked: ")) {
     if (-not $text.Contains($needle)) { throw "the build $Exe lacks the provider guard (no '$needle'; it first exists at a1868eb): it could call a provider with the stored key. Refused, nothing was started" }
   }
+  # a build that does not log the requests it lets through could not show one in the log scan below (Codex on #9)
+  if (-not $text.Contains("provider request: ")) { throw "the build $Exe does not log a provider request it lets through (no 'provider request: '): the log scan could not see one. Refused, nothing was started" }
 }
 
-# The run's copied log: a request line ("brain peak provider=..." or "brain paws provider=...") means a provider was contacted; refusals are counted.
+# The run's copied log. An attempt admitted past the guard is "provider request: <command>" (the duospike build from 76039f7 writes it before the key is
+# read, Codex on #9) or the older "brain peak|paws provider=..." after a reply; either fails the run. It is a request let through, not proof that the
+# network was reached. A refusal is "provider blocked: <command>".
 function Get-ProviderUse([string[]]$Lines) {
   $Lines = @($Lines)
   [pscustomobject]@{
-    requests = @($Lines | Where-Object { $_ -match ' brain (peak|paws) provider=' }).Count
-    refused = @($Lines | Where-Object { $_ -match ' provider blocked: brain_' }).Count
+    admitted = @($Lines | Where-Object { $_ -match '^\d{13} (provider request: \S|brain (peak|paws) provider=)' }).Count
+    refused = @($Lines | Where-Object { $_ -match '^\d{13} provider blocked: \S' }).Count
   }
 }

@@ -38,8 +38,8 @@ Check (-not (Test-Path $f.lock)) "pass: the lease is released after the restore"
 Check (Test-Path (Join-Path $f.root "done.txt")) "pass: done.txt"
 $ph = if (Test-Path (Join-Path $f.root "phases.csv")) { Import-Csv (Join-Path $f.root "phases.csv") } else { @() }
 $ev = if (Test-Path (Join-Path $f.root "events.csv")) { @(Get-Content (Join-Path $f.root "events.csv")) } else { @() }
-Check (@($ev | Where-Object { $_ -match '^b1\.1,env,.*STREAKBOOM_TEST_NO_BRAIN=1' }).Count -eq 1) "pass: the baseline launch (no DUO_FAKE) runs with STREAKBOOM_TEST_NO_BRAIN=1 (C2: no provider is contacted)"
-Check (@($ev | Where-Object { $_ -match '^b2\.1,env,.*STREAKBOOM_DUO_FAKE=1' -and $_ -notmatch 'NO_BRAIN' }).Count -eq 1) "pass: the T5 launch has DUO_FAKE=1, which blocks already, and no extra variable"
+Check (@($ev | Where-Object { $_ -match '^b1\.1,env,.*STREAKBOOM_TEST_NO_BRAIN=1' }).Count -eq 1) "pass: the baseline launch runs with STREAKBOOM_TEST_NO_BRAIN=1 (C2: no provider is contacted)"
+Check (@($ev | Where-Object { $_ -match '^b2\.1,env,.*STREAKBOOM_DUO_FAKE=1' -and $_ -match 'STREAKBOOM_TEST_NO_BRAIN=1' }).Count -eq 1) "pass: the T5 launch has STREAKBOOM_TEST_NO_BRAIN=1 too, set explicitly beside the fake flag (Codex on #9)"
 $want = @("b1/0_baseline_idle", "b2/1_solo_idle", "b2/2_visit_idle", "b2/3_visit_talk", "b2/4_box_open_paws_gone", "b2/5_after_close", "b2/6a_repeat_visit", "b2/6b_repeat_paws_gone", "b2/6c_repeat_after_close", "b2/7_teardown")
 foreach ($w in $want) { Check ([bool]($ph | Where-Object { $_.phase -eq $w -and [int]$_.valid -ge 1 })) "pass: phase $w has valid intervals" }
 $ev = if (Test-Path (Join-Path $f.root "events.csv")) { Import-Csv (Join-Path $f.root "events.csv") } else { @() }
@@ -48,6 +48,9 @@ Check (@($ev | Where-Object { $_.kind -eq "received" -and $_.cmd -like "type:*" 
 Check (@($ev | Where-Object { $_.kind -in @("timeout", "missing", "void") }).Count -eq 0) "pass: no timeout, no missing line, no VOID"
 $tr = if (Test-Path (Join-Path $f.root "trend.csv")) { Import-Csv (Join-Path $f.root "trend.csv") } else { @() }
 Check ([bool]($tr | Where-Object { $_.phase -eq "b2/6c_repeat_after_close" -and [int]$_.intervals -eq 5 })) "pass: trend.csv has the five repeated visits"
+$talk = $ph | Where-Object { $_.phase -eq "b2/3_visit_talk" }
+Check ($talk -and [int]$talk.talk_intended -eq 12 -and [int]$talk.talk_issued -ge 1 -and [int]$talk.talk_issued -le 12) "pass: phases.csv says the talk phase planned 12 lines and how many were written ($($talk.talk_intended), $($talk.talk_issued); at a shortened time scale lines can stay queued, which is what the count is for)"
+Check (@($ph | Where-Object { [int]$_.valid -gt 0 -and [int]$_.job_complete -ne [int]$_.valid }).Count -eq 0) "pass: phases.csv carries the job coverage; every valid interval of the stand-in is complete"
 $smp = Import-Csv (Join-Path $f.root "samples.csv")
 Check (@($smp | Where-Object { $_.in_job -eq "0" }).Count -eq 0) "pass: every sampled process of the fake program is in the job"
 Check (@($smp | Select-Object -ExpandProperty job_cpu_s -Unique).Count -gt 2) "pass: the job's CPU counter moves"
@@ -103,22 +106,53 @@ $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lea
 Check ($r -match "scratch -Data" -and -not (Test-Path $f.root)) "refused: a dry run on the test data folder"
 $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root $f.root -Plan ($small -join ",") -Data $f.data -Dry 2>&1 }
 Check ($r -match "scratch -LockFile" -and -not (Test-Path $f.root)) "refused: a dry run on the live lock"
-$dummy = Join-Path $f.dir "streakboom.exe"; Set-Content $dummy "not a program STREAKBOOM_TEST_NO_BRAIN provider blocked: " -Encoding ascii # exists and carries the guard texts, so the identity check is what refuses
+$dummy = Join-Path $f.dir "streakboom.exe"; Set-Content $dummy "not a program STREAKBOOM_TEST_NO_BRAIN provider blocked: provider request: " -Encoding ascii
+# live runs take only the canonical lock (Codex on #9): a live run with any other lock file is refused before anything, so the later live refusals
+# are checked on their own functions below, and their place in perf-run.ps1 (before the run folder and the backup) by reading it
+$lh0 = Get-FileHash $f.lock
 $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $dummy -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock 2>&1 }
-Check (($r -match "not an approved test identifier" -or $r -match "a streakboom program is running") -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: a live run on a scratch folder, before any backup (exe identity or a running program)"
+Check ($r -match "a live run uses only the live lock" -and -not (Test-Path $f.root) -and (Get-FileHash $f.lock).Hash -eq $lh0.Hash) "refused: a live run with a scratch lock (only the canonical lock), nothing written, the lock untouched"
+. (Join-Path $here "exe-identity.ps1")
+$msg = ""; try { Assert-ExeIdentity $dummy $f.data } catch { $msg = $_.Exception.Message }
+Check ($msg -match "not an approved test identifier") "the identity check refuses a build without an approved test identifier"
+$src = Get-Content -Raw $run
+$iBackup = $src.IndexOf('Copy-Item $Data $bak'); $iGuard = $src.IndexOf('foreach ($b in $builds) { if (Test-Path $b) { Assert-ProviderGuard $b } }'); $iId = $src.IndexOf('Assert-ExeIdentity $b $Data'); $iLock = $src.IndexOf('a live run uses only the live lock'); $iPaths = $src.IndexOf('Assert-RunPaths $Data $Root'); $iRoot = $src.IndexOf('New-Item -ItemType Directory -Force $Root')
+Check ($iLock -gt 0 -and $iPaths -gt $iLock -and $iGuard -gt $iPaths -and $iId -gt $iGuard -and $iRoot -gt $iId -and $iBackup -gt $iRoot) "perf-run.ps1 checks, in order, the live lock, the paths, the provider guard of every build and the identity, all before the run folder and the backup"
 # the provider guard (C1, 2026-12-23): a build without it is refused before anything; the run's log is scanned for a request
 . (Join-Path $here "lib\provider-guard.ps1")
 $noguard = Join-Path $f.dir "noguard.exe"; Set-Content $noguard "com.streakboom.duospike STREAKBOOM_TEST_NO_BRAIN" -Encoding ascii
-$guarded = Join-Path $f.dir "guarded.exe"; Set-Content $guarded "com.streakboom.duospike STREAKBOOM_TEST_NO_BRAIN ... provider blocked: ..." -Encoding ascii
-$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $noguard -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock 2>&1 }
-Check ($r -match "lacks the provider guard" -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: a live run on a build without the provider guard (main before a1868eb), before any backup"
-$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $guarded -BaselineExe $noguard -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock 2>&1 }
-Check ($r -match "noguard.exe lacks the provider guard" -and -not (Test-Path $f.root) -and (Test-Path $f.lock)) "refused: a baseline build without the provider guard, even when the T5 build has it"
+$guarded = Join-Path $f.dir "guarded.exe"; Set-Content $guarded "com.streakboom.duospike STREAKBOOM_TEST_NO_BRAIN ... provider blocked: ... provider request: ..." -Encoding ascii
+$norequest = Join-Path $f.dir "norequest.exe"; Set-Content $norequest "com.streakboom.duospike STREAKBOOM_TEST_NO_BRAIN ... provider blocked: ..." -Encoding ascii
+$msg = ""; try { Assert-ProviderGuard $noguard } catch { $msg = $_.Exception.Message }
+Check ($msg -match "noguard.exe lacks the provider guard") "refused: a build without the provider guard (main before a1868eb); perf-run checks every build, the baseline included"
 $ok = $true; try { Assert-ProviderGuard $guarded } catch { $ok = $false }
-Check $ok "the guard check accepts a build that carries both texts"
-$u = Get-ProviderUse @("1798000000000 provider blocked: brain_chat", "1798000000001 brain peak provider=groq model=x", "1798000000002 entry g=1: committed")
-Check ($u.requests -eq 1 -and $u.refused -eq 1) "the log scan counts one request and one refusal"
+Check $ok "the guard check accepts a build that carries the guard and its request line"
+$msg = ""; try { Assert-ProviderGuard $norequest } catch { $msg = $_.Exception.Message }
+Check ($msg -match "does not log a provider request") "refused: a build that does not log the requests it lets through"
+$u = Get-ProviderUse @("1798000000000 provider blocked: brain_chat", "1798000000001 brain peak provider=groq model=x", "1798000000002 entry g=1: committed", "1798000000003 provider request: brain_chat", "1798000000004 provider request: brain_paws", "a line that says provider request: inside")
+Check ($u.admitted -eq 3 -and $u.refused -eq 1) "the log scan counts the current marker (2) and the old one (1) as admitted, and one refusal: $($u.admitted), $($u.refused)"
+# -Root and -Data never overlap, and no path is redirected (Codex on #9): refused before any write, on scratch folders only
+$f = Fresh "rootindata"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
+$inner = Join-Path $f.data "run"
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root $inner -Plan ($small -join ",") -Data $f.data -LockFile $f.lock -Dry -TimeScale $TimeScale 2>&1 }
+Check ($r -match "is inside -Data" -and -not (Test-Path $inner) -and (Hashes $f.data) -eq $h0 -and (Test-Path $f.lock)) "refused: a -Root inside -Data, nothing written"
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root $f.dir -Plan ($small -join ",") -Data $f.data -LockFile $f.lock -Dry -TimeScale $TimeScale 2>&1 }
+Check ($r -match "-Data .* is inside -Root" -and (Hashes $f.data) -eq $h0 -and -not (Test-Path (Join-Path $f.dir "runner.txt"))) "refused: a -Data inside -Root, nothing written"
+$target = Join-Path $f.dir "elsewhere"; New-Item -ItemType Directory -Force $target | Out-Null
+$jroot = Join-Path $f.dir "jroot"; cmd /c mklink /J "$jroot" "$target" | Out-Null
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root (Join-Path $jroot "run") -Plan ($small -join ",") -Data $f.data -LockFile $f.lock -Dry -TimeScale $TimeScale 2>&1 }
+Check ((Test-Path $jroot) -and $r -match "-Root .* is redirected" -and @(Get-ChildItem $target -Force).Count -eq 0 -and (Hashes $f.data) -eq $h0) "refused: a -Root under a junction, nothing written through it"
+$jin = Join-Path $f.data "link"; cmd /c mklink /J "$jin" "$target" | Out-Null; Set-Content (Join-Path $target "keep.txt") "must survive" -Encoding ascii
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root (Join-Path $f.dir "run2") -Plan ($small -join ",") -Data $f.data -LockFile $f.lock -Dry -TimeScale $TimeScale 2>&1 }
+Check ($r -match "holds a redirected entry" -and (Test-Path (Join-Path $target "keep.txt")) -and -not (Test-Path (Join-Path $f.dir "run2"))) "refused: a -Data that holds a junction, the junction's target untouched"
+cmd /c rmdir "$jin" | Out-Null; cmd /c rmdir "$jroot" | Out-Null
+
+# a current marker in a run fails it (Codex on #9): the stand-in logs one request in each launch
+$f = Fresh "providerleak"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
+$r = Invoke-Run $f $lease $small @("-Fault", "providerleak")
+$lr = if (Test-Path (Join-Path $f.root "runner.txt")) { Get-Content (Join-Path $f.root "runner.txt") -Raw } else { "" }
+Check ($r.code -ne 0 -and $lr -match "provider: 2 attempts admitted past the guard" -and (Hashes $f.data) -eq $h0 -and -not (Test-Path $f.lock)) "a 'provider request:' line in the run makes it exit nonzero ($($r.code)); the data is restored, the lock released"
 $pr = if (Test-Path (Join-Path (Join-Path $Scratch "pass") "run\runner.txt")) { Get-Content (Join-Path (Join-Path $Scratch "pass") "run\runner.txt") -Raw } else { "" }
-Check ($pr -match "provider: 0 requests, \d+ refused") "pass: runner.txt states the provider count"
+Check ($pr -match "provider: 0 attempts admitted past the guard, \d+ refused") "pass: runner.txt states the provider count"
 ""
 if ($fails) { "$fails check(s) FAILED (scratch: $Scratch)"; exit 1 } else { "all checks passed (scratch: $Scratch)"; Remove-Item $Scratch -Recurse -Force -ErrorAction SilentlyContinue; exit 0 }
