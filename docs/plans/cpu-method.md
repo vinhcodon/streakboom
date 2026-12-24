@@ -174,7 +174,8 @@ Run by the coordinator on Vinh's order, on this laptop, from 04:18:57 to 05:13:4
 - Exit 0, the data restored with every hash matching, the lock released.
 - No provider request was let through or refused.
 - The session is "continuous AC" (four launch checks, the System log with 0 events).
-- 136 of 136 intervals valid, 4 with churn, 135 with complete job coverage. All 40 visits completed.
+- 136 of 136 intervals valid, 4 with churn. 135 have complete job coverage; the other is a solo interval in b2.1. All 40 visits completed.
+- Codex accepted the segment on #9 (comment 8047929236), after the coordinator's correction (comment 8047970626).
 - No card, no remark, and no error line in the program's log.
 
 **The closed, kept box over twenty visits** (`6c_repeat_after_close`, private memory of the tree, MB, the mean of each five visits):
@@ -193,7 +194,9 @@ Run by the coordinator on Vinh's order, on this laptop, from 04:18:57 to 05:13:4
 - In 8 of the 40 visits (b2.1 visits 4, 7, 8, 10 and 19; b2.2 visits 7, 10 and 13), a third renderer of 22.8 to 29.8 MB was in the `6a` and `6b` intervals and gone by `6c`. These are the eight highest `6a` readings.
 - In exactly those 8 visits and in none of the other 32, the log has `bubble peak anchor=main` and `shown peak <N>` (31 to 39 characters), at the invitation, before Paws joined. The bubble window is made when used and destroyed 45 s after it is hidden (`BUBBLE_IDLE_DESTROY`, `lib.rs`).
 - The renderer was in the first `6a` sample, about 9 s after the bubble showed. It was still in the last `6b` sample (44 s after) and gone by the first `6c` sample (55 s after). That is where a 45 s idle destroy falls after a few seconds of showing, all 8 times.
-- Not shown: the bubble's hide and destroy times (not in the record), a link from the process to the window, and why Peak speaks at the invitation in only some visits.
+- The line is the designed accept line: Peak's `pawsAccept` (`app/src/lib/ui.ts:171`), one of three, of 31, 37 and 39 characters in English, which are the lengths logged.
+- Not known: why it showed at only 8 of 40 invitations. The page says it only when Peak is not in Quiet, not away, on the screen and not dozing (`runInvitation`, `+page.svelte`, around line 2582), and the log records none of those states. So which condition held back the other 32 is not shown.
+- Not shown: the bubble's hide and destroy times (not in the record) and a link from the process to the window.
 - In segment 1 the same lines came before the second box was built in b2.1 and b2.2.
 
 **The main process.**
