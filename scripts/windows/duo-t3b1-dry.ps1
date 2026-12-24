@@ -14,6 +14,37 @@ $idle = Join-Path $Scratch "idle.txt"; Set-Content $idle "300000 200000" -Encodi
 $never = Join-Path $Scratch "idle-never.txt"; Set-Content $never "-1 200000" -Encoding ascii
 $data = Join-Path $Scratch "data"
 $results = @()
+# the judgement of the bubble beside the box, on readings no dry run can time (-Only beside)
+if (-not $Only -or $Only -eq "beside") {
+  $src = Get-Content $Harness -Raw; $from = $src.IndexOf("function Judge-Beside"); $to = $src.IndexOf("# Codex on #29 (row 29): the outcome"); Invoke-Expression $src.Substring($from, $to - $from)
+  function Both($ms, $bubble, $box) { [pscustomobject]@{ ms = $ms; bubble = $bubble; box = $box } }
+  function BesideCase($name, $want, $samples, $commit = 2400) { $j = Judge-Beside $samples 1000 $commit; $script:results += $(if ($j.verdict -eq $want) { "PASS beside-$name ($($j.verdict))" } else { "FAIL beside-$name ($($j.verdict) $($j.why), wanted $want)" }) }
+  BesideCase "gone-in-time" "pass" @((Both 1100 $true $false), (Both 2300 $true $true), (Both 2500 $false $true))
+  BesideCase "stays" "fail" @((Both 1100 $true $false), (Both 2300 $true $true), (Both 2900 $true $true))
+  BesideCase "never-seen" "void" @((Both 1100 $false $false), (Both 2300 $false $true))
+  BesideCase "with-the-box-at-once" "void" @((Both 2300 $true $true), (Both 2400 $false $true))
+  BesideCase "after-its-time" "void" @((Both 1100 $true $false), (Both 5200 $false $true))
+  BesideCase "no-box" "void" @((Both 1100 $true $false))
+  # Codex on #29: readings that all come before the commit prove nothing; a bubble back at the commit is beside the box
+  BesideCase "only-before-commit" "void" @((Both 1100 $true $false), (Both 2300 $false $true), (Both 3100 $false $true)) 3300
+  BesideCase "back-at-commit" "fail" @((Both 1100 $true $false), (Both 2300 $false $true), (Both 3100 $false $true), (Both 3350 $true $true)) 3300
+}
+# the judgement of the body case on readings no dry run can time: no window, no program (-Only judge)
+if (-not $Only -or $Only -eq "judge") {
+  $src = Get-Content $Harness -Raw; $from = $src.IndexOf("function Judge-Body"); $to = $src.IndexOf("function Body-Timeline"); Invoke-Expression $src.Substring($from, $to - $from)
+  function Read-At($ms, $visible, $handled, $before, $after) { [pscustomobject]@{ ms = $ms; visible = $visible; handledBefore = $handled; markBefore = $before; markAfter = $after } }
+  function Line-At($ms, $t) { [pscustomobject]@{ ms = $ms; t = $t } }
+  $h = "box shows: no bubble for paws"; $fx = "sync_fix peak state_out=true"
+  function JudgeCase($name, $want, $samples, $lines) { $j = Judge-Body $samples $lines; $script:results += $(if ($j.verdict -eq $want) { "PASS judge-$name ($($j.verdict))" } else { "FAIL judge-$name ($($j.verdict) $($j.why), wanted $want)" }) }
+  JudgeCase "codex-straddle" "fail" @((Read-At 110 $false $true $false $false), (Read-At 115 $true $true $false $false)) @((Line-At 109 $h), (Line-At 120 $fx))
+  JudgeCase "marker-between-readings" "void" @((Read-At 110 $false $true $false $false), (Read-At 115 $true $true $false $true)) @((Line-At 109 $h), (Line-At 116 $fx))
+  JudgeCase "normal-repair" "pass" @((Read-At 110 $false $true $false $false), (Read-At 1100 $true $true $true $true)) @((Line-At 109 $h), (Line-At 1090 $fx))
+  JudgeCase "no-repair-stays-hidden" "pass" @((Read-At 110 $false $true $false $false)) @((Line-At 109 $h))
+  JudgeCase "reveal-no-repair" "fail" @((Read-At 115 $true $true $false $false)) @((Line-At 109 $h))
+  JudgeCase "no-hidden-after-marker" "void" @((Read-At 100 $false $false $false $false), (Read-At 1100 $true $true $true $true)) @((Line-At 109 $h), (Line-At 1090 $fx))
+  JudgeCase "repair-first" "void" @((Read-At 950 $true $false $true $true)) @((Line-At 900 $fx), (Line-At 960 $h))
+  JudgeCase "no-line-marker" "void" @((Read-At 1100 $true $false $true $true)) @((Line-At 1090 $fx))
+}
 function Case([string]$name, [int]$want, [string[]]$must, [string[]]$a) {
   if ($Only -and $name -ne $Only) { return }
   $out = Join-Path $Scratch "out-$name"; if (Test-Path $out) { Remove-Item $out -Recurse -Force }
@@ -24,7 +55,7 @@ function Case([string]$name, [int]$want, [string[]]$must, [string[]]$a) {
   $bad = @($must | Where-Object { $log -notmatch $_ })
   if ($code -eq $want -and $bad.Count -eq 0) { $script:results += "PASS $name (exit $code)" } else { $script:results += "FAIL $name (exit $code, wanted $want; missing: $($bad -join ' | '))" }
 }
-Case "clean" 0 @("done: 51 passed, 0 failed", "typing: while the reply renders 2 whole, 0 broken; with the reply already shown 2 whole, 0 broken", "ending: the shortcut was routed \d+ ms after the visit ended", "recreate-evidence: idle wait starts; old window handle [1-9]\d*", "recreate-evidence: old window seen gone \d+ ms after the idle start", "recreate-evidence: new window handle [1-9]\d* \(different from the old [1-9]", "recreate-evidence: first editable focus seen \d+ ms after the double click", "recreate-evidence: bubble windows at the idle start: 1 ", "recreate-evidence: bubble windows at the end of the wait: [01] ", "recreate-evidence: bubble windows after the double click: 1 ", "PASS\s+recreate: at most one bubble window after the double click") @("-IdleFile", $idle, "-Trials", "2")
+Case "clean" 0 @("done: 52 passed, 0 failed", "typing: while the reply renders 2 whole, 0 broken; with the reply already shown 2 whole, 0 broken", "ending: the shortcut was routed \d+ ms after the visit ended", "recreate-evidence: idle wait starts; old window handle [1-9]\d*", "recreate-evidence: old window seen gone \d+ ms after the idle start", "recreate-evidence: new window handle [1-9]\d* \(different from the old [1-9]", "recreate-evidence: first editable focus seen \d+ ms after the double click", "recreate-evidence: bubble windows at the idle start: 1 ", "recreate-evidence: bubble windows at the end of the wait: [01] ", "recreate-evidence: bubble windows after the double click: 1 ", "PASS\s+recreate: at most one bubble window after the double click") @("-IdleFile", $idle, "-Trials", "2")
 Case "boxonsolo" 1 @("FAIL\s+dblclick: the box does not show") @("-IdleFile", $idle, "-Fault", "boxonsolo", "-Cases", "dblclick")
 Case "noshow" 1 @("FAIL\s+second: Peak is shown") @("-IdleFile", $idle, "-Fault", "noshow", "-Cases", "second")
 Case "stealfront" 1 @("FAIL\s+passive: the stand-in keeps the keyboard") @("-IdleFile", $idle, "-Fault", "stealfront", "-Cases", "passive")
@@ -38,6 +69,17 @@ Case "dropletter" 1 @("FAIL\s+typing trial \d+ \(reply\): the text was not whole
 Case "noline" 2 @("VOID\s+typing: inconclusive", "not counted: no reply arrived") @("-IdleFile", $idle, "-Fault", "noline", "-Cases", "typing", "-Trials", "2")
 Case "noreveal" 2 @("VOID\s+typing: inconclusive", "not counted: the reply was already whole before the first key") @("-IdleFile", $idle, "-Fault", "noreveal", "-Cases", "typing", "-Trials", "2")
 Case "locked" 2 @("VOID\s+typing trial 2: the field is not editable", "not counted: the field did not become editable") @("-IdleFile", $idle, "-Fault", "locked", "-Cases", "typing", "-Trials", "1", "-MinValid", "1")
+Case "bodyrepair" 0 @("PASS\s+body: Peak is not revealed for Paws") @("-IdleFile", $idle, "-Cases", "body")
+Case "bodyreveal" 1 @("FAIL\s+body: Peak is not revealed for Paws") @("-IdleFile", $idle, "-Fault", "bodyreveal", "-Cases", "body")
+Case "bodyearly" 2 @("body: the program's repair came before the line of Paws was handled") @("-IdleFile", $idle, "-Fault", "bodyearly", "-Cases", "body")
+Case "bodynoline" 2 @("body: the line of Paws never reached the box route") @("-IdleFile", $idle, "-Fault", "bodynoline", "-Cases", "body")
+Case "asleeptimes" 0 @("PASS\s+asleep \(3 of 3\): the page's acts are wake, then open") @("-IdleFile", $idle, "-Cases", "asleep", "-AsleepTimes", "3")
+Case "asleepinput" 2 @("asleep: there was input between the sleep command and the press") @("-IdleFile", $idle, "-Fault", "inputasleep", "-Cases", "asleep")
+Case "asleepatpress" 2 @("asleep: there was input between the press and its outcome") @("-IdleFile", $idle, "-Fault", "inputatpress", "-Cases", "asleep")
+Case "besidebox" 1 @("FAIL\s+visit: no bubble beside the box after Paws enters") @("-IdleFile", $idle, "-Fault", "besidebox", "-Cases", "visit")
+Case "nopeakline" 2 @("VOID\s+visit: Peak said no line at the invitation") @("-IdleFile", $idle, "-Fault", "nopeakline", "-Cases", "visit")
+Case "unseenbubble" 2 @("VOID\s+visit: the bubble window was not seen before the box took over") @("-IdleFile", $idle, "-Fault", "unseenbubble", "-Cases", "visit")
+Case "nowake" 1 @("FAIL\s+asleep: the page's acts are wake, then open") @("-IdleFile", $idle, "-Fault", "nowake", "-Cases", "asleep")
 Case "gap" 0 @("PASS\s+gap: the pending view renders in the new window with no press", "PASS\s+gap: it is the marked line") @("-IdleFile", $idle, "-Cases", "gap")
 Case "nogapfix" 1 @("FAIL\s+gap: the ensure left a new bubble window") @("-IdleFile", $idle, "-Fault", "nogapfix", "-Cases", "gap")
 Case "stays" 0 @("PASS\s+stays: no automatic fade", "PASS\s+stays: the bubble input opens") @("-IdleFile", $idle, "-Cases", "stays")
@@ -56,6 +98,8 @@ Case "scale-invalid" 2 @("VOID\s+scale: neither the display scale \(reference DP
 Case "scale-workthendpi" 0 @("INFO\s+scale: first change seen \(work\)", "INFO\s+scale: settled \(dpi route; first change seen: work", "PASS\s+scale: the box follows the new DPI") @("-IdleFile", $idle, "-Fault", "scale-workthendpi", "-Cases", "scale")
 Case "tourcard" 1 @("FAIL\s+firstcards: no card opens during the box session") @("-IdleFile", $idle, "-Fault", "tourcard", "-Cases", "firstcards")
 Case "othercard" 1 @("FAIL\s+firstcards: a deferred card opens after the close") @("-IdleFile", $idle, "-Fault", "othercard", "-Cases", "firstcards")
+Case "earlycard" 1 @("FAIL\s+firstcards: no card opens during the box session", "FAIL\s+firstcards: a deferred card opens after the close") @("-IdleFile", $idle, "-Fault", "earlycard", "-Cases", "firstcards")
+Case "reopened" 2 @("firstcards: the box session ended before the close") @("-IdleFile", $idle, "-Fault", "reopened", "-Cases", "firstcards")
 Case "firstcards" 0 @("PASS\s+firstcards: no card opens during the box session", "PASS\s+firstcards: a deferred card opens after the close") @("-IdleFile", $idle, "-Cases", "firstcards")
 Case "quick" 0 @("PASS\s+quick: both refused texts are back in the field, in order, once", "PASS\s+quick: only the later refused text comes back", "PASS\s+quick: two sends in all, no duplicate") @("-IdleFile", $idle, "-Cases", "quick")
 Case "lostgive" 1 @("FAIL\s+quick: both refused texts are back in the field") @("-IdleFile", $idle, "-Fault", "lostgive", "-Cases", "quick")

@@ -19,6 +19,7 @@
   import { Presenter } from "$lib/presentation";
   import { SendQueue } from "$lib/send-queue";
   import { Deliveries, SoloGate, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, viewIsCurrent, fakeSoloReply, type Placement, type SoloStage } from "$lib/delivery";
+  import { Notices } from "$lib/notices";
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { introducePawsOnce, pickLine as pickPaws } from "$lib/invite";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
@@ -329,6 +330,7 @@
   }
 
   function say(trigger: Trigger, extra: { days?: number; exclaim?: boolean; stage?: number; pokes?: number } = {}): boolean {
+    if (boxStays) return false; // no bubble beside the box: not said, and not marked as said
     const text = pickLine(trigger, { days: extra.days, stage: extra.stage, pokes: extra.pokes });
     if (!text) return false;
     showBubble(text, 0, extra.exclaim === true);
@@ -395,6 +397,7 @@
 
   /** A line that exists only because the pet remembers something. False if there is none to say. */
   function memSay(kind: MemKind, extra: { absentDays?: number; n?: number } = {}, cooldownMs = 0): boolean {
+    if (boxStays) return false; // not used up unseen
     const now = Date.now();
     if (cooldownMs && !cooled(mem, kind, now, cooldownMs)) return false;
     const text = memLine(kind, mem, { lang, gentle: data.settings.gentle, hour: new Date().getHours(), ...extra });
@@ -474,7 +477,7 @@
       if (await invoke<boolean>("autostart_set", { on: true })) {
         data = markStartupDone(data);
         scheduleSave();
-        showBubble(ui.startupOn, 6000);
+        tell(ui.startupOn, 6000);
       }
     } catch {
       /* the setting stays off; Settings shows the real state */
@@ -500,6 +503,13 @@
     clearTimeout(bubbleTimer);
     bubbleTimer = setTimeout(() => (bubbleOn = false), Math.max(minMs, 4000 + text.length * 60));
   }
+
+  /** A line that tells the person something is seen: a bubble, or a note row while the box shows (lib/notices.ts). */
+  const notices = new Notices({
+    boxStays: () => boxStays, now: () => Date.now(), addRow: (t) => addNote(t),
+    removeRow: (id) => { boxNotes = boxNotes.filter((n) => n.id !== id); syncLog(); }, bubble: (t, ms) => showBubble(t, ms),
+  });
+  const tell = (text: string, ms = 0) => notices.tell(text, ms);
 
   // ------------------------------------------------------- focus-safety (spec/06 section 3, ADR-0029)
   // The cat does not walk and does not speak unprompted while the user is working. The only signals are how
@@ -876,6 +886,12 @@
 
   /** exp/duo-prototype: true while a duo scene plays; Peak's own wandering waits. */
   let sceneHold = false;
+  let heldPose: PetState | null = null; // the pose the program holds, for the duo log only
+  const heldLog = (why: string) => void invoke("duo_log", { line: `held pose ${heldPose} ${why}` }).catch(() => {});
+  $effect(() => {
+    const p = pose;
+    if (heldPose && p !== heldPose) { heldLog(`ends: the pose became ${p}`); heldPose = null; }
+  });
 
   function pickNext() {
     if (sceneHold) return scheduleNext();
@@ -2371,11 +2387,11 @@
   }
   async function startUpdate() {
     closePanel();
-    showBubble(ui.updating, 600_000);
+    tell(ui.updating, 600_000);
     try {
       await invoke("update_install"); // installs and restarts; normally never returns
     } catch {
-      showBubble(ui.updateFailed, 6000);
+      tell(ui.updateFailed, 6000);
     }
   }
 
@@ -2509,6 +2525,7 @@
   /** T3b2 (row 30a, ADR-0186 decision 3): the box was destroyed or reloaded. The entry in progress ends, and every unsent text goes to Peak's bubble input,
    *  shown the next time it opens; no focus is taken and nothing is sent. The native side ends the visit once. */
   function boxLost(how: "destroyed" | "reloaded") {
+    bubbleOn = false; // the line the box covered goes with it
     cancelInvitation(); // as on an explicit close: an invitation that has not started its entry must not open a box again
     endEntry(`the box was ${how}`);
     const waiting = entries.busy() ? [] : sendQueue.takeAll(); // during an entry the entry gives its own text back
@@ -2520,12 +2537,13 @@
   }
   const entryWaitingIds = new Set<number>(); // the invitation's row shows as waiting until the entry commits (row 2)
   // ADR-0200: the box stays after Paws leaves until the person closes it; the native side says when a box session begins and ends
-  let boxStays = false;
+  let boxStays = $state(false); // reactive: the bubble's view reads it
   let bubbleDraft = "";
   let boxNotes: { id: number; who: "note"; text: string; at: number }[] = [];
   let saidLast: string | null = null;
   const sayOne = (list: readonly string[]) => (saidLast = pickPaws(list, saidLast));
-  function addNote(text: string) { boxNotes = [...boxNotes, { id: -(boxNotes.length + 1), who: "note", text, at: Date.now() }]; syncLog(); }
+  let noteSeq = 0;
+  function addNote(text: string) { const id = -++noteSeq; boxNotes = [...boxNotes, { id, who: "note", text, at: Date.now() }]; syncLog(); return id; }
   /** A scripted line of a pet in the talk; shown as every line is (the box's row when the box shows, else the bubble). No model, no key. */
   async function scripted(pet: PetId, line: string) {
     talk.room = addTurn(talk.room, { from: pet, to: ["person"], text: line, at: Date.now(), act: "say" }).room;
@@ -2535,7 +2553,7 @@
   /** ADR-0200 decision 2c: Peak introduces Paws once, the first time it joins; in Quiet it stays due. */
   const introducePaws = () => introducePawsOnce({
     memory: () => mem, save: async (m) => { mem = m; await save(); }, quiet: () => quiet,
-    peakSays: (text) => scripted("peak", text), hint: (text) => addNote(text), u: ui,
+    peakSays: (text) => scripted("peak", text), hint: (text) => { addNote(text); }, u: ui,
   });
   // one invitation at a time, held from its first line: a send-home, a close of the box or Quiet during it cancels it
   let invitation: { cancelled: boolean } | null = null;
@@ -2669,7 +2687,7 @@
         if (press === "second-start") void invoke("duo_second_start_resume").catch(() => {}); void invoke("duo_focus_box").catch(() => {});
       },
       log: (line) => void invoke("duo_log", { line }).catch(() => {}),
-    });
+    }).then((r) => { if (r.outcome.startsWith("committed") || !fromBubbleOnly) notices.settle(); return r; /* a failed entry that drops no box leaves it established */ });
   }
   const soloWork = new SoloWork(); // the identity of Peak's solo work with the experiment: moved by Quiet, a cancel, a clear, the end of a visit, a tuck, a newer turn
   const sendGate = new SendGate(); // one dispatch per send, also after its visit ended; a send made before the end is not sent after it (R1)
@@ -2742,6 +2760,7 @@
       cancelTalk("clear");
       talk.room = newRoom();
       boxNotes = [];
+      notices.settle();
       talk.lastSpoken = null;
       syncLog();
       return;
@@ -3048,7 +3067,7 @@
       const pools = LEAVE_SKILL.pools[poolName] as Record<string, string[]>;
       const line = pickFromPool(pools[lang] ?? pools.en, lastFarewell);
       lastFarewell = line;
-      showBubble(line, ms);
+      tell(line, ms);
       lt(`bubble on=${bubbleOn} len=${line.length}`);
     },
     pose(p) {
@@ -3648,7 +3667,7 @@
       mem = resetExtract(addFacts(mem, facts, Date.now(), () => crypto.randomUUID()));
       if (mem.facts.length > before && !mem.aiNotice) {
         mem = { ...mem, aiNotice: true };
-        sayWhenCalm(() => showBubble(ui.memNotice.replace("{company}", ui.providers[providerInfo.active].company), 9000), 2500);
+        sayWhenCalm(notices.later(ui.memNotice.replace("{company}", ui.providers[providerInfo.active].company), 9000), 2500);
       }
       pushSettings();
     } catch (e) {
@@ -3835,7 +3854,7 @@
       if (panel === "ask") closePanel();
       stopTimers();
       enter("happy");
-      showBubble(`${clip(c.reply, MAX_TEST_CHARS)}\n· ${c.model}`, 6000);
+      tell(`${clip(c.reply, MAX_TEST_CHARS)}\n· ${c.model}`, 6000);
       track("key_valid");
       track("first_ai_message");
     } else if (c.type === "switched") {
@@ -3845,7 +3864,7 @@
       hasKey = false;
       void refreshBrain().then(pushSettings);
       data = { ...data, brain: { ...data.brain, connectedAt: 0 } };
-      showBubble(ui.removed);
+      tell(ui.removed);
     }
     scheduleSave();
     pushSettings();
@@ -4027,7 +4046,9 @@
     if (panel === "consent") {
       return { kind: "consent", text: ui.consentText, note: ui.consentNote, yes: ui.consentYes, no: ui.consentNo };
     }
-    if (bubbleOn) return { kind: "say", text: bubbleText, exclaim: bubbleExclaim, who: bubbleWho ?? undefined };
+    // once the box shows, no bubble of Peak stays beside it, whichever way the box came (ADR-0161 point 3). The line is only covered: if the entry fails and
+    // leaves no box, it comes back for the rest of its time
+    if (bubbleOn && !boxStays) return { kind: "say", text: bubbleText, exclaim: bubbleExclaim, who: bubbleWho ?? undefined };
     return { kind: "none" };
   });
   let lastSent = "";
@@ -4106,9 +4127,10 @@
       // exp/duo-prototype (ADR-0139): a duo scene holds Peak's own wandering and shows the pose the scene gives (the director is in the page of Paws)
       cleanups.push(await win.listen<{ pose: PetState; dir: 1 | -1; hold: boolean }>("duo-scene-pose", (e) => {
         sceneHold = e.payload.hold;
+        if (!sceneHold && heldPose) { heldLog("ends: released by the program"); heldPose = null; }
         // the program drives the pose: every timer of the page's own life is stopped first, or one that was pending (the end of a nod, a wake from sleep, its own walk)
         // would put it back to standing in the middle of a walk, and the window would slide under a still cat (seen by the author)
-        if (e.payload.hold) { clearTimeout(oneShotTimer); clearTimeout(sleepTimer); clearTimeout(nextTimer); clearInterval(walkTimer); clearTimeout(walkEndTimer); clearInterval(glideTimer); dir = e.payload.dir; pose = e.payload.pose; poseTick++; }
+        if (e.payload.hold) { clearTimeout(oneShotTimer); clearTimeout(sleepTimer); clearTimeout(nextTimer); clearInterval(walkTimer); clearTimeout(walkEndTimer); clearInterval(glideTimer); dir = e.payload.dir; pose = e.payload.pose; poseTick++; heldPose = pose; }
         else { if (pose === "walk" || pose === "look" || pose === "sleep") pose = "idle"; scheduleNext(); }
       }));
       cleanups.push(await win.listen("duo-touch", () => { if (duoOn) cancelTalk("touch"); })); // a touch on Paws ends the talk, as a touch on Peak does
@@ -4154,6 +4176,8 @@
         // an explicit close (Esc, the tray, its button) or the end of the fade: an entry in progress ends at this instant (note 3; row 9)
         cancelInvitation();
         endEntry("the box was closed");
+        notices.settle();
+        bubbleOn = false; // a line that the box covered does not come back when the box is closed
         // row 4 (T2b): in solo, an invitation still queued and every message behind it go back as unsent text (the draft is kept, they follow it); messages
         // before it go as usual. During an entry the entry gives its own text back (T2a)
         if (duoOn && !entries.busy()) {
@@ -4170,7 +4194,7 @@
       cleanups.push(await win.listen<BoxAction>("chatbox-action", (e) => onBoxAction(e.payload)));
       cleanups.push(await win.listen("duo-paws-invite", () => void invitePaws("tray", null))); // ADR-0200: the tray's item
       cleanups.push(await win.listen("duo-paws-leave", () => void sendPawsHome("tray")));
-      cleanups.push(await win.listen<boolean>("duo-box-session", (e) => (boxStays = e.payload)));
+      cleanups.push(await win.listen<boolean>("duo-box-session", (e) => { boxStays = e.payload; if (boxStays) notices.boxOpened(); else notices.boxDropped(); }));
       cleanups.push(await win.listen<string>("bubble-draft", (e) => (bubbleDraft = e.payload)));
       cleanups.push(await win.listen<string>("duo-solo-input", (e) => soloInput(e.payload))); // T3b1: a press routed to Peak's solo input
       cleanups.push(await win.listen<string>("duo-type", (e) => void sendChat(e.payload))); // developer channel: a message typed without the box
@@ -4183,7 +4207,7 @@
         cancelTalk("visit-end"); modelTyping = null; void invoke("duo_log", { line: "visit ended: the talk of the visit is dropped" }).catch(() => {}); })); // #17: nothing of a dismissed visit reaches a later one // the portrait went with the chat (issue 15): Paws hears nothing more
       cleanups.push(await win.listen<{ dir: 1 | -1 }>("duo-face", (e) => { if (pose === "idle") dir = e.payload.dir; })); // the talk: the head turns toward the speaker
       cleanups.push(await win.listen<{ pet: PetId; text: string }>("duo-say", (e) => void sayAs(e.payload.pet, e.payload.text))); // developer channel: a line in Paws' bubble without the model
-      const touchEndsScene = () => { if (sceneHold) void invoke("duo_scene_cancel"); if (duoOn) cancelTalk("touch"); };
+      const touchEndsScene = () => { if (heldPose) heldLog("met a touch"); if (sceneHold) void invoke("duo_scene_cancel"); if (duoOn) cancelTalk("touch"); };
       window.addEventListener("pointerdown", touchEndsScene, true);
       cleanups.push(() => window.removeEventListener("pointerdown", touchEndsScene, true));
       cleanups.push(await win.listen<SettingsPatch>("settings-patch", (e) => onSettingsPatch(e.payload)));

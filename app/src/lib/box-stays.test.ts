@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { pickLine } from "./invite.ts";
 import { UI } from "./ui.ts";
+import { placeLine } from "./delivery.ts";
 
 const PAGE = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const slice = PAGE.slice(PAGE.indexOf("  async function invitePaws("));
@@ -321,4 +322,30 @@ test("Codex on #29: an invitation during the autostart read: the start-with-Wind
   answer(false);
   await run;
   assert.deepEqual(got, ["later"]);
+});
+
+// ADR-0161 point 3: no bubble of Peak beside the box. Found live on 73aba14: the accept line's bubble stayed for its own time next to the box Paws entered.
+test("a line of Peak is not shown while a box session is open, comes back if the box goes without a close, and not after a close", () => {
+  const rule = PAGE.match(/^ {4}(if \(bubbleOn.*\) return \{ kind: "say".*\};)$/m)![1];
+  const say = (bubbleOn: boolean, boxStays: boolean) => new Function("bubbleOn", "boxStays", "bubbleText", "bubbleExclaim", "bubbleWho", `${rule} return { kind: "none" };`)(bubbleOn, boxStays, "Được.", false, null).kind;
+  assert.equal(say(true, false), "say");
+  assert.equal(say(true, true), "none"); // the box covers it, whatever opened the box
+  assert.equal(say(false, false), "none");
+  assert.match(PAGE, /let boxStays = \$state\(false\)/); // not reactive, the view would never hear of the box
+  assert.match(PAGE, /listen\("chatbox-closed"[\s\S]{0,400}?bubbleOn = false;/);
+  assert.match(PAGE, /function boxLost\([^\n]*\{\n    bubbleOn = false;/);
+});
+
+test("with the box kept after Paws left, a line of Peak in the talk is a row of the box, not a bubble", async () => {
+  const at = PAGE.indexOf("  async function scripted(");
+  const body = stripTypeScriptTypes(PAGE.slice(at, PAGE.indexOf("\n  }\n", at) + 4));
+  const turns: { from: string; text: string }[] = [], logs: string[] = [], bubbles: string[] = [];
+  const box = { boxShowing: async () => true, bubbleTo: async () => true, quiet: () => false, away: () => false, show: (_: string, t: string) => bubbles.push(t), log: (l: string) => logs.push(l) };
+  const env = { talk: { room: [] }, addTurn: (_: unknown, t: { from: string; text: string }) => ({ room: (turns.push(t), []) }), syncLog: () => {}, sayAs: (pet: string, line: string) => placeLine(box, pet, line) };
+  await new Function("env", `with (env) { ${body}; return scripted("peak", "Đây."); }`)(env);
+  assert.deepEqual([turns.map((t) => t.from + " " + t.text), logs, bubbles], [["peak Đây."], ["box shows: no bubble for peak"], []]);
+});
+
+test("a reaction is not said and not used up while the box shows", () => {
+  for (const name of ["say", "memSay"]) assert.match(PAGE, new RegExp(`function ${name}\\([^\\n]*\\{\\n    if \\(boxStays\\) return false;`), name);
 });

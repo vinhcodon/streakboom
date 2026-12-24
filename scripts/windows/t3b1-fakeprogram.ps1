@@ -62,6 +62,7 @@ function PeakShow([bool]$on) { if ($on) { $peak.Show() } else { $peak.Hide(); Bu
 function Press([string]$p) {
   if ($Fault -eq "latepress" -and $p -eq "shortcut" -and $S.ending -gt 0 -and (NowMs) - $S.ending -lt 2000 -and -not $script:replay) { Later 600 { $script:replay = $true; try { Press "shortcut" } finally { $script:replay = $false } }; return }
   $pv = $peak.IsVisible
+  if ($Fault -eq "inputatpress" -and $p -eq "shortcut" -and $S.pose -eq "sleep") { [System.IO.File]::WriteAllText((Join-Path $Data "dry-input.txt"), [string](NowMs), [System.Text.Encoding]::ASCII) }
   $r = if ($p -eq "tray") { if ($S.entry -or $S.visit) { "BoxTray" } else { "TogglePeak" } }
        elseif ($S.entry) { "Defer" } elseif ($S.visit) { "FocusBox" }
        elseif ($p -eq "double click") { if ($pv) { "SoloInput { show_peak: false }" } else { "Nothing" } }
@@ -82,20 +83,26 @@ function Press([string]$p) {
     "ShowPeak" { if ($Fault -ne "noshow") { PeakShow $true } }
     "TogglePeak" { PeakShow (-not $pv) }
     "FocusBox" { $box.Show(); SetFront (Hwnd $box) }
-    "BoxTray" { if (-not (Test-Path (Join-Path $Data "pet.json"))) { Later 2000 { if ($Fault -ne "othercard") { Log "panel open tour" }; (BubbleWin).Show() } }; $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "box session ends"; Log "visit ended with the chat: paws is no longer a member" }
+    "BoxTray" { if ($Fault -eq "earlycard") { Log "panel open tour" } elseif (-not (Test-Path (Join-Path $Data "pet.json"))) { Later 2000 { if ($Fault -ne "othercard") { Log "panel open tour" }; (BubbleWin).Show() } }; $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "box session ends"; Log "visit ended with the chat: paws is no longer a member" }
   }
 }
 
 function Handle([string]$c) {
   if ($c -like "press:*") { Press $c.Substring(6) }
   elseif ($c -eq "type:call Paws") {
+    # Peak's accept line first, its bubble on screen for a moment, then the entry: the bubble goes and the box comes
     $S.gen++; $g = $S.gen
-    Log "entry g=${g}: committed"; if ($Fault -ne "nobox") { $box.Show(); SetFront (Hwnd $box) }; $S.visit = $true
-    Log "entry g=${g}: the box shown and focused at the commit"
-    Later 1200 { Log "box hold false" }
+    if ($Fault -ne "nopeakline") { Log "shown peak 31"; if ($Fault -ne "unseenbubble") { (BubbleWin).Show() } }
+    Later 600 {
+      param($g)
+      if ($Fault -ne "besidebox" -and $script:bubble) { BubbleHide }
+      Log "entry g=${g}: committed"; if ($Fault -ne "nobox") { $box.Show(); SetFront (Hwnd $box) }; $S.visit = $true
+      Log "entry g=${g}: the box shown and focused at the commit"
+      Later 1200 { Log "box hold false" }
+    } $g
   }
   elseif ($c -like "type:*") { Submit $c.Substring(5) }
-  elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat"; if ($Fault -eq "tourcard") { Later 2000 { Log "panel open consent"; (BubbleWin).Show() }; Later 3000 { BubbleHide } } }
+  elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat"; if ($Fault -eq "reopened") { Log "box session ends"; Log "box session begins"; Log "panel open tour" }; if ($Fault -eq "tourcard") { Later 2000 { Log "panel open consent"; (BubbleWin).Show() }; Later 3000 { BubbleHide } } }
   elseif ($c -eq "pawsleave") { Log "paws left the chat"; if ($Fault -eq "fades") { $box.Hide(); Log "box fade begins" } }
   elseif ($c -like "draft:*") { $boxField.Text = $c.Substring(6) }
   elseif ($c -eq "boxdestroy" -or $c -eq "boxreload") {
@@ -103,7 +110,15 @@ function Handle([string]$c) {
     if ($Fault -ne "noend") { $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "visit ended with the chat: paws is no longer a member" }
   }
   elseif ($c -eq "boxclose") { $was = $box.IsVisible; $box.Hide(); $S.visit = $false; if ($was) { Log "box session ends" } } # as the app's end_box_session (C3 for T5: its expect)
-  elseif ($c -eq "pinbox" -or $c -eq "unpinbox" -or $c -like "say:paws:*") { }
+  elseif ($c -eq "say:paws:a line while peak is hidden") { # Peak was hidden by the harness from outside; the real program repairs that by itself (ADR-0158)
+    $repair = { Log "sync_fix peak state_out=true"; $peak.Hide(); $peak.Show() }
+    if ($Fault -eq "bodyearly") { & $repair }
+    if ($Fault -eq "bodyreveal") { $peak.Hide(); $peak.Show() }
+    if ($Fault -ne "bodynoline") { Log "box shows: no bubble for paws" }
+    if ($Fault -ne "bodyearly" -and $Fault -ne "bodyreveal") { Later 1000 $repair }
+  }
+  elseif ($c -like "say:paws:*") { Log "box shows: no bubble for paws" }
+  elseif ($c -eq "pinbox" -or $c -eq "unpinbox") { }
   elseif ($c -eq "bubblegap") { $script:gap = $true }
   elseif ($c -like "say:peak:*" -and $script:gap) {
     $script:gap = $false
@@ -119,7 +134,7 @@ function Handle([string]$c) {
     if ($S.panel -ne "chat") { $b = BubbleWin; $g = ++$script:bubbleGen; $script:bubbleLine.Text = $c.Substring(9); $b.Show(); if ($Fault -eq "stealfront") { SetFront (Hwnd $b) }; Later 1500 { param($g) if ($script:bubbleGen -eq $g) { BubbleHide } } $g }
   }
   elseif ($c -like "boxleave:*") { SetFront ([long]$c.Substring(9)) }
-  elseif ($c -eq "peakpose:sleep") { $S.pose = "sleep" }
+  elseif ($c -eq "peakpose:sleep") { if ($Fault -ne "nowake") { $S.pose = "sleep" }; if ($Fault -eq "inputasleep") { [System.IO.File]::WriteAllText((Join-Path $Data "dry-input.txt"), [string](NowMs), [System.Text.Encoding]::ASCII) } }
   elseif ($c -eq "peakpose:release") { $S.pose = "idle" }
   else { Log "unknown command (fake program)" }
 }
