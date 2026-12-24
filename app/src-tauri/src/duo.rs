@@ -1231,13 +1231,14 @@ pub fn paws_in(app: &AppHandle) -> bool { chat_member() && app.try_state::<Duo>(
 /// An invitation that failed leaves no box behind (the page asks only when the box was not open before it).
 #[tauri::command]
 pub fn duo_box_drop(app: AppHandle, g: u64) {
+    // the count is taken as the request arrives (`named` is a leaf lock, held for a moment): a reloaded page's entry of the same number cannot stand in for it
+    let Some(entry) = ENTRY.count_of(g) else { return };
     // off the main thread, and one step under the box's lock (the order of the locks: entry gate, not taken here; box; composition), so that no showing comes
     // between the yes and the hide
     std::thread::spawn(move || {
         with_box(&app, |w| {
             if !chat_member() || paws_in(&app) || BOX_RETIRED.load(Ordering::SeqCst) == BOX_SERIAL.load(Ordering::SeqCst) { return; }
             // only what entry `g`, and nothing else, has shown since the last close: not a newer entry's box, not one the person or a later message showed
-            let Some(entry) = ENTRY.count_of(g) else { return };
             let Some(close) = BOX_COMPOSITION.lock().unwrap().drop_for(entry) else { return };
             box_session(&app, false);
             if let Some(w) = w { hide_box(&w, close); }

@@ -30,3 +30,5 @@ The T5 measurement on build `76039f7` (private MB of the whole process tree, thr
 - Accepted limit: a box whose page is loaded again just after an open took effect appears and is then destroyed; the person opens it again. It is a reload path only.
 - Accepted limit: two actions of one box page can be heard swapped, as their messages are not awaited. A person's two actions are far apart, so nothing is done about it.
 - Accepted limit: if a loss is heard when only an earlier part of a just-sent text had arrived as the draft, that part comes back beside the whole text. It stays a limit: replacing a text that was already given back could overwrite what the person has edited since.
+- Accepted limit: a row that arrives while an invitation is in progress counts as the invitation's, whatever it is. If the invitation fails, the box that row brought up closes with it; the row stays in the log.
+- Accepted limit: after a reload of the pet page, an entry that takes the number of one still current shares its count in the program, so its failure could close what the old entry showed.

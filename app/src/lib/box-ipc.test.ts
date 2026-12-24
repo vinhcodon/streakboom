@@ -75,6 +75,7 @@ test("a failed invitation says which entry's window it means to drop", () => {
   const drop = body("pub fn duo_box_drop(");
   assert.ok(drop.indexOf("drop_for(entry)") > 0 && drop.indexOf("drop_for(entry)") < drop.indexOf("box_session(&app, false)"), "nothing is ended or hidden before the yes");
   assert.ok(drop.indexOf("with_box(&app") > 0 && drop.indexOf("with_box(&app") < drop.indexOf("paws_in(&app)") && drop.indexOf("paws_in(&app)") < drop.indexOf("drop_for(entry)"), "under the box's lock, and no close is taken before every other no");
+  assert.ok(drop.indexOf("ENTRY.count_of(g)") > 0 && drop.indexOf("ENTRY.count_of(g)") < drop.indexOf("thread::spawn"), "the count is the one at the request's arrival");
   assert.ok(body("pub fn duo_box_ambient(").includes("ENTRY.guarded(ENTRY.current(), false, show)"));
   assert.ok(readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").includes('invoke("duo_box_drop", { g: entry.g })'));
 });
