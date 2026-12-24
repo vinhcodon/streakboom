@@ -1,5 +1,7 @@
 # The release-identifier check and the upgrade check (ADR-0205, V-255)
 
+The unverified items of this check belong to V-255 (the coordinator, 2026-12-25), which points here at the merge.
+
 ADR-0205 ships Paws on for everyone in Stable 0.12.0. Its point 5 says the duo's test aids never reach a release, and its consequences ask for one build with an identifier that is not the test one to show it (V-255). This plan says how that build is checked, and how the same run checks that the files of 0.10.0 and 0.11.11 still read. Asked by the coordinator on 2026-12-25 (c1-c3-live-67); prepared offline by C3. The live run needs Vinh's go and the coordinator's slot.
 
 ## The build
@@ -10,11 +12,23 @@ ADR-0205 ships Paws on for everyone in Stable 0.12.0. Its point 5 says the duo's
 ## No provider request
 The key entry is shared by every identifier: the keyring service is `streakboom` (`brain.rs`), the same for the installed Peak, Preview and every test build. A release-identifier build ignores `STREAKBOOM_TEST_NO_BRAIN` and `STREAKBOOM_DUO_FAKE` by design. And the program calls a provider by itself: segment 1's duo-off baseline tried `brain_chat` 80 s in, with no input. A proxy cannot stop it either, because requests go through ureq 2.12, which ignores proxy variables unless the code opts in.
 
-So the check itself cannot keep a request from leaving. `release-check.ps1` refuses to start without one of these guarantees (`-NoProviderBy`), a choice the coordinator put to Vinh on 2026-12-25:
-- **Gate**: the provider guard also refuses the identifier `com.streakboom.releasecheck`. The refusal is decided from the app's own identifier, like the test-build gates, never from the environment, so `com.streakboom.app` is unchanged. C2 would add it with a unit test. The run checks that the build's commit contains that commit. Its cost: the checked build differs from the release on the provider path, which this check does not check.
-- **Firewall**: an enabled outbound block rule for exactly this exe. Vinh adds it and removes it, as admin; the run only reads the rules. DNS lookups still leave the machine.
+**The guarantee is the provider guard (the coordinator's choice, 2026-12-25).** `provider_is_blocked` also refuses the identifier `com.streakboom.releasecheck`.
+- The refusal comes before any key is read, and only from the app's own identifier, by exact match. `com.streakboom.app` and every other identifier are unchanged, with a test for that. C2 writes it.
+- **So the checked build differs from the release in that one refusal.** `runner.txt` says so. The run refuses to start unless the build's commit contains the guard's commit (`-GateCommit`, `-BuildCommit`).
 
-Either way the run watches the main process's TCP connections every 250 ms, and any connection to another machine fails the run. WebView2 runs in its own processes and is not counted. The script never reads the key store and never prints or stores a key.
+**Every provider path goes through one guard** (read at `32c01b1`).
+- The four commands that reach a provider call `provider_blocked` first, before the key is read: `brain_connect` (validates a pasted key), `brain_models`, `brain_chat` (Peak and Paws) and `brain_remember`.
+- The network calls (`generate_for` and `models_for` in `brain.rs`, `claude.rs` and `openai.rs`, through `run_generate`) are reached only from those four. C2's test in `lib.rs` fails when a command that calls them lacks the guard before the key.
+- Some commands read whether a key exists but send nothing: `brain_provider`, `brain_set_provider`, `brain_status`, `brain_paws_has_own_key` and `brain_forget`.
+- **The shared entry can also be changed.** `brain_forget`, `brain_paws_store_key` and `brain_paws_forget_key` delete or write it. So the invitation step must never open Settings or the brain card.
+- The updater also uses ureq (`updater.rs`) and is not behind the guard. It stays off in every seed (`updates: "off"`), and the watch would see it.
+
+**The connection watch is a second line, not the guarantee.**
+- It reads the TCP table with `GetExtendedTcpTable` (IPv4 and IPv6, with the owning process; about 3 ms a read, and it matched `Get-NetTCPConnection` row for row on this laptop). It reads every 50 ms, from the program's start to the moment its tree is closed, and counts any connection of the main process to an address that is not loopback, an attempt (SynSent) included.
+- A gap over 500 ms anywhere, the start included, or a program that ended early, makes the case VOID, not passed.
+- A connection that opens and closes within one 50 ms gap can be missed. The dry suite records whether its 10 ms connection was caught.
+
+**The real data.** The app's real data folders (`%APPDATA%\com.streakboom.app`, `%LOCALAPPDATA%\com.streakboom.app`, `%APPDATA%\com.streakboom.preview`) are listed by name, size and write time before and after, never opened. Any change fails the run. The run refuses while any Streakboom program runs.
 
 ## What the run shows (`scripts/windows/release-check.ps1`)
 Four launches, about 90 s each, on synthetic data in the build's own folder. A command file `duo-cmd.txt` with the line `dump` is written before each launch.
@@ -28,8 +42,9 @@ Four launches, about 90 s each, on synthetic data in the build's own folder. A c
 
 - **The shortcut probe**: the script registers each combination for its own thread and releases it at once. If another program already holds one before the launch, the run refuses.
 - **The data**: the folder is removed after each case and at the end. A folder the check did not make (no marker file) is never touched; the run refuses. WebView2's own folder under `%LOCALAPPDATA%\com.streakboom.releasecheck` stays; it holds no person's data.
-- **The result**: `results.csv` has one row per case and check. `runner.txt` gives the exe's SHA-256, the guarantee, each case's variables, and the release of the lock.
-- **Exit codes**: 0 means every check passed, 1 a check failed, 2 refused before anything was shown.
+- **The result**: `results.csv` has one row per case and check, outcome `pass`, `FAIL` or `VOID`, plus one row for the real data. `runner.txt` gives the exe's SHA-256, the guard's commit, each case's variables, the watch's settings, and the release of the lock.
+- **Exit codes**: 0 means every check passed, 1 a check failed, 2 refused or a check VOID with none failed.
+- **A file the program did not write in the run** is `VOID` (not shown), never a pass.
 
 **The synthetic files.**
 - `scripts/upgrade/make-old-data.mjs` makes them with each version's own `state.ts` and `memory.ts`, taken from the tag. The fixtures are in `app/src/lib/fixtures/upgrade/<version>/`, with `source.json` naming the tag's commit.
@@ -38,16 +53,19 @@ Four launches, about 90 s each, on synthetic data in the build's own folder. A c
 - `app/src/lib/upgrade-data.test.ts` reads them with this build's own `parse` and `parseMemory`: nothing lost or changed, the write-back reads the same, and today's 60th chat is allowed but not the 61st. Neither file stores a shortcut.
 
 ## Dry suite (`scripts/windows/release-check-dry.ps1`)
-It runs on `release-standin.ps1` in scratch folders with a scratch lock: no Streakboom program, no window touched, no network.
-- The clean stand-in passes all 24 checks of the four cases.
-- Each fault fails only its own check: the command file read, a log, a dump or a result file written, a shortcut held, a field dropped, or a value reset in the upgraded file.
-- The connection probe counts only the given processes, and neither loopback nor listening sockets.
-- Six refusals come before anything starts: no guarantee, a shortcut already held, a folder the check did not make, the wrong lease, the installed Peak's folder, and no build.
-- 2026-12-25: 20 ok, 0 FAIL.
+It runs on `release-standin.ps1` in scratch folders, with a scratch lock and a scratch "real data" folder. It starts no Streakboom program, touches no window, and sends nothing off this machine: the connecting stand-in connects to this machine's own address.
+- The clean stand-in passes all 25 rows: the four cases and the real data.
+- Each fault gives only its own outcome:
+  - FAIL for: the command file read; a log, dump or result file written; a shortcut held; the real data touched; a real connection; a field dropped; a value reset;
+  - VOID for: both files left unwritten, a program that ends early, and a watch that missed 900 ms.
+- Its 10 ms connection is recorded as caught or missed, without a verdict.
+- The table reader is compared with `Get-NetTCPConnection`.
+- Seven refusals come before anything starts.
+- The first version (without the watch and the real data) ran 2026-12-25 with 20 ok, 0 FAIL. This version has not run yet: the desktop was C2's at the time.
 
 ## Not shown, and why
 - **That the group chat is on with no variable set.** It needs an invitation through the program's own window (the typed route of `runInvitation`), which is written once the release build exists. The script touches no window yet.
-- **That FAKE and NOBRAIN do nothing to a message.** No message is sent. With the Gate a send would be refused, and without a canned reply that refusal is the evidence. With the Firewall the evidence would be a blocked connection attempt.
+- **That FAKE and NOBRAIN do nothing to a message.** No message is sent. The invitation step (with C2's final build) sends one: the guard refuses it, and no canned reply and no connection is the evidence.
 - **The cap's rule on a day Paws has joined (60, then 120).** It needs C2's rule; the test has a `todo` for it. In the live run the fixtures' day is past, so today's counters start again.
 - **Shortcuts other than the experiment's two defaults.** Windows has no list of who holds what, so only Ctrl+Alt+P and Ctrl+Alt+Shift+P are probed.
 - **Whether the release build writes `pet.json` within 90 s.** If it does not, "kept" means untouched, and the row says so.

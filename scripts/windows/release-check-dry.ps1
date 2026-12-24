@@ -1,6 +1,7 @@
-# Dry suite of release-check.ps1 (ADR-0205 point 5, V-255): offline, on release-standin.ps1 in scratch folders with a scratch lock; no Streakboom program,
-# no window touched, no network. The clean stand-in must pass every check; each fault must fail exactly its own check; the refusals must refuse before
-# anything starts. Prints "ok"/"FAIL" per check and exits 1 on any FAIL.
+# Dry suite of release-check.ps1 (ADR-0205 point 5, V-255): offline, on release-standin.ps1 in scratch folders with a scratch lock and a scratch "real data"
+# folder; no Streakboom program, no window touched, nothing sent off this machine (the connecting stand-in connects to this machine's own address). The clean
+# stand-in must pass every check; each fault must give exactly its own FAIL or VOID; the refusals must refuse before anything starts. Prints "ok"/"FAIL" per
+# check and exits 1 on any FAIL. It starts console stand-ins: run it only when the desktop is free (the coordinator says when).
 param([double]$RunSec = 3, [switch]$KeepScratch, [string]$Scratch = (Join-Path $env:TEMP ("release-dry-" + (Get-Date -Format "yyyyMMdd-HHmmss"))))
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -13,59 +14,81 @@ function Check([bool]$Ok, [string]$What) { $script:n++; if ($Ok) { "ok   $What" 
 
 function Invoke-Check([string]$Name, [string[]]$Extra, [string[]]$Cases = @("plain")) {
   $dir = Join-Path $Scratch $Name; New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  $real = Join-Path $dir "real-app"; New-Item -ItemType Directory -Path $real -Force | Out-Null; Set-Content (Join-Path $real "memory.json") "{}"
   $lock = Join-Path $dir "live.lock"; $lease = New-LiveLease $lock "dry" "V-255" "release check dry" 30
   $root = Join-Path $dir "run"; $data = Join-Path $dir "com.streakboom.releasecheck"
-  $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -LockFile $lock -Exe "C:\dry\streakboom.exe" -Root $root -Data $data -RunSec $RunSec -Cases ($Cases -join ",") -Dry @Extra 2>&1
+  $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -LockFile $lock -Exe "C:\dry\streakboom.exe" -Root $root -Data $data -RealData $real -RunSec $RunSec -Cases ($Cases -join ",") -NoProviderBy Gate -Dry @Extra 2>&1
   [pscustomobject]@{ code = $LASTEXITCODE; out = ($out -join "`n"); root = $root; data = $data; lock = $lock
     rows = $(if (Test-Path (Join-Path $root "results.csv")) { @(Import-Csv (Join-Path $root "results.csv")) } else { @() }) }
 }
-function Fails($r) { @($r.rows | Where-Object { $_.outcome -eq "FAIL" } | ForEach-Object { "$($_.case)/$($_.check)" }) }
+function NotPass($r) { @($r.rows | Where-Object { $_.outcome -ne "pass" } | ForEach-Object { "$($_.case)/$($_.check)=$($_.outcome)" }) }
 
 if (@(Get-HotkeysHeld).Count) { "VOID: Ctrl+Alt+P or Ctrl+Alt+Shift+P is held by another program on this machine; the shortcut checks cannot run"; exit 2 }
 
 # 1. the clean stand-in, all four cases
-$r = Invoke-Check "clean" @("-NoProviderBy", "Gate") @("plain", "flags", "upgrade-0.10.0", "upgrade-0.11.11")
-Check ($r.code -eq 0 -and $r.rows.Count -eq 24 -and @(Fails $r).Count -eq 0) "clean: all four cases pass every check (24 rows, exit 0); got exit $($r.code), $($r.rows.Count) rows, fails: $((Fails $r) -join ' ')"
+$r = Invoke-Check "clean" @() @("plain", "flags", "upgrade-0.10.0", "upgrade-0.11.11")
+Check ($r.code -eq 0 -and $r.rows.Count -eq 25 -and @(NotPass $r).Count -eq 0) "clean: every check of the four cases passes, real data included (25 rows, exit 0); got exit $($r.code), $($r.rows.Count) rows, not passed: $((NotPass $r) -join ' ')"
 Check (-not (Test-Path $r.data) -and -not (Test-Path $r.lock)) "clean: the data folder is removed and the scratch lock released"
 $rt = Get-Content (Join-Path $r.root "runner.txt") -Raw
 Check ($rt -match 'case flags: env \[STREAKBOOM_DUO_FAKE=1 STREAKBOOM_DUO_NOBRAIN=1 STREAKBOOM_TEST_NO_BRAIN=1\]' -and $rt -match 'case plain: env \[\]') "clean: the flags case has the three variables and the plain case none"
-Check ((Test-Path (Join-Path $r.root "upgrade-0.11.11-pet.json")) -and ((Get-Content (Join-Path $r.root "upgrade-0.11.11-pet.json") -Raw) -match 'standinAdded')) "clean: the upgrade case keeps the file the program wrote back"
+Check ($rt -match 'differs from the release in that refusal') "clean: runner.txt says the checked build differs from the release in the guard's refusal"
+$gaps = @($r.rows | Where-Object { $_.check -eq "no remote connection" } | ForEach-Object { if ($_.detail -match 'largest gap ([\d,]+) ms') { [int]($Matches[1] -replace ',', '') } })
+Check ($gaps.Count -eq 4 -and ($gaps | Measure-Object -Maximum).Maximum -le 500) "clean: the watch ran in every case with no gap over 500 ms (largest: $(($gaps | Measure-Object -Maximum).Maximum) ms)"
 
-# 2. each fault fails its own check, and only that one
+# 2. each fault gives exactly its own outcome
 $faults = [ordered]@{
-  "readcmd" = @("plain", "plain/cmd file kept"); "log" = @("flags", "flags/no dev files"); "dump" = @("plain", "plain/no dev files"); "result" = @("flags", "flags/no dev files")
-  "hotkey" = @("plain", "plain/no shortcut"); "lose" = @("upgrade-0.11.11", "upgrade-0.11.11/pet kept"); "reset" = @("upgrade-0.10.0", "upgrade-0.10.0/pet kept")
+  "readcmd"   = @("plain", "plain/cmd file kept=FAIL", 1)
+  "log"       = @("flags", "flags/no dev files=FAIL", 1)
+  "dump"      = @("plain", "plain/no dev files=FAIL", 1)
+  "result"    = @("flags", "flags/no dev files=FAIL", 1)
+  "hotkey"    = @("plain", "plain/no shortcut=FAIL", 1)
+  "touchreal" = @("plain", "all/real data unchanged=FAIL", 1)
+  "connect"   = @("plain", "plain/no remote connection=FAIL", 1)
+  "lose"      = @("upgrade-0.11.11", "upgrade-0.11.11/pet kept=FAIL", 1)
+  "reset"     = @("upgrade-0.10.0", "upgrade-0.10.0/pet kept=FAIL", 1)
+  "nowrite"   = @("upgrade-0.10.0", "upgrade-0.10.0/memory kept=VOID upgrade-0.10.0/pet kept=VOID", 2)
 }
 foreach ($f in $faults.Keys) {
   $case = $faults[$f][0]
-  $r = Invoke-Check "fault-$f" @("-NoProviderBy", "Gate", "-Fault", $f, "-FaultCase", $case) @($case)
-  $fl = @(Fails $r)
-  Check ($r.code -eq 1 -and $fl.Count -eq 1 -and $fl[0] -eq $faults[$f][1]) "fault ${f}: only '$($faults[$f][1])' fails (exit 1); got exit $($r.code), fails: $($fl -join ' ')"
+  $r = Invoke-Check "fault-$f" @("-Fault", $f, "-FaultCase", $case) @($case)
+  $np = (@(NotPass $r) | Sort-Object) -join " "
+  Check ($r.code -eq $faults[$f][2] -and $np -eq $faults[$f][1]) "fault ${f}: only '$($faults[$f][1])' (exit $($faults[$f][2])); got exit $($r.code): $np"
 }
-$cf = Join-Path $Scratch "conn.txt"; "0,142.250.1.1,443,Established" | Set-Content $cf
-$r = Invoke-Check "fault-conn" @("-NoProviderBy", "Firewall", "-Fault", "none", "-FaultCase", "plain", "-DryConnections", $cf) @("plain")
-# the stand-in's pid is not known beforehand: the dry table's pid 0 never matches, so this case checks the opposite, then a table with the real pid follows
-Check ($r.code -eq 0) "a connection of another process is not counted; got exit $($r.code)"
-Check ((Get-RemoteConnections @(4242) $cf).Count -eq 0 -and (@(Get-RemoteConnections @(0) $cf)).Count -eq 1) "the connection probe counts only the given processes"
-"0,127.0.0.1,443,Established`n0,::1,443,Established`n0,10.0.0.5,80,Listen" | Set-Content $cf
-Check ((@(Get-RemoteConnections @(0) $cf)).Count -eq 0) "loopback and listening sockets are not remote connections"
+$r = Invoke-Check "fault-exit" @("-Fault", "exit", "-FaultCase", "plain") @("plain")
+Check ($r.code -eq 2 -and (@(NotPass $r) -contains "plain/started=VOID")) "fault exit: a program that ends early is VOID, not passed; got exit $($r.code): $((NotPass $r) -join ' ')"
+$r = Invoke-Check "fault-stall" @("-DryStallMs", "900") @("plain")
+Check ($r.code -eq 2 -and ((@(NotPass $r)) -join " ") -eq "plain/no remote connection=VOID") "a watch that missed 900 ms is VOID, not passed; got exit $($r.code): $((NotPass $r) -join ' ')"
+# the stated limit, recorded and not judged: a connection of about 10 ms can fall between two samples
+$r = Invoke-Check "limit-blip" @("-Fault", "blip", "-FaultCase", "plain") @("plain")
+"info a 10 ms connection was $(if (@(NotPass $r) -contains 'plain/no remote connection=FAIL') { 'caught' } else { 'missed' }) by the 50 ms watch in this run (a second line, not the guarantee)"
 
-# 3. refusals, before anything starts
-$r = Invoke-Check "noguard" @() @("plain")
-Check ($r.code -eq 2 -and $r.out -match 'no -NoProviderBy' -and -not (Test-Path $r.data)) "refused: no no-provider guarantee given"
-$r = Invoke-Check "hotkeytaken" @("-NoProviderBy", "Gate", "-DryHotkeyTaken") @("plain")
+# 3. the probe on its own
+$cf = Join-Path $Scratch "conn.txt"; "0,142.250.1.1,443,Established" | Set-Content $cf
+Check ((@(Get-RemoteConnections @(4242) $cf)).Count -eq 0 -and (@(Get-RemoteConnections @(0) $cf)).Count -eq 1) "the connection probe counts only the given processes"
+"0,127.0.0.1,443,Established`n0,::1,443,Established`n0,10.0.0.5,80,Listen`n0,10.0.0.6,443,SynSent" | Set-Content $cf
+Check (((@(Get-RemoteConnections @(0) $cf)) -join "|") -eq "10.0.0.6:443 SynSent") "loopback and listening sockets are not counted; an attempt (SynSent) is"
+$m = @([ReleaseProbe.Tcp]::Rows() | Where-Object { $_[3] -eq "Established" } | ForEach-Object { "$($_[0]),$($_[1]),$($_[2])" } | Sort-Object)
+$n = @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | ForEach-Object { "$($_.OwningProcess),$($_.RemoteAddress),$($_.RemotePort)" } | Sort-Object)
+Check (@(Compare-Object $m $n).Count -le 2) "the fast table reader agrees with Get-NetTCPConnection ($($m.Count) and $($n.Count) established rows; at most 2 may differ as connections come and go)"
+
+# 4. refusals, before anything starts
+$r = Invoke-Check "hotkeytaken" @("-DryHotkeyTaken") @("plain")
 Check ($r.code -eq 2 -and $r.out -match 'already holds' -and -not (Test-Path $r.data)) "refused: a shortcut already held by another program"
-$dir = Join-Path $Scratch "notseeded"; New-Item -ItemType Directory -Path (Join-Path $dir "com.streakboom.releasecheck") -Force | Out-Null; Set-Content (Join-Path $dir "com.streakboom.releasecheck\pet.json") "{}"
+$dir = Join-Path $Scratch "refusals"; New-Item -ItemType Directory -Path (Join-Path $dir "com.streakboom.releasecheck") -Force | Out-Null; Set-Content (Join-Path $dir "com.streakboom.releasecheck\pet.json") "{}"
 $lock = Join-Path $dir "live.lock"; $lease = New-LiveLease $lock "dry" "V-255" "dry" 30
-$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -LockFile $lock -Exe "C:\dry\x.exe" -Root (Join-Path $dir "run") -Data (Join-Path $dir "com.streakboom.releasecheck") -NoProviderBy Gate -Dry 2>&1
+$common = @("-LockFile", $lock, "-Exe", "C:\dry\x.exe", "-RealData", (Join-Path $dir "real"))
+$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease @common -Root (Join-Path $dir "r1") -Data (Join-Path $dir "com.streakboom.releasecheck") -Dry 2>&1
+Check ($LASTEXITCODE -eq 2 -and ($out -join " ") -match 'no -NoProviderBy Gate') "refused: no provider guarantee given"
+$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease @common -Root (Join-Path $dir "r2") -Data (Join-Path $dir "com.streakboom.releasecheck") -NoProviderBy Gate -Dry 2>&1
 Check ($LASTEXITCODE -eq 2 -and ($out -join " ") -match 'not made by this check' -and (Test-Path (Join-Path $dir "com.streakboom.releasecheck\pet.json"))) "refused: a data folder this check did not make is left as it was"
-$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease "wrong" -LockFile $lock -Exe "C:\dry\x.exe" -Root (Join-Path $dir "run2") -Data (Join-Path $dir "x") -NoProviderBy Gate -Dry 2>&1
+$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease "wrong" @common -Root (Join-Path $dir "r3") -Data (Join-Path $dir "x") -NoProviderBy Gate -Dry 2>&1
 Check ($LASTEXITCODE -eq 2 -and ($out -join " ") -match 'another lease') "refused: a lease that is not the lock's"
-# the live path's own refusals (no -Dry), on names only: nothing is started because each fails before the program step
-$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -LockFile $lock -Exe "C:\dry\x.exe" -Root (Join-Path $dir "run3") -Data "$env:APPDATA\com.streakboom.app" -NoProviderBy Gate 2>&1
+$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -LockFile $lock -Exe "C:\dry\x.exe" -RealData (Join-Path $dir "y") -Root (Join-Path $dir "r4") -Data (Join-Path $dir "y") -NoProviderBy Gate -Dry 2>&1
+Check ($LASTEXITCODE -eq 2 -and ($out -join " ") -match 'one of the real data folders') "refused: a data folder that is a real data folder"
+$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease @common -Root (Join-Path $dir "r5") -Data "$env:APPDATA\com.streakboom.app" -NoProviderBy Gate 2>&1
 Check ($LASTEXITCODE -eq 2 -and ($out -join " ") -match "com.streakboom.releasecheck's own") "refused live: the installed Peak's data folder"
-$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -LockFile $lock -Exe "C:\dry\x.exe" -Root (Join-Path $dir "run4") -NoProviderBy Gate 2>&1
-Check ($LASTEXITCODE -eq 2 -and ($out -join " ") -match 'no build at') "refused live: no build at the path (the identity check runs before the guarantee)"
+$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease @common -Root (Join-Path $dir "r6") -NoProviderBy Gate 2>&1
+Check ($LASTEXITCODE -eq 2 -and ($out -join " ") -match 'no build at') "refused live: no build at the path (the identity check comes first)"
 
 "$($script:n - $script:bad) ok, $script:bad FAIL; scratch $Scratch"
 if (-not $KeepScratch -and -not $script:bad) { Remove-Item -LiteralPath $Scratch -Recurse -Force -ErrorAction SilentlyContinue }
