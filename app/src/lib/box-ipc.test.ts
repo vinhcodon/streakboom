@@ -72,6 +72,9 @@ test("a composition start heard as a window ends is dropped, with a word to the 
 });
 
 test("a failed invitation says which entry's window it means to drop", () => {
-  assert.ok(body("pub fn duo_box_drop(").includes("drop_stands(*ENTRY_SHOWN.lock().unwrap(), g,"));
+  const drop = body("pub fn duo_box_drop(");
+  assert.ok(drop.indexOf("drop_for(entry)") > 0 && drop.indexOf("drop_for(entry)") < drop.indexOf("box_session(&app, false)"), "nothing is ended or hidden before the yes");
+  assert.ok(drop.indexOf("with_box(&app") > 0 && drop.indexOf("with_box(&app") < drop.indexOf("paws_in(&app)") && drop.indexOf("paws_in(&app)") < drop.indexOf("drop_for(entry)"), "under the box's lock, and no close is taken before every other no");
+  assert.ok(body("pub fn duo_box_ambient(").includes("ENTRY.guarded(ENTRY.current(), false, show)"));
   assert.ok(readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").includes('invoke("duo_box_drop", { g: entry.g })'));
 });
