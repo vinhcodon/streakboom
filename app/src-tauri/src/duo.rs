@@ -1758,15 +1758,19 @@ pub fn chatbox_fit(app: AppHandle, h: f64, w: u64) {
 }
 
 /// The stamp of the last report taken from the box's page.
-static BOX_STATE_STAMP: Mutex<(f64, u64)> = Mutex::new((0.0, 0));
+static BOX_STATE_STAMP: Mutex<(u64, u64, u64)> = Mutex::new((0, 0, 0));
+/// Which load of a box page this is: a page asks once as it starts. A counter of the program, so two loads of one window are ordered whatever the clock does.
+static BOX_LOADS: AtomicU64 = AtomicU64::new(0);
+#[tauri::command]
+pub fn chatbox_load() -> u64 { BOX_LOADS.fetch_add(1, Ordering::SeqCst) + 1 }
 /// What the page knows that the pointer watcher needs: whether the field is empty and whether anything is showing.
 #[tauri::command]
-pub fn chatbox_state(empty: bool, content: bool, w: u64, born: f64, seq: u64) {
+pub fn chatbox_state(empty: bool, content: bool, w: u64, born: u64, seq: u64) {
     if w != BOX_SERIAL.load(Ordering::SeqCst) { return; } // the late word of an older window's page (ADR-0203)
     // the order in which two of a page's commands reach the program is not promised: an older report does not undo a newer one
     let mut last = BOX_STATE_STAMP.lock().unwrap();
-    if !crate::boxlife::newer(*last, born, seq) { return; }
-    *last = (born, seq);
+    if !crate::boxlife::newer(*last, (w, born, seq)) { return; }
+    *last = (w, born, seq);
     BOX_DRAFT_EMPTY.store(empty, Ordering::SeqCst);
     BOX_HAS_CONTENT.store(content, Ordering::SeqCst);
 }

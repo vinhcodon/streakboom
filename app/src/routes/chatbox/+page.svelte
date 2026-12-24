@@ -24,9 +24,11 @@
   let slashSel = $state(0);
   const boxWindow = Number(new URLSearchParams(location.search).get("w") ?? 0); // ADR-0203: which window of the box this page is in
   const pageId = Math.random().toString(36).slice(2); // T3b2: tells the pet page a reload from the same page
-  // ADR-0203: these words reach the pet page through the program, which may handle two of them out of order: each says when this page was loaded and its own number
+  // ADR-0203: these words reach the pet page through the program, which may handle two of them out of order: each says which load of the page it is from (the
+  // program's count, asked before the page says it is ready) and the page's own number
   let seq = 0;
-  const stamp = () => ({ page: pageId, born: performance.timeOrigin, seq: ++seq });
+  let born = 0;
+  const stamp = () => ({ page: pageId, born, seq: ++seq });
   // T3b2 (row 30a): the unsent draft is kept by the pet page too (memory only, never logged), so that a lost or reloaded box does not lose it; not while a word is composed
   $effect(() => { const d = draft; if (!composing) void emitTo("main", "chatbox-draft", { ...stamp(), draft: d, applied: restores.ids() }).catch(() => {}); });
   const restores = new RestoreInbox(); // T2a (note 2): a return of unsent text is applied once per id and acknowledged
@@ -227,6 +229,8 @@
       engaged = await invoke<boolean>("chatbox_mode").catch(() => false);
       void invoke("chatbox_pin", { on: pinned, w: boxWindow });
       offs.push(await listen("chatbox-open", () => { void refreshPresence(); setTimeout(() => input?.focus(), 30); void takePrefill(); }));
+      born = await invoke<number>("chatbox_load").catch(() => 0);
+      void invoke("chatbox_state", { ...stamp(), empty: draft.trim() === "", content: true, w: boxWindow }).catch(() => {}); // said again with the load's number
       await emitTo("main", "chatbox-ready", { ...stamp(), win: boxWindow, draft, applied: restores.ids() }).catch(() => {});
     })();
     // the box is shown before this page has loaded the first time, so the event of opening can be missed: take the focus when the page is ready and whenever the window gets it

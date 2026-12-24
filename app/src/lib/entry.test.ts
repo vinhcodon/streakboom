@@ -146,6 +146,19 @@ test("commit with the box already shown: the join, then committed; the row stays
   assert.deepEqual(pg.queueLeft(), ["B"]);
 });
 
+test("the box was open and its window is destroyed before the entry runs: the entry asks for a show itself and commits", async () => {
+  const pr = program();
+  pr.boxVisible = true;
+  pr.boxVisible = false; // destroyed during Peak's line
+  const run = entryTurn(new Entries(), "@Paws hello", pr.host(), pageSide(pr).page);
+  await ticks();
+  assert.ok(pr.calls.includes("show g=1"), "the entry's own showBox asks for the window");
+  pr.runShows();
+  await pr.advance(100);
+  assert.equal((await run).outcome, "committed");
+  assert.equal(pr.boxVisible, true);
+});
+
 test("either acknowledgement order commits: the join answered before the box shows, and the box shown before the join answers", async () => {
   for (const order of ["join-first", "show-first"] as const) {
     const pr = program();
