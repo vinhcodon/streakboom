@@ -323,15 +323,19 @@ function windowFigures(log, d, built, timeScale = 1) {
 }
 /**
  * `bounds`: launch -> { from, to } (ms of its "launched" and "stopped" events), so that neither the destroy nor the rebuild is looked for in another launch;
- * without them (the CLI always gives them), the rebuild is looked for up to the launch's last sampled time. The comparison (Codex on #9, 814bc2b): a 5a interval that ends after the destroy is not a kept
- * box and is rejected; the 5b intervals get after_destroy "yes" only with a clean destroy in the gap, "no" when the destroy is missing or outside the gap,
- * and "unverified" (and are rejected) when it is in the gap but flagged. Raw rows and notes stay.
+ * without them (the CLI always gives them), the launch's last sampled time ends it. Every lookup reads only the launch's own part of the log, since window
+ * numbers start again in every launch (Codex on #9, fb429a6). The comparison (Codex on #9, 814bc2b and fb429a6), raw rows and notes kept:
+ * - 5b: after_destroy "yes" only with a clean destroy in the gap and an interval that ends before the launch's next "box built" (an interval at or after a
+ *   rebuild is "rebuilt" and rejected); "unverified" (rejected) when the destroy in the gap is flagged; "no" when it is missing or outside the gap.
+ * - 5a: kept_box "yes" only when the box is shown to be there and hidden for the whole interval: the destroyed window's last "box hidden" came at or before
+ *   the interval's start, its destroy is clean and after the interval's end, and no "box built", "box lost" or "box hidden" line falls inside. The build logs
+ *   no line when a hidden box is shown again, so a show is seen only through a later hide (inside, or the last one after the start) or a destroy that is
+ *   late or missing. "no" on evidence against it, "unverified" without a clean destroy to prove it; both are rejected.
  */
 export function markDestroy(intervals, logLines, sampleRows = [], timeScale = 1, bounds = {}) {
   const log = parseLog(logLines);
   const rows = [];
   const after = new Map(); // launch -> { mark, why }
-  const destroyAt = new Map(); // launch -> ms of its destroy
   for (const launch of [...new Set(intervals.map((x) => x.launch))]) {
     const mine = intervals.filter((x) => x.launch === launch && Number.isFinite(num(x.t0_ms)) && Number.isFinite(num(x.t1_ms)));
     const of = (name) => mine.filter((x) => String(x.phase).endsWith("/" + name));
@@ -341,13 +345,16 @@ export function markDestroy(intervals, logLines, sampleRows = [], timeScale = 1,
     const lTo = Number.isFinite(num(bounds[launch]?.to)) ? num(bounds[launch].to) : Math.max(...mine.map((x) => num(x.t1_ms)));
     const from = Math.max(...a.map((x) => num(x.t1_ms))), to = Math.min(...b.map((x) => num(x.t0_ms)));
     const lo = Math.max(lFrom, Math.min(...a.map((x) => num(x.t0_ms))) - 10000), hi = Math.max(...b.map((x) => num(x.t1_ms)));
-    const d = log.find((l) => l.text.startsWith(DESTROY_LINE) && l.t >= lo && l.t <= hi);
-    const built = d ? log.find((l) => l.text.startsWith("box built") && l.t > d.t && l.t <= lTo) : undefined;
+    const logL = log.filter((l) => l.t >= lFrom && l.t <= lTo); // this launch's lines only
+    const d = logL.find((l) => l.text.startsWith(DESTROY_LINE) && l.t >= lo && l.t <= hi);
+    const built = d ? logL.find((l) => l.text.startsWith("box built") && l.t > d.t) : undefined;
     const inGap = Boolean(d) && d.t >= from && d.t < to;
-    const { flags, ...wf } = windowFigures(log, d, built, timeScale);
+    const { flags, ...wf } = windowFigures(logL, d, built, timeScale);
     const clean = inGap && !flags.length;
-    if (d) destroyAt.set(launch, d.t);
-    after.set(launch, { mark: !inGap ? "no" : clean ? "yes" : "unverified", why: flags.join("; ") });
+    after.set(launch, { mark: !inGap ? "no" : clean ? "yes" : "unverified", why: flags.join("; "), built: built ? built.t : null,
+      // the 5a side: the hide the destroy counted from, whether the destroy is clean wherever it fell, and the box lines that tell of a show or a loss
+      hidden: d && wf.hidden_ms !== "" ? wf.hidden_ms : null, dClean: Boolean(d) && !flags.length, d: d ? d.t : null,
+      boxLines: logL.filter((l) => /^box (built|lost|hidden)/.test(l.text)) });
     // the processes that ended in the gap: seen at the last 5a sample, absent from the first 5b sample (C1 on #9). The sampler reads kinds and lifetimes, not
     // which window a renderer drew, so one renderer that ended there is a candidate for the box's, never identified (Codex on #9, 814bc2b); more than one:
     // all are named and none is chosen (never by size). The whole tree's figures before and after stay the result.
@@ -373,15 +380,24 @@ export function markDestroy(intervals, logLines, sampleRows = [], timeScale = 1,
   const addNote = (iv, n) => ({ ...iv, valid: false, note: iv.note ? `${iv.note}; ${n}` : n });
   return { intervals: intervals.map((iv) => {
     const ph = String(iv.phase);
+    const t0 = num(iv.t0_ms), t1 = num(iv.t1_ms);
     if (ph.endsWith("/5b_after_destroy") && after.has(iv.launch)) {
-      const { mark, why } = after.get(iv.launch);
-      const out = { ...iv, after_destroy: mark };
-      return mark === "unverified" ? addNote(out, `the destroy in the gap is flagged (${why}): out of the after-destroy comparison`) : out;
+      const { mark, why, built } = after.get(iv.launch);
+      if (mark === "unverified") return addNote({ ...iv, after_destroy: mark }, `the destroy in the gap is flagged (${why}): out of the after-destroy comparison`);
+      if (mark === "yes" && built !== null && built <= t1) return addNote({ ...iv, after_destroy: "rebuilt" }, `the box was built again at ${built}, before this interval ended: out of the no-box comparison`);
+      return { ...iv, after_destroy: mark };
     }
     if (ph.endsWith("/5a_closed_kept") && after.has(iv.launch)) {
-      const dt = destroyAt.get(iv.launch);
-      const gone = dt !== undefined && Number.isFinite(num(iv.t1_ms)) && dt <= num(iv.t1_ms);
-      return gone ? addNote({ ...iv, kept_box: "no" }, `the box was destroyed at ${dt}, before this interval ended: not a kept box`) : { ...iv, kept_box: "yes" };
+      const { hidden, dClean, d, boxLines } = after.get(iv.launch);
+      const inside = boxLines.filter((l) => l.t > t0 && l.t <= t1); // a hide at the very start is the box already hidden
+      const no = d !== null && d <= t1 ? `the box was destroyed at ${d}, before this interval ended`
+        : inside.length ? `"${inside[0].text}" at ${inside[0].t}, inside this interval`
+        : hidden !== null && hidden > t0 ? `the box was hidden again at ${hidden}, after this interval began`
+        : "";
+      const unv = no ? "" : d === null ? "no box destroy in this launch shows the box stayed there, hidden" : !dClean ? "the destroy is flagged, so it does not show the box stayed hidden" : hidden === null ? "no hide of the destroyed window before it" : "";
+      if (no) return addNote({ ...iv, kept_box: "no" }, `${no}: not a kept box`);
+      if (unv) return addNote({ ...iv, kept_box: "unverified" }, `${unv}: out of the kept-box comparison`);
+      return { ...iv, kept_box: "yes" };
     }
     return iv;
   }), rows };

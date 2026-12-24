@@ -341,16 +341,17 @@ test("ADR-0203: 5b is called after the destroy only when the build's destroy lin
     iv("b2.4", "b2/5a_closed_kept", "1", 305000, 320000), iv("b2.4", "b2/5b_after_destroy", "1", 357000, 372000),
     iv("b1.1", "b1/0_baseline_idle", "1", 0, 15000),
   ];
-  const log = ["0 box hidden (window 1)", "45000 box destroyed after 45 s hidden (window 1)", "70000 box built (window 2)", "80000 box hidden (window 2)", "125000 box destroyed after 45 s hidden (window 2)",
-    "315000 box hidden (window 3)", "360000 box destroyed after 45 s hidden (window 3)", "x"];
+  const log = ["0 box hidden (window 1)", "45000 box destroyed after 45 s hidden (window 1)", "95000 box built (window 2)", "100000 box hidden (window 2)", "125000 box destroyed after 45 s hidden (window 2)",
+    "300000 box hidden (window 3)", "360000 box destroyed after 45 s hidden (window 3)", "x"];
   const m = markDestroy(ivs, log);
-  assert.deepEqual(m.rows.map((r) => [r.launch, r.destroyed_ms, r.in_gap, r.built_ms]), [["b2.1", 45000, 1, 70000], ["b2.2", 125000, 0, ""], ["b2.3", "", 0, ""], ["b2.4", 360000, 0, ""]]);
+  assert.deepEqual(m.rows.map((r) => [r.launch, r.destroyed_ms, r.in_gap, r.built_ms]), [["b2.1", 45000, 1, ""], ["b2.2", 125000, 0, ""], ["b2.3", "", 0, ""], ["b2.4", 360000, 0, ""]],
+    "without bounds a launch ends at its last sample: the build at 95000 is past b2.1's");
   assert.match(m.rows[1].note, /before the gap/); assert.match(m.rows[2].note, /no destroy line/); assert.match(m.rows[3].note, /after the gap/);
   assert.deepEqual(m.intervals.filter((x) => x.phase.endsWith("5b_after_destroy")).map((x) => [x.launch, x.after_destroy]), [["b2.1", "yes"], ["b2.1", "yes"], ["b2.2", "no"], ["b2.3", "no"], ["b2.4", "no"]]);
   assert.equal(m.intervals.find((x) => x.phase.startsWith("b1")).after_destroy, undefined, "other phases are left as they are");
   assert.deepEqual(m.intervals.filter((x) => x.phase.endsWith("5a_closed_kept")).map((x) => [x.launch, x.interval, x.kept_box, x.valid]),
-    [["b2.1", "1", "yes", true], ["b2.1", "2", "yes", true], ["b2.2", "1", "yes", true], ["b2.2", "2", "no", false], ["b2.3", "1", "yes", true], ["b2.4", "1", "yes", true]],
-    "a 5a interval that ends after the destroy is not a kept box (Codex on #9, 814bc2b)");
+    [["b2.1", "1", "yes", true], ["b2.1", "2", "yes", true], ["b2.2", "1", "unverified", false], ["b2.2", "2", "no", false], ["b2.3", "1", "unverified", false], ["b2.4", "1", "unverified", false]],
+    "b2.1 clean; b2.2: an early destroy (25 s) proves nothing for its first 5a and falls inside its second; b2.3: no destroy; b2.4: a late one (60 s)");
   const ph = summarisePhases(m.intervals).filter((r) => r.phase.endsWith("5b_after_destroy"));
   assert.deepEqual(ph.map((r) => [r.after_destroy, r.launches, r.intervals]), [["yes", 1, 2], ["no", 3, 3]]);
 });
@@ -426,7 +427,7 @@ test("destroy flags act on the comparison: early, late, a wrong window step and 
   const pair = (launch, o) => [iv(launch, "b2/5a_closed_kept", o + 5000, o + 36000), iv(launch, "b2/5b_after_destroy", o + 57000, o + 88000)];
   const ivs = [...pair("good", 0), ...pair("early", 100000), ...pair("late", 200000), ...pair("in5a", 300000), ...pair("next", 400000), iv("next2", "b1/0_baseline_idle", 500000, 520000)];
   const log = [
-    "0 box hidden (window 1)", "45200 box destroyed after 45 s hidden (window 1)", "60000 box built (window 2)",                 // the valid pair
+    "0 box hidden (window 1)", "45200 box destroyed after 45 s hidden (window 1)", "95000 box built (window 2)",                 // the valid pair, rebuilt after 5b
     "105000 box hidden (window 5)", "144000 box destroyed after 45 s hidden (window 5)", "160000 box built (window 4)",          // his: 39 s, a lower window number
     "200000 box hidden (window 6)", "251000 box destroyed after 45 s hidden (window 6)", "270000 box built (window 7)",          // 51 s: held, late
     "300000 box hidden (window 8)", "330000 box destroyed after 45 s hidden (window 8)", "380000 box built (window 9)",          // inside 5a
@@ -447,7 +448,8 @@ test("destroy flags act on the comparison: early, late, a wrong window step and 
   const ph = summarisePhases(m.intervals).filter((x) => x.phase.endsWith("5b_after_destroy"));
   assert.deepEqual(ph.map((x) => [x.after_destroy, x.intervals, x.valid]), [["yes", 2, 2], ["unverified", 2, 0], ["no", 1, 1]], "only clean pairs are on the after-destroy side");
   const pa = summarisePhases(m.intervals).filter((x) => x.phase.endsWith("5a_closed_kept"));
-  assert.deepEqual(pa.map((x) => [x.intervals, x.valid]), [[5, 4]], "the 5a with the destroy inside is out of the kept-box side, its row kept");
+  assert.deepEqual(pa.map((x) => [x.intervals, x.valid]), [[5, 2]], "only the two 5a with a clean destroy after them are kept boxes; the destroy inside one, and the two flagged destroys, take theirs out");
+  assert.deepEqual(["early", "late", "in5a"].map((k) => a5[k].kept_box), ["unverified", "unverified", "no"]);
   // a dry run at 0.1: 4.6 s is neither early nor late
   assert.equal(markDestroy(pair("d", 0), ["0 box hidden (window 1)", "4603 box destroyed after 45 s hidden (window 1)"].map((l, i) => i ? l.replace("4603", "40000") : l), [], 0.1).rows[0].note.includes("late"), true, "36 s at 0.1 is late");
   const dry = markDestroy([iv("d", "b2/5a_closed_kept", 500, 3600), iv("d", "b2/5b_after_destroy", 5700, 8800)], ["0 box hidden (window 1)", "4603 box destroyed after 45 s hidden (window 1)"], [], 0.1);
@@ -492,4 +494,48 @@ test("toCsv writes every column any row has: a short first row drops nothing (C3
   const csv = toCsv([{ a: 1, note: "fewer than two samples" }, { a: 2, b: 3, after_destroy: "yes" }]);
   assert.equal(csv.split("\n")[0], "a,note,b,after_destroy");
   assert.deepEqual(parseCsv(csv).map((r) => [r.a, r.b, r.after_destroy]), [["1", "", ""], ["2", "3", "yes"]]);
+});
+
+test("a rebuild in the same launch ends the no-box side: a 5b interval at or after it is out, earlier ones stay (Codex on #9, fb429a6)", () => {
+  const iv = (launch, phase, interval, t0, t1) => ({ launch, phase, interval, t0_ms: t0, t1_ms: t1, valid: true });
+  const run = (built) => markDestroy([iv("L", "b2/5a_closed_kept", "1", 5000, 36000), iv("L", "b2/5b_after_destroy", "1", 57000, 72000), iv("L", "b2/5b_after_destroy", "2", 73000, 88000)],
+    ["1000 box hidden (window 4)", "46000 box destroyed after 45 s hidden (window 4)", `${built} box built (window 5)`], [], 1, { L: { from: 0, to: 99000 } });
+  const b5 = (m) => m.intervals.filter((x) => x.phase.endsWith("5b_after_destroy")).map((x) => [x.after_destroy, x.valid]);
+  const his = run(50000);
+  assert.deepEqual(b5(his), [["rebuilt", false], ["rebuilt", false]], "his: destroyed at 46 s, built at 50 s, 5b from 57 s");
+  assert.match(his.intervals[1].note, /built again at 50000, before this interval ended: out of the no-box comparison/);
+  assert.equal(his.rows[0].note, "", "the destroy itself is clean");
+  assert.deepEqual(b5(run(75000)), [["yes", true], ["rebuilt", false]], "a rebuild in the middle of 5b");
+  assert.deepEqual(b5(run(95000)), [["yes", true], ["yes", true]], "the control: a rebuild after 5b");
+  const ph = summarisePhases(run(75000).intervals).filter((x) => x.phase.endsWith("5b_after_destroy"));
+  assert.deepEqual(ph.map((x) => [x.after_destroy, x.valid]), [["yes", 1], ["rebuilt", 0]]);
+});
+
+test("each launch reads only its own log: window numbers start again, so another launch's hide is not taken (Codex on #9, fb429a6)", () => {
+  const iv = (launch, phase, t0, t1) => ({ launch, phase, interval: "1", t0_ms: t0, t1_ms: t1, valid: true });
+  const ivs = [iv("A", "b1/0_baseline_idle", 0, 9000), iv("B", "b2/5a_closed_kept", 105000, 136000), iv("B", "b2/5b_after_destroy", 157000, 188000)];
+  const log = ["1000 box hidden (window 1)", "145000 box destroyed after 45 s hidden (window 1)"]; // launch B never logged its own hide of window 1
+  const m = markDestroy(ivs, log, [], 1, { A: { from: 0, to: 99000 }, B: { from: 100000, to: 199000 } });
+  assert.match(m.rows[0].note, /no "box hidden" line of window 1 before the destroy/);
+  assert.equal(m.rows[0].hidden_ms, "", "launch A's line at 1000 is not B's");
+  assert.equal(m.intervals[2].after_destroy, "unverified");
+});
+
+test("a kept box is one shown to be there and hidden the whole interval: built, shown, lost or never hidden is out (C1 on #9)", () => {
+  const iv = (interval, t0, t1) => ({ launch: "L", phase: "b2/5a_closed_kept", interval, t0_ms: t0, t1_ms: t1, valid: true });
+  const b = { launch: "L", phase: "b2/5b_after_destroy", interval: "1", t0_ms: 57000, t1_ms: 88000, valid: true };
+  const run = (log, ivs = [iv("1", 5000, 20000), iv("2", 21000, 36000)]) => markDestroy([...ivs, b], log, [], 1, { L: { from: 0, to: 99000 } }).intervals.filter((x) => x.phase.endsWith("5a_closed_kept")).map((x) => [x.kept_box, x.valid, x.note ?? ""]);
+  const ok = ["500 box built (window 1)", "1000 box hidden (window 1)", "46000 box destroyed after 45 s hidden (window 1)"];
+  assert.deepEqual(run(ok).map((x) => x[0]), ["yes", "yes"], "the control");
+  const shown = run(["500 box built (window 1)", "1000 box hidden (window 1)", "25000 box hidden (window 1)", "70100 box destroyed after 45 s hidden (window 1)"]);
+  assert.deepEqual(shown.map((x) => x[0]), ["no", "no"], "shown and hidden again at 25 s: inside the second, after the first began (and the destroy is past the gap)");
+  assert.match(shown[1][2], /"box hidden \(window 1\)" at 25000, inside this interval/);
+  assert.match(shown[0][2], /hidden again at 25000, after this interval began/);
+  const lost = run([...ok, "10000 box lost"]);
+  assert.deepEqual(lost.map((x) => x[0]), ["no", "yes"], "a loss inside the first");
+  const rebuilt = run([...ok, "30000 box built (window 2)"]);
+  assert.deepEqual(rebuilt.map((x) => x[0]), ["yes", "no"], "a build inside the second");
+  const never = run(["46000 box destroyed after 45 s hidden (window 1)"]);
+  assert.deepEqual(never.map((x) => x[0]), ["unverified", "unverified"], "never built or hidden in this launch: the destroy has no hide, so it proves nothing");
+  assert.deepEqual(run([]).map((x) => x[0]), ["unverified", "unverified"], "no destroy at all");
 });
