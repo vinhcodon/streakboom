@@ -110,6 +110,11 @@ $bad3 = Join-Path $f.dir "nocardlog.json"; (Get-Content "$sc\baseline-solo.json"
 $r = Invoke-Run $f $lease @("$bad3=1")
 $sp3 = Join-Path $f.root "samples.csv"; $noSamples = (-not (Test-Path $sp3)) -or (@(Import-Csv $sp3).Count -eq 0)
 Check ($r.code -eq 2 -and $noSamples -and (Hashes $f.data) -eq $h0 -and -not (Test-Path $f.lock) -and [bool](Select-String -Path (Join-Path $f.root "runner.txt") -Pattern "does not log its cards" -SimpleMatch)) "void: no start line, no interval measured, the data restored, the lock released ($($r.code))"
+# the dry floor (lib\warmup.ps1, C1 on #9) waits for the line but does not hide its absence: the VOID comes at the floor, not before
+$nev = @(if (Test-Path (Join-Path $f.root "events.csv")) { Import-Csv (Join-Path $f.root "events.csv") })
+$nl3 = @($nev | Where-Object { $_.kind -eq "launched" })[0]; $nm3 = @($nev | Where-Object { $_.kind -eq "missing" })[0]
+$waited = if ($nl3 -and $nm3) { [long]$nm3.t_ms - [long]$nl3.t_ms } else { -1 }
+Check ($waited -ge 9500) "void: the dry run looked for the start line up to the 10 s floor before the VOID ($waited ms after the launch)"
 
 # 3. refusals before anything is touched: another lease, an expired lease, a plan over 85 minutes, a dry run on an app's data folder, a live run on scratch data
 $f = Fresh "wronglease"; $null = New-LiveLease $f.lock "dry" "#9" "someone else" 60

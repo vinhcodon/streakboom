@@ -66,7 +66,7 @@ How a segment is run:
 5. Read the last line of `runner.txt`: programs stopped, the data restored with every hash matching, the lock released. Then read `phases.csv`, `trend.csv`, `latency.csv` and `launches.csv`, and fill in the template below.
 
 One T5 launch (`t5-duo.json`) has these phases, in order. Sampling is every 1 s, in intervals of 15 s.
-- 30 s warm-up, so the start is not measured. The launch starts as a returning user (below), so no first-launch card opens in it.
+- 30 s warm-up, so the start is not measured. The build's `panel log on` line must come in it, checked once at its end; a live run is exactly that. A dry run sleeps the scaled warm-up and then keeps looking for the line up to 10 s after the launch (`lib/warmup.ps1`, checked by `test-warmup.ps1`): the stand-in's PowerShell cold start took more than 3 s three times and voided the run at time scale 0.1. A line that never comes is still a VOID, at the floor, which the dry suite checks. The launch starts as a returning user (below), so no first-launch card opens in it.
 - `1_solo_idle`: 4 intervals.
 - `2_visit_idle`: Paws invited by the tray's path (`pawsinvite`, expect `paws joined the chat`), then 10 s and 4 intervals.
 - `3_visit_talk`: 4 intervals, with three canned messages in each.

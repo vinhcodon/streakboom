@@ -65,6 +65,7 @@ $need = [int][math]::Ceiling($pl.segment.needLeaseMinutes * $(if ($Dry) { [math]
 
 # the power (C1 on #9): AC only, unless -AllowBattery says battery is what is measured; before the lease is used and before any write
 . (Join-Path $here "lib\power.ps1")
+. (Join-Path $here "lib\warmup.ps1") # the warm-up: live as before, a floor in dry runs only
 $powerAtStart = Get-PowerNow $DryPower -Dry:$Dry
 Assert-PowerForStart $powerAtStart -AllowBattery:$AllowBattery
 
@@ -218,9 +219,14 @@ try {
         } else { $rootPid = Start-InPerfJob -Job $job -Exe $exeOf }
         $pwL = Get-PowerNow $DryPower -Dry:$Dry; Add-Event $launch "power" "$($pwL.source)|$($pwL.plan)" # the power at each launch (Codex on #9)
         Add-Event $launch "launched" "pid=$rootPid block=$($b.name) build=$(& $hash $exeOf)"
-        Start-Sleep -Milliseconds ([int]($b.warmupSec * 1000 * $TimeScale))
-        # the build must log its cards (C1 2026-12-24: an interval with a card open is invalid), so its own start line is required in the warm-up
-        if ($b.startLine) { if (LogAfter $launchMs $b.startLine) { Add-Event $launch "startline" $b.startLine } else { Add-Event $launch "missing" "start -> $($b.startLine)"; Void "the program did not write '$($b.startLine)' during the warm-up: this build does not log its cards, so an open card could not be seen" } }
+        $wu = Get-WarmupPlan $b.warmupSec $TimeScale -Dry:$Dry
+        Start-Sleep -Milliseconds $wu.sleepMs
+        # the build must log its cards (C1 2026-12-24: an interval with a card open is invalid), so its own start line is required in the warm-up. A live run
+        # checks once at the warm-up's end, as before; a dry run keeps looking up to the floor (the stand-in's cold start, C1 on #9), and a line that never
+        # comes is still a VOID there
+        $seen = if ($b.startLine) { LogAfter $launchMs $b.startLine } else { $null }
+        while ($b.startLine -and -not $seen -and $Dry -and (NowMs) -lt $launchMs + $wu.lookMs) { Start-Sleep -Milliseconds 100; $seen = LogAfter $launchMs $b.startLine }
+        if ($b.startLine) { if ($seen) { Add-Event $launch "startline" $b.startLine; Add-Event $launch "startline_at" "$($seen - $launchMs)" } else { Add-Event $launch "missing" "start -> $($b.startLine)"; Void "the program did not write '$($b.startLine)' during the warm-up: this build does not log its cards, so an open card could not be seen" } }
         foreach ($s in $b.steps) {
           Assert-Running $launch $job
           if ($s.kind -eq "cmd") { Send-Step $launch $s.cmd $s.expect ([int]$s.timeoutMs) }
