@@ -1,12 +1,12 @@
 # Texts for 0.12.0 (Paws on for everyone): drafts
 
-Status: **drafts** for ADR-0205 and ADR-0204. Written 2026-12-25 by Claude (C4, Voice and character). Nothing here is applied: C2 applies section 1 in `app/src/lib/ui.ts`; the coordinator places sections 2 to 4 when the release is prepared.
+Status: **drafts** for ADR-0205 and ADR-0204. Written 2026-12-25 by Claude (C4, Voice and character). Section 1 is applied by C2 in `32c01b1`; the coordinator places sections 2 to 4 when the release is prepared. Re-read on 2026-12-25 against C2's final commit `f16b820` and corrected.
 
-- Every statement in section 2 was checked against the code of `claude/t4-integration` at `34f49e9` (read only), not against the ADRs. Where the code is not built yet (the cap of 60 and 120, the shortcut off by default, the tray item removed), the statement says it must be checked again after C2's change.
+- Every statement in sections 2 and 3 was checked against the code of `claude/t4-integration` at `f16b820` (read only), not against the ADRs (first read at `34f49e9`).
 - **The Japanese has not been read by a native speaker.** Nor has the English.
 - No line makes a health claim, needs the person, or promises what is not built.
 
-## 1. In-app lines (sent to C2; key names, old and new)
+## 1. In-app lines (sent to C2; key names, old and new; applied in `32c01b1`)
 
 ### 1a. The daily cap, in the brain's cost text
 
@@ -45,31 +45,31 @@ The card was shown only with the experiment. Under ADR-0205 it shows for everyon
 
 ### 1d. Noted for C2, no new words
 
-- `trayShow` ("Show / Hide", "Hiện / Ẩn", 「表示 / 非表示」) leaves the menu (ADR-0205 point 4). Whether the key stays unused or is removed is C2's call.
+- `trayShow` ("Show / Hide", "Hiện / Ẩn", 「表示 / 非表示」) leaves the menu (ADR-0205 point 4). C2 kept the key: the menu still has it with `STREAKBOOM_DUO=0`.
 - Outside `ui.ts`, "60 chat turns" also appears in `docs/features.md` line 9, `spec/03-naive-pet-design.md` and `spec/14-adaptive-peak.md`. These are for the coordinator, not for C2's strings.
 
 ## 2. `docs/privacy.md`: the new bullet (draft)
 
 Insert after the bullet on chats and `memory.json`. Each sentence below says where in the code it was checked.
 
-> - **Paws, a second character, only when you invite it (from 0.12.0).** Paws is a small dog that comes into the chat box when you choose Invite Paws in from the tray menu or type call Paws. Without a key it says a few scripted lines, and nothing is sent. With a key, each pet's reply in a visit is its own request to the brain you chose, with the key you set for Peak (the app has no place to give Paws a separate key). Paws's request holds its character text, your local time and date (as for Peak), a short note on who is in the room, the name you asked to be called (if you set one), and the last lines Paws heard in this visit (at most 8: your messages to it or to both, its own lines, and Peak's lines said to it). It never holds the facts Peak noted about you, the days you asked Peak to keep, or anything Peak notices around it. Peak's request in a visit is as in a chat with Peak alone (with the noted facts if that switch is on), plus the same note on who is in the room and Peak's lines from Paws; the days you asked to keep are not sent during a visit. The talk of a visit (its last 40 lines) is kept in memory only and is gone when Streakboom closes. On your computer, `duo.json` records which pets are out, and `memory.json` records whether Peak has already introduced Paws (yes or no). The day's chat count is shared by Peak and Paws: 60, or 120 on a day Paws has joined. Paws reads nothing on your computer: it has no senses of its own.
+> - **Paws, a second character, only when you invite it (from 0.12.0).** Paws is a small dog that comes into the chat box when you choose Invite Paws in from the tray menu or type call Paws. Without a key it says a few scripted lines, and nothing is sent. With a key, each pet's reply in a visit is its own request to the brain you chose, with the key you set for Peak (the app has no place to give Paws a separate key). Paws's request holds its character text, your local time and date (as for Peak), a short note on who is in the room, the name you asked to be called (if you set one), and the last lines Paws heard in this visit (at most 8: your messages to it or to both, its own lines, and Peak's lines said to it). It never holds the facts Peak noted about you, the days you asked Peak to keep, or anything Peak notices around it. Peak's request in a visit is as in a chat with Peak alone (with the noted facts if that switch is on), plus the same note on who is in the room and Peak's lines from Paws; the days you asked to keep are not sent during a visit. The talk of a visit (its last 40 lines) is kept in memory only and is gone when Streakboom closes. On your computer, `duo.json` records which pets are out, and `memory.json` records whether Peak has already introduced Paws (yes or no). The day's chat count is shared by Peak and Paws: 60, or 120 on a day Paws has joined; for that, `pet.json` also keeps the date of the day Paws last joined. The duo's test notes (a log and a command file) belong to the test build only. Paws reads nothing on your computer: it has no senses of its own.
 
-Where each statement was checked (`claude/t4-integration` at `34f49e9`):
+Where each statement was checked (`claude/t4-integration` at `f16b820`):
 
 | Statement | Code |
 |---|---|
-| Separate requests, the same brain, Peak's key | `lib.rs` `brain_chat`, the `pet == "paws"` branch: `active(&state)` and `brain::load_key_for_paws`. That reads a Paws entry `<provider>-paws` first, but `brain_paws_store_key` is called from no page, so a person cannot store one. |
+| Separate requests, the same brain, Peak's key | `lib.rs` `brain_chat`, the `pet == "paws"` branch (around line 1359): `active(&state)` and `brain::load_key_for_paws`. That reads a Paws entry `<provider>-paws` first, but `brain_paws_store_key` is called from no page, so a person cannot store one. |
 | Paws: character, time, situation, history; no notes, no kept days | the same branch: `persona_paws` + `with_clock` + `with_situation` and `history`. `known`, `kept_days` and `remind` are not used there. |
-| The situation holds the pets' names, who is spoken to, the language and `callMe` | `lib/conversation.ts` `situation()` |
+| The situation holds the pets' names, who is spoken to, the language and `callMe` | `lib/conversation.ts` `situation()`. The pet profiles it reads (name, species, note) are fixed files in the app (`lib/pets.ts` `loadProfiles`), not the person's data. |
 | At most 8 lines heard | `lib/conversation.ts` `heard(room, pet, limit = 8)`, called by `Conversation` before each model call |
-| Peak in a visit: noted facts, no kept days | `routes/+page.svelte` around line 2711: `known: pet === "peak" ? knownFor(mem, lang)`. No `keptDays` is passed in the group call. |
+| Peak in a visit: noted facts, no kept days | `routes/+page.svelte` around line 2720: `known: pet === "peak" ? knownFor(mem, lang)`. No `keptDays` is passed in the group call. |
 | The room in memory, 40 turns | `lib/conversation.ts` `KEEP = 40`. I found no code that writes the room to a file. |
 | `duo.json`, `memory.pawsIntroduced` | `src-tauri/src/duo.rs` (the `duo.json` path); `lib/memory.ts` (`pawsIntroduced`) |
+| The cap: 60, 120 on the day Paws joined, the date in `pet.json` | `lib/state.ts` `chatCap`, `AI_CHAT_DAILY_CAP_PAWS = 120`, the new field `ai.pawsDay` (saved with the rest of `pet.json`) |
+| Test notes in the test build only | `src-tauri/src/duo.rs` `test_build`; ADR-0205 point 5. Proven by tests; **not seen in a build with a release identifier (V-255)**, so the bullet says "belong to", not that it was seen. |
 | Without a key: scripted lines | `ui.ts` `pawsHello`, `pawsOffline`, `pawsHi` (lines without a brain, issues 15 and 17) |
 
-**To check again after C2's change:**
-- the cap of 60 and 120 (the code still has one cap of 120, `+page.svelte` around line 2506);
-- that the duo's log and command file stay off in a release build (ADR-0205 point 5, V-255). If they are not, the privacy page must name them.
+**Changed on the re-read at `f16b820`:** the cap is built, so the bullet now names the date it keeps in `pet.json`, and the sentence on the test notes is added. Everything else held.
 
 **One thing for Vinh to read himself:** "the name you asked to be called" goes to Paws too. It is the same name Peak already sends, but Paws is a second character receiving it.
 
@@ -86,7 +86,9 @@ Where each statement was checked (`claude/t4-integration` at `34f49e9`):
 - Not checked yet: Paws with real replies from a model (the tests used canned replies), any computer but one laptop, long sessions, and battery use. The Japanese is not read by a native speaker.
 ```
 
-- The first line describes only what ADR-0200 and ADR-0205 built; the typed send-home phrases are in `SEND_HOME_WORDINGS` at `34f49e9`. Nothing is promised beyond.
+- The first line describes only what ADR-0200 and ADR-0205 built; the typed send-home phrases are in `SEND_HOME_WORDINGS` at `f16b820`. Peak's optional line after Paws leaves (the invite copy's section 6) is not in 0.12.0, and the entry does not mention it.
+- The tray line was checked at `f16b820`: the menu with Paws is Paws's item, Settings, Quiet mode and Quit (`lib.rs` `build_tray`); a click on the icon goes to `duo::tray_single`, which routes the press (`press.rs` `route`, `duo.rs` `visit_open`): with the box closed and Paws out it shows or hides Peak; with the box open, with or without Paws, it shows or hides the box. Its code comment still cites ADR-0160 ("a click opens the chat"); the code itself no longer does that.
+- The shortcut card shows on Settings, General whenever the duo is on (`settings/+page.svelte`, `duoOn && keys`). Nothing is promised beyond.
 - No line says what changed for visits (the fade, the box): no Stable user has had a visit before.
 - The memory line follows ADR-0204 point 2 and its sources. "About a minute" is ADR-0204's "at least 60 s after the last close, box destroyed (ADR-0203)".
 - **For Vinh to read himself:** the "Not checked yet" line. Shipping straight to Stable with these unchecked is his choice, and the line says so openly.
@@ -103,5 +105,6 @@ The README status line (line 89) and the tray wording are the coordinator's at r
 ## Not verified
 
 - No text here has been seen in the app, the Settings card, the tray or the release page.
-- The privacy draft follows the code at `34f49e9`. C2 is still changing the cap, the shortcut and the tray, so those points must be read again on the build that ships.
+- The privacy draft follows the code at `f16b820`. If a later commit changes what is sent or saved, it must be read again.
+- V-255: that the test notes stay off in a release build is shown by tests only, not seen.
 - No native speaker has read the Japanese or the English.
