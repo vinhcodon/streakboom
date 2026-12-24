@@ -185,6 +185,24 @@ function CmdConsumed { $f = Join-Path $Data "duo-cmd.txt"; $end = (Get-Date).Add
 function Lines { @(Get-Content (Join-Path $Data "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { if ($_ -match '^(\d{13}) (.*)$') { $ms = [long]$matches[1]; if ($ms -ge $runStart) { [pscustomobject]@{ ms = $ms; t = $matches[2] } } } }) }
 function LinesAfter([long]$after, [string]$pattern) { @(Lines | Where-Object { $_.ms -ge $after -and $_.t -match $pattern }) }
 function WaitLine([long]$after, [string]$pattern, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { $l = @(LinesAfter $after $pattern) | Select-Object -First 1; if ($l) { return $l }; Start-Sleep -Milliseconds 100 }; $null }
+# Codex on #29 (row 29): the outcome of the line of Paws with Peak hidden from outside. $samples: {ms, visible, fixed} in time order, fixed = the repair line was
+# already written when the window was read. $lines: the program's lines since the hide, in the log's order. The repair line shows intent only; the window is read.
+function Judge-Body($samples, $lines) {
+  $lines = @($lines); $handled = 0; while ($handled -lt $lines.Count -and $lines[$handled].t -cne "box shows: no bubble for paws") { $handled++ }
+  if ($handled -ge $lines.Count) { return @{ verdict = "void"; why = "the line of Paws never reached the box route (no marker)" } }
+  if (@($samples | Where-Object { $_.visible -and -not $_.fixed }).Count) { return @{ verdict = "fail"; why = "Peak was visible with no repair of the program begun" } }
+  $repair = 0; while ($repair -lt $lines.Count -and $lines[$repair].t -cne "sync_fix peak state_out=true") { $repair++ }
+  if ($repair -lt $handled) { return @{ verdict = "void"; why = "the program's repair came before the line of Paws was handled" } }
+  if (-not @($samples | Where-Object { -not $_.visible -and -not $_.fixed -and $_.ms -ge $lines[$handled].ms }).Count) { return @{ verdict = "void"; why = "Peak was not read hidden between the line's arrival and the repair: the order cannot be told" } }
+  @{ verdict = "pass"; why = "" }
+}
+function Body-Timeline([long]$hid, $samples, $lines) {
+  $events = @(); $last = $null
+  foreach ($s in @($samples)) { if ($s.visible -ne $last) { $events += ,@($s.ms, $(if ($s.visible) { "read visible" } else { "read hidden" })); $last = $s.visible } }
+  foreach ($l in @($lines)) { if ($l.t -ceq "box shows: no bubble for paws" -or $l.t -like "sync_fix peak *") { $events += ,@($l.ms, $l.t) } }
+  $events += ,@($(if (@($samples).Count) { @($samples)[-1].ms } else { $hid }), "last read ($(@($samples).Count) reads)")
+  ($events | Sort-Object { $_[0] } | ForEach-Object { "+$($_[0] - $hid) $($_[1])" }) -join "; "
+}
 function Route([long]$after, [string]$press) { $l = WaitLine $after ("^press " + [regex]::Escape($press) + ": .* -> (.*)$") 5000; if ($l -and $l.t -match '-> (.*)$') { $matches[1] } else { "" } }
 
 # ---------------------------------------------------------------- windows (titles compared, never written)
@@ -804,23 +822,22 @@ try {
     $t = NowMs
     [void][T3S]::ShowWindow($p, 0) # hidden from outside: only the program under test's own window
     try {
-      # the line at once: the program puts a window hidden from outside back by its own check of ADR-0158 ("sync_fix peak"), from about 0.9 s after the hide
-      [void](Cmd "say:paws:a line while peak is hidden")
-      $revealed = $false; $until = (Get-Date).AddSeconds(3)
+      # the line at once: the program puts a window hidden from outside back by its own check of ADR-0158 ("sync_fix peak"), from about 0.9 s after the hide.
+      # One timeline from the hide through that repair: the window read first, then the log, so that "no repair line yet" holds for the reading
+      CmdNoWait "say:paws:a line while peak is hidden"
+      $samples = New-Object System.Collections.ArrayList
+      $until = (Get-Date).AddSeconds(6) # the repair's check runs every 3 s and waits 0.9 s
       while ((Get-Date) -lt $until) {
-        $visible = Shown $PEAK
-        $fixed = [bool](@(LinesAfter $t '^sync_fix peak ').Count) # read after the window: no such line yet means the program had not begun its repair
-        if ($visible -and -not $fixed) { $revealed = $true; break }
-        if ($fixed) { break }
-        Start-Sleep -Milliseconds 50
+        $at = NowMs; $visible = [bool](Shown $PEAK); $since = @(LinesAfter $t '.')
+        [void]$samples.Add([pscustomobject]@{ ms = $at; visible = $visible; fixed = [bool](@($since | Where-Object { $_.t -ceq "sync_fix peak state_out=true" }).Count) })
+        if ($visible -and @($since | Where-Object { $_.t -ceq "box shows: no bubble for paws" }).Count) { break }
+        Start-Sleep -Milliseconds 40
       }
-      [void](WaitLine $t '^box shows: no bubble for paws$' 3000)
-      $since = @(LinesAfter $t '.')
-      $handled = 0; while ($handled -lt $since.Count -and $since[$handled].t -ne "box shows: no bubble for paws") { $handled++ }
-      $repair = 0; while ($repair -lt $since.Count -and $since[$repair].t -notmatch '^sync_fix peak ') { $repair++ }
-      if ($handled -ge $since.Count -or $handled -gt $repair) { VoidErr "body: the line of Paws was not handled while Peak was hidden" }
-      Check (-not $revealed) "body: Peak is not revealed for Paws"
-      Start-Sleep -Seconds 1
+      if (-not (CmdConsumed)) { VoidErr "body: the program did not read the line of Paws" }
+      $j = Judge-Body @($samples) @(LinesAfter $t '.')
+      Note "INFO" ("body timeline (ms after the hide): " + (Body-Timeline $t @($samples) @(LinesAfter $t '.')))
+      if ($j.verdict -eq "void") { VoidErr "body: $($j.why)" }
+      Check ($j.verdict -eq "pass") "body: Peak is not revealed for Paws$(if ($j.why) { ': ' + $j.why })"
       Check ((Shown $BOX) -and @(LinesAfter $t 'visit ended').Count -eq 0) "body: the visit stays with Peak hidden from outside"
     } finally { [void][T3S]::ShowWindow($p, 8) }
     [void](Cmd "unpinbox")

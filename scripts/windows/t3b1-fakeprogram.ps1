@@ -107,7 +107,7 @@ function Handle([string]$c) {
     $repair = { Log "sync_fix peak state_out=true"; $peak.Hide(); $peak.Show() }
     if ($Fault -eq "bodyearly") { & $repair }
     if ($Fault -eq "bodyreveal") { $peak.Hide(); $peak.Show() }
-    Log "box shows: no bubble for paws"
+    if ($Fault -ne "bodynoline") { Log "box shows: no bubble for paws" }
     if ($Fault -ne "bodyearly" -and $Fault -ne "bodyreveal") { Later 1000 $repair }
   }
   elseif ($c -like "say:paws:*") { Log "box shows: no bubble for paws" }
