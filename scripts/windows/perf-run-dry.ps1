@@ -48,11 +48,20 @@ Check (@($ev | Where-Object { $_.kind -eq "received" -and $_.cmd -like "type:*" 
 Check (@($ev | Where-Object { $_.kind -in @("timeout", "missing", "void") }).Count -eq 0) "pass: no timeout, no missing line, no VOID"
 $tr = if (Test-Path (Join-Path $f.root "trend.csv")) { Import-Csv (Join-Path $f.root "trend.csv") } else { @() }
 Check ([bool]($tr | Where-Object { $_.phase -eq "b2/6c_repeat_after_close" -and [int]$_.intervals -eq 5 })) "pass: trend.csv has the five repeated visits"
+# where the memory sits (C1 on #9): every sample has a kind and a parent pid; the stand-in's root is main and its own children are other (no WebView2
+# process, so no command line is read in a dry run); the kinds add up to the tree's total in every interval; destroy.csv names what ended in the gap
+$ks = @(Import-Csv (Join-Path $f.root "samples.csv"))
+$kOk = @("main", "browser", "renderer", "gpu", "utility", "crashpad", "other", "unknown")
+Check ($ks.Count -gt 0 -and @($ks | Where-Object { $_.kind -notin $kOk -or $_.ppid -notmatch '^\d+$' }).Count -eq 0 -and @($ks | Where-Object { $_.kind -eq "main" }).Count -gt 0) "pass: every sample has a kind and a parent pid ($((($ks | Group-Object kind | ForEach-Object { $_.Name + ':' + $_.Count }) -join ', ')))"
+$ki = @(Import-Csv (Join-Path $f.root "intervals.csv") | Where-Object { $_.valid -eq "true" })
+$kBad = @($ki | Where-Object { $iv = $_; [math]::Abs((($kOk | ForEach-Object { [double]$iv."private_mb_$_" }) | Measure-Object -Sum).Sum - [double]$iv.private_mb_mean) -gt 0.5 })
+Check ($ki.Count -gt 0 -and $kBad.Count -eq 0) "pass: in every valid interval the kinds add up to the tree's private MB ($($kBad.Count) off)"
 # ADR-0203: destroy.csv says per launch whether the stand-in's destroy line fell in the 5a to 5b gap, and 5b is called after-destroy exactly when it did
 # (whichever stand-in runs: with no destroy, or one at another delay, the rows must still agree)
 $dc = if (Test-Path (Join-Path $f.root "destroy.csv")) { @(Import-Csv (Join-Path $f.root "destroy.csv")) } else { @() }
 $d5b = @($ph | Where-Object { $_.phase -eq "b2/5b_after_destroy" })
 $want5b = if ($dc.Count -eq 1 -and $dc[0].in_gap -eq "1") { "yes" } else { "no" }
+Check ($dc.Count -eq 1 -and $dc[0].PSObject.Properties.Name -contains "box_renderer" -and $dc[0].box_renderer -ne "") "pass: destroy.csv says what ended in the gap and whether the box's renderer is identified ($($dc[0].box_renderer))"
 Check ($dc.Count -eq 1 -and $d5b.Count -eq 1 -and $d5b[0].after_destroy -eq $want5b) "pass: destroy.csv has the T5 launch and 5b's after_destroy agrees with it (in_gap $($dc[0].in_gap), 5b $($d5b[0].after_destroy); $($dc[0].note))"
 $d5b = @($ph | Where-Object { $_.phase -eq "b2/5b_after_destroy" })
 if ($TimeScale -eq 1) {

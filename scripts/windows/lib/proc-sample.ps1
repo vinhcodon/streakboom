@@ -80,6 +80,35 @@ function Get-PerfJobAccounting([IntPtr]$Job) {
   [pscustomobject]@{ CpuS = ($a.TotalUserTime + $a.TotalKernelTime) / 1e7; Total = $a.TotalProcesses; Active = $a.ActiveProcesses; Exited = $a.TotalProcesses - $a.ActiveProcesses }
 }
 
+# The kind of a process of the measured tree (C1 on #9, for T5 segment 1: where the memory sits): main (the root), browser, renderer, gpu, utility,
+# crashpad or other (WebView2's processes by the value of --type), other (anything else in the tree), unknown (the command line could not be read,
+# or the process ended first). Only the mapped value is kept: the command line is read into a local variable, never stored, logged or put in an
+# error text, and only for msedgewebview2 processes that are members of the measured tree. Read once per process (pid and creation time), cached.
+function ConvertTo-ProcKind([string]$Name, $CommandLine, [bool]$IsRoot) {
+  if ($IsRoot) { return "main" }
+  if ($Name -notmatch '^msedgewebview2') { return "other" }
+  if ($null -eq $CommandLine -or "$CommandLine" -eq "") { return "unknown" }
+  $m = [regex]::Match("$CommandLine", '(?:^|\s)--type=("?)([A-Za-z-]+)\1')
+  if (-not $m.Success) { return "browser" }
+  switch ($m.Groups[2].Value) { "renderer" { "renderer" } "gpu-process" { "gpu" } "utility" { "utility" } "crashpad-handler" { "crashpad" } default { "other" } }
+}
+$script:ProcKind = @{}
+function Get-ProcKind($p, [string]$Key, [bool]$IsRoot) {
+  if ($script:ProcKind.ContainsKey($Key)) { return $script:ProcKind[$Key] }
+  $kind = "unknown"
+  if ($IsRoot -or $p.Name -notmatch '^msedgewebview2') { $kind = ConvertTo-ProcKind $p.Name $null $IsRoot }
+  else {
+    try {
+      $q = Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$p.ProcessId)" -Property CommandLine, CreationDate -ErrorAction Stop
+      # the same process (a reused pid is another one): else unknown
+      if ($q -and $q.CreationDate.ToUniversalTime().Ticks -eq $p.CreationDate.ToUniversalTime().Ticks) { $kind = ConvertTo-ProcKind $p.Name $q.CommandLine $false }
+    } catch { $kind = "unknown" } # no text of the error is kept: it could carry the command line
+    $q = $null
+  }
+  $script:ProcKind[$Key] = $kind
+  $kind
+}
+
 # One sample of the tree. $Members is a HashSet[string] of "pid@creation" keys, kept by the caller across samples (sticky membership).
 # A process joins when it is the root, a child of a member, or (with a job) in the job. Returns one row per member alive now.
 function Get-TreeSample {
@@ -106,6 +135,7 @@ function Get-TreeSample {
       pid = [int]$p.ProcessId; start = $p.CreationDate.ToUniversalTime().Ticks; name = $p.Name
       cpu_s = ([double]$p.KernelModeTime + [double]$p.UserModeTime) / 1e7
       private_b = [int64]$p.PrivatePageCount; ws_b = [int64]$p.WorkingSetSize; in_job = $inJob
+      kind = (Get-ProcKind $p $k ($p.ProcessId -eq $RootPid)); ppid = [int]$p.ParentProcessId
     }
   }
 }

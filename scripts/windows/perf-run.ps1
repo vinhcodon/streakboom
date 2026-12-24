@@ -16,6 +16,7 @@
 # Power (C1 on #9): a run starts on AC only, unless -AllowBattery says battery is measured; every sample records the source and the plan, and the summary
 # invalidates an interval with a change inside it and never pools intervals of different power in one phase row.
 # Reads only process counters of the program's own tree, the machine's total busy time and the program's own log. No window title, no content, no click, no key.
+# Of each msedgewebview2 process of that tree it reads the command line once, to keep only the kind (--type mapped to a fixed set); the text itself is never kept.
 #
 # -Dry: offline, the same control flow on t3b1-fakeprogram.ps1 (a PowerShell stand-in that reads the same command file and writes the same log lines) in a
 # scratch -Data folder with a scratch -LockFile; -TimeScale shortens the waits (dry only). What stays live-only: the real build in the job (and whether its
@@ -107,7 +108,7 @@ public static class PerfSys {
 function NowMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 function Void([string]$why) { throw "VOID: $why" }
 $samplesCsv = Join-Path $Root "samples.csv"; $eventsCsv = Join-Path $Root "events.csv"
-"launch,phase,interval,sample,t_ms,pid,start,name,cpu_s,private_b,ws_b,job_cpu_s,in_job,sys_busy_s,power,plan" | Set-Content -Encoding ascii $samplesCsv
+"launch,phase,interval,sample,t_ms,pid,start,name,cpu_s,private_b,ws_b,job_cpu_s,in_job,sys_busy_s,power,plan,kind,ppid" | Set-Content -Encoding ascii $samplesCsv
 "launch,kind,cmd,t_ms" | Set-Content -Encoding ascii $eventsCsv
 function Add-Event($launch, $kind, $cmd) { $c = '"' + ($cmd -replace '"', '""') + '"'; "$launch,$kind,$c,$(NowMs)" | Add-Content -Encoding utf8 $eventsCsv }
 [ordered]@{ segment = $pl.segment; blocks = @($pl.blocks | ForEach-Object { [ordered]@{ file = $_.file; name = $_.name; launches = $_.launches; env = $_.env } }); exe = $Exe; baselineExe = $BaselineExe
@@ -161,7 +162,7 @@ function Sample-Interval($launch, $phase, $label, [double]$sec, $rootPid, $membe
     $due = $t0.AddSeconds($i * $sec / ($n - 1))
     while ((Get-Date) -lt $due) { Start-Sleep -Milliseconds 20 }
     $t = NowMs; $acc = Get-PerfJobAccounting $job; $busy = [PerfSys]::BusyS(); $pw = Get-PowerNow $DryPower -Dry:$Dry # the power with every sample (C1 on #9)
-    $lines = foreach ($r in (Get-TreeSample -RootPid $rootPid -Members $members -Job $job)) { "$launch,$phase,$label,$i,$t,$($r.pid),$($r.start),$($r.name),$($r.cpu_s),$($r.private_b),$($r.ws_b),$($acc.CpuS),$($r.in_job),$busy,$($pw.source),$($pw.plan)" }
+    $lines = foreach ($r in (Get-TreeSample -RootPid $rootPid -Members $members -Job $job)) { "$launch,$phase,$label,$i,$t,$($r.pid),$($r.start),$($r.name),$($r.cpu_s),$($r.private_b),$($r.ws_b),$($acc.CpuS),$($r.in_job),$busy,$($pw.source),$($pw.plan),$($r.kind),$($r.ppid)" }
     $lines | Add-Content -Encoding ascii $samplesCsv
     $el = ((Get-Date) - $t0).TotalSeconds
     if ($queue.Count -and $el -ge $nextSend -and $i -lt $n - 1) { Send-Step $launch $queue.Dequeue(); $issued++; $nextSend = $el + $gapSec } # a scripted talk sends inside the interval

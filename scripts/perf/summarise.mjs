@@ -62,7 +62,7 @@ export function groupIntervals(rows) {
     const iv = byInterval.get(key);
     if (!iv.samples.has(r.sample)) iv.samples.set(r.sample, { t: num(r.t_ms), jobCpu: num(r.job_cpu_s), sysBusy: num(r.sys_busy_s), power: r.power ?? "", plan: r.plan ?? "", procs: new Map() });
     const smp = iv.samples.get(r.sample);
-    smp.procs.set(`${r.pid}@${r.start}`, { pid: r.pid, name: r.name, cpu: num(r.cpu_s), priv: num(r.private_b), ws: num(r.ws_b), inJob: r.in_job });
+    smp.procs.set(`${r.pid}@${r.start}`, { pid: r.pid, name: r.name, cpu: num(r.cpu_s), priv: num(r.private_b), ws: num(r.ws_b), inJob: r.in_job, kind: r.kind });
   }
   return [...byInterval.values()].map((iv) => ({ ...iv, samples: [...iv.samples.values()].sort((a, b) => a.t - b.t) }));
 }
@@ -132,10 +132,31 @@ export function summariseInterval(iv, { cores = 1, periodS = 1 } = {}) {
   const wsMb = s.map((x) => sum([...x.procs.values()].map((p) => p.ws)) / 1048576);
   out.private_mb_mean = round(mean(privMb), 1); out.private_mb_min = round(Math.min(...privMb), 1); out.private_mb_max = round(Math.max(...privMb), 1);
   out.ws_mb_mean = round(mean(wsMb), 1); out.ws_mb_min = round(Math.min(...wsMb), 1); out.ws_mb_max = round(Math.max(...wsMb), 1);
+  Object.assign(out, kindMemory(s));
   const negative = stable < -1e-9 || lastSeen < -1e-9;
   const powerChanged = out.power === "mixed" || out.power_plan === "mixed";
   out.valid = !negative && !powerChanged;
   out.note = negative ? "negative CPU delta: a counter went backwards; interval rejected" : powerChanged ? "the power source or plan changed inside the interval; interval rejected" : out.churn ? "churn: the stable figure is not given" : "";
+  return out;
+}
+
+/**
+ * Where the memory sits (C1 on #9): the private MB of each kind of process (main, browser, renderer, gpu, utility, crashpad, other, unknown; from the
+ * sampler's `kind`), each the mean over the interval's samples of that kind's sum, so the kinds add up to private_mb_mean. A process with no kind in a
+ * sample that has the column is unknown, never another kind. Plus the renderers seen (renderers) and the largest renderer's own mean (renderer_max_mb).
+ * Samples written before the column existed give empty figures.
+ */
+export const KINDS = ["main", "browser", "renderer", "gpu", "utility", "crashpad", "other", "unknown"];
+function kindMemory(s) {
+  const out = {};
+  const hasKind = s.some((x) => [...x.procs.values()].some((p) => p.kind !== undefined));
+  if (!hasKind) { for (const k of KINDS) out[`private_mb_${k}`] = ""; out.renderers = ""; out.renderer_max_mb = ""; return out; }
+  const kindOf = (p) => (KINDS.includes(p.kind) ? p.kind : "unknown");
+  for (const k of KINDS) out[`private_mb_${k}`] = round(mean(s.map((x) => sum([...x.procs.values()].filter((p) => kindOf(p) === k).map((p) => p.priv)) / 1048576)), 1);
+  const per = new Map();
+  for (const x of s) for (const [key, p] of x.procs) if (kindOf(p) === "renderer") { if (!per.has(key)) per.set(key, []); per.get(key).push(p.priv / 1048576); }
+  out.renderers = per.size;
+  out.renderer_max_mb = per.size ? round(Math.max(...[...per.values()].map(mean)), 1) : "";
   return out;
 }
 
@@ -164,7 +185,7 @@ export function summarisePhases(intervals) {
     row.calls_total = counted.length ? sum(counted.map((x) => x.calls_total)) : "";
     // coverage of the valid intervals: the denominators of the job figures (each figure's own _n says how many intervals it rests on)
     for (const c of ["complete", "partial", "unknown", "none"]) row[`job_${c}`] = ok.filter((x) => x.job_coverage === c).length;
-    for (const key of ["cpu_stable_pct", "cpu_lastseen_pct", "cpu_job_pct", "cpu_job_incomplete_pct", "private_mb_mean", "ws_mb_mean", "machine_other_pct", "machine_other_incomplete_pct"]) {
+    for (const key of ["cpu_stable_pct", "cpu_lastseen_pct", "cpu_job_pct", "cpu_job_incomplete_pct", "private_mb_mean", "ws_mb_mean", "machine_other_pct", "machine_other_incomplete_pct", ...KINDS.map((k) => `private_mb_${k}`), "renderer_max_mb"]) {
       const st = stat(key);
       row[`${key}_n`] = st.n; row[`${key}_median`] = st.median; row[`${key}_min`] = st.min; row[`${key}_max`] = st.max;
     }
@@ -256,7 +277,7 @@ export function launchTotals(intervals, events, logLines) {
  * two apart. Other intervals are left as they are.
  */
 export const DESTROY_LINE = "box destroyed after 45 s hidden";
-export function markDestroy(intervals, logLines) {
+export function markDestroy(intervals, logLines, sampleRows = []) {
   const log = parseLog(logLines);
   const rows = [];
   const flag = new Map(); // launch -> "yes" | "no"
@@ -270,7 +291,19 @@ export function markDestroy(intervals, logLines) {
     const built = d ? log.find((l) => l.text.startsWith("box built") && l.t > d.t) : undefined;
     const inGap = Boolean(d) && d.t >= from && d.t < to;
     flag.set(launch, inGap ? "yes" : "no");
+    // the processes that ended in the gap: seen at the last 5a sample, absent from the first 5b sample (C1 on #9). One renderer among them is the box's;
+    // more than one: all are named and the box's is not identified (never chosen by size)
+    const at = (t) => sampleRows.filter((r) => r.launch === launch && num(r.t_ms) === t);
+    const before = at(from), after = new Set(at(to).map((r) => `${r.pid}@${r.start}`));
+    const ended = before.filter((r) => !after.has(`${r.pid}@${r.start}`));
+    const endedR = ended.filter((r) => r.kind === "renderer");
+    const mb = (r) => round(num(r.private_b) / 1048576, 1);
+    const list = (a) => a.map((r) => `${r.pid}:${r.kind || "unknown"}:${mb(r)}`).join(";");
+    const box = !sampleRows.length ? {} : endedR.length === 1
+      ? { box_renderer_pid: endedR[0].pid, box_renderer_mb: mb(endedR[0]), box_renderer: "identified" }
+      : { box_renderer_pid: "", box_renderer_mb: "", box_renderer: endedR.length ? "not identified: more than one renderer ended" : "no renderer ended in the gap" };
     rows.push({ launch, gap_from_ms: from, gap_to_ms: to, destroyed_ms: d ? d.t : "", in_gap: inGap ? 1 : 0, built_ms: built ? built.t : "",
+      ...(sampleRows.length ? { ended_in_gap: list(ended), ...box } : {}),
       note: !d ? "no destroy line: 5b is not after a destroy" : inGap ? "" : d.t < from ? "the destroy came before the gap (inside 5a): 5b is not called after-destroy" : "the destroy came after the gap (inside 5b): 5b is not called after-destroy" });
   }
   return { intervals: intervals.map((iv) => String(iv.phase).endsWith("/5b_after_destroy") && flag.has(iv.launch) ? { ...iv, after_destroy: flag.get(iv.launch) } : iv), rows };
@@ -356,7 +389,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (existsSync(join(dir, "events.csv"))) intervals = markTalk(intervals, parseCsv(read("events.csv")));
   if (existsSync(join(dir, "duo-log.txt"))) intervals = markReplies(intervals, read("duo-log.txt").split("\n"));
   let destroyRows = null;
-  if (existsSync(join(dir, "duo-log.txt"))) { const m = markDestroy(intervals, read("duo-log.txt").split("\n")); intervals = m.intervals; destroyRows = m.rows; }
+  if (existsSync(join(dir, "duo-log.txt"))) { const m = markDestroy(intervals, read("duo-log.txt").split("\n"), parseCsv(read("samples.csv"))); intervals = m.intervals; destroyRows = m.rows; }
   writeFileSync(join(dir, "intervals.csv"), toCsv(intervals));
   writeFileSync(join(dir, "phases.csv"), toCsv(summarisePhases(intervals)));
   writeFileSync(join(dir, "phases-no-remark.csv"), toCsv(summarisePhases(intervals.filter((x) => !x.remark)))); // the same, without the intervals with a remark

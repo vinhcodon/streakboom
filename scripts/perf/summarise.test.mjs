@@ -1,11 +1,11 @@
 // node --test "scripts/perf/*.test.mjs"   (CI runs it). Made-up samples only; see summarise.mjs for the method.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardSpans, groupIntervals, latency, launchTotals, markCards, markDestroy, markRemarks, markReplies, markTalk, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
+import { KINDS, cardSpans, groupIntervals, latency, launchTotals, markCards, markDestroy, markRemarks, markReplies, markTalk, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
 
 const MB = 1048576;
 /** Builds raw rows: procs is { "pid@start": [cpu_s at each sample] } (null where the process is absent). */
-function rows({ launch = "1", phase = "p", interval = "1", t0 = 0, periodMs = 1000, procs, job = null, inJob = {}, power = null }) {
+function rows({ launch = "1", phase = "p", interval = "1", t0 = 0, periodMs = 1000, procs, job = null, inJob = {}, power = null, kinds = null, priv = {} }) {
   const out = [];
   const n = Math.max(...Object.values(procs).map((a) => a.length));
   for (let i = 0; i < n; i++) {
@@ -13,8 +13,8 @@ function rows({ launch = "1", phase = "p", interval = "1", t0 = 0, periodMs = 10
       if (cpus[i] === null || cpus[i] === undefined) continue;
       const [pid, start] = key.split("@");
       out.push({ launch, phase, interval, sample: String(i), t_ms: String(t0 + i * periodMs), pid, start, name: "x", cpu_s: String(cpus[i]),
-        private_b: String(10 * MB), ws_b: String(20 * MB), job_cpu_s: job ? String(job[i]) : "", in_job: inJob[key] ?? (job ? "1" : ""),
-        ...(power ? { power: power[i][0], plan: power[i][1] } : {}) });
+        private_b: String((priv[key] ?? 10) * MB), ws_b: String(20 * MB), job_cpu_s: job ? String(job[i]) : "", in_job: inJob[key] ?? (job ? "1" : ""),
+        ...(power ? { power: power[i][0], plan: power[i][1] } : {}), ...(kinds ? { kind: kinds[key] ?? "" } : {}) });
     }
   }
   return out;
@@ -300,4 +300,39 @@ test("ADR-0203: 5b is called after the destroy only when the build's destroy lin
   assert.equal(m.intervals.find((x) => x.phase.startsWith("b1")).after_destroy, undefined, "other phases are left as they are");
   const ph = summarisePhases(m.intervals).filter((r) => r.phase.endsWith("5b_after_destroy"));
   assert.deepEqual(ph.map((r) => [r.after_destroy, r.launches, r.intervals]), [["yes", 1, 2], ["no", 3, 3]]);
+});
+
+test("memory per kind of process: the kinds plus unknown add up to the tree's total; an unread or missing kind is unknown, never another (C1 on #9)", () => {
+  const procs = { "1@1": [0, 1, 2], "2@2": [0, 1, 2], "3@3": [0, 1, 2], "4@4": [0, 1, null], "5@5": [0, 1, 2], "6@6": [0, 1, 2] };
+  const kinds = { "1@1": "main", "2@2": "browser", "3@3": "renderer", "4@4": "renderer", "5@5": "unknown", "6@6": "" };
+  const priv = { "1@1": 20, "2@2": 30, "3@3": 100, "4@4": 40, "5@5": 7, "6@6": 3 };
+  const iv = summariseInterval(groupIntervals(rows({ procs, kinds, priv }))[0]);
+  const parts = KINDS.map((k) => iv[`private_mb_${k}`]);
+  assert.ok(Math.abs(parts.reduce((a, b) => a + b, 0) - iv.private_mb_mean) < 0.05 * KINDS.length, `${parts.join("+")} = ${iv.private_mb_mean}`);
+  assert.deepEqual([iv.private_mb_main, iv.private_mb_browser, iv.private_mb_unknown, iv.private_mb_gpu], [20, 30, 10, 0], "the empty kind and 'unknown' both count as unknown");
+  assert.equal(iv.private_mb_renderer, round1((140 + 140 + 100) / 3), "renderer: the mean over samples of the renderers' sum (one ended before the last sample)");
+  assert.deepEqual([iv.renderers, iv.renderer_max_mb], [2, 100]);
+  const old = summariseInterval(groupIntervals(rows({ procs: { "1@1": [0, 1] } }))[0]);
+  assert.deepEqual([old.private_mb_main, old.renderers, old.renderer_max_mb], ["", "", ""], "samples written before the column give empty figures");
+  const ph = summarisePhases([iv, { ...iv, interval: "2" }])[0];
+  assert.deepEqual([ph.private_mb_renderer_n, ph.private_mb_renderer_median, ph.renderer_max_mb_median], [2, iv.private_mb_renderer, 100]);
+});
+function round1(v) { return Math.round(v * 10) / 10; }
+
+test("destroy.csv names the processes that ended in the gap and the box's renderer only when exactly one renderer ended (no guess by size)", () => {
+  const iv = (launch, phase, interval, t0, t1) => ({ launch, phase, interval, t0_ms: t0, t1_ms: t1, valid: true });
+  const ivs = [iv("L", "b2/5a_closed_kept", "1", 5000, 36000), iv("L", "b2/5b_after_destroy", "1", 57000, 88000)];
+  const r = (pid, kind, t, mb) => ({ launch: "L", t_ms: String(t), pid: String(pid), start: String(pid * 7), kind, private_b: String(mb * 1048576) });
+  const log = ["45000 box destroyed after 45 s hidden"];
+  const one = [r(1, "main", 36000, 20), r(2, "renderer", 36000, 90), r(3, "renderer", 36000, 32.6), r(4, "gpu", 36000, 15),
+    r(1, "main", 57000, 20), r(2, "renderer", 57000, 80), r(4, "gpu", 57000, 15)];
+  const a = markDestroy(ivs, log, one).rows[0];
+  assert.deepEqual([a.box_renderer, a.box_renderer_pid, a.box_renderer_mb, a.ended_in_gap], ["identified", "3", 32.6, "3:renderer:32.6"]);
+  const two = [...one.filter((x) => !(x.pid === "2" && x.t_ms === "57000")), r(5, "utility", 36000, 4)];
+  const b = markDestroy(ivs, log, two).rows[0];
+  assert.deepEqual([b.box_renderer, b.box_renderer_pid, b.box_renderer_mb], ["not identified: more than one renderer ended", "", ""]);
+  assert.equal(b.ended_in_gap, "2:renderer:90;3:renderer:32.6;5:utility:4", "all are named, the larger is not chosen");
+  const none = markDestroy(ivs, log, one.filter((x) => x.pid !== "3")).rows[0];
+  assert.equal(none.box_renderer, "no renderer ended in the gap");
+  assert.equal(markDestroy(ivs, log).rows[0].box_renderer, undefined, "without samples the columns are left out");
 });
