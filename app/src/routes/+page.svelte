@@ -4138,7 +4138,7 @@
       cleanups.push(await win.listen<{ page: string; win: number; draft: string; applied: string[] }>("chatbox-ready", (e) => {
         const arrived = boxMirror.arrive(e.payload.page, e.payload.win);
         if (arrived === "stale") return; // a page of an older window (ADR-0203)
-        if (arrived === "reload") { boxLost("reloaded"); void invoke("chatbox_lost").catch(() => {}); return; }
+        if (arrived === "reload") { boxLost("reloaded"); void invoke("chatbox_lost", { w: e.payload.win }).catch(() => {}); return; }
         boxMirror.draft(e.payload.page, e.payload.draft, e.payload.applied);
         pushBox(true);
         restorer.retry(); // a return not acknowledged yet goes again, with its id
@@ -4154,10 +4154,13 @@
       // ADR-0203: a closed box destroyed by the program is not a loss; before the destroy the page is asked, and says yes only for an empty and idle box
       cleanups.push(await win.listen<{ win: number }>("chatbox-retired", (e) => boxMirror.retired(e.payload.win)));
       cleanups.push(await win.listen<{ ask: number; win: number }>("chatbox-idle-ask", (e) => {
-        const ok = answerIdle(boxMirror, e.payload.win, { pending: fadeHeld(fadePending()), inviting: invitation !== null, returns: restorer.waitsForBox() });
-        void invoke("chatbox_idle_answer", { ask: e.payload.ask, ok }).catch(() => {});
+        const { ask, win: w } = e.payload;
+        const ok = answerIdle(boxMirror, ask, w, { pending: fadeHeld(fadePending()), inviting: invitation !== null, returns: restorer.waitsForBox() });
+        // after a yes the program says "retired" or "kept"; with neither word by then (longer than its own waits) the box is taken to be there
+        if (ok) setTimeout(() => { if (boxMirror.lift(ask)) restorer.retry(); }, 8000);
+        void invoke("chatbox_idle_answer", { ask, win: w, ok }).catch(() => {});
       }));
-      cleanups.push(await win.listen("chatbox-idle-kept", () => { boxMirror.unfence(); restorer.retry(); }));
+      cleanups.push(await win.listen<{ ask: number }>("chatbox-idle-kept", (e) => { if (boxMirror.lift(e.payload.ask)) restorer.retry(); }));
       cleanups.push(await win.listen<string>("bubble-restored", (e) => {
         if (!soloReturns.some((r) => r.id === e.payload)) return; // a repeat of one already acknowledged
         restorer.acked(e.payload, "solo");

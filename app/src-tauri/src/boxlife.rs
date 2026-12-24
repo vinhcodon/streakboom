@@ -58,8 +58,53 @@ pub fn still_that_window(window: u64, serial: u64, retired: u64) -> bool { windo
 pub struct End { pub retired: bool, pub clear: bool }
 pub fn end_of(window: u64, serial: u64, retired: u64) -> End { End { retired: window == retired, clear: window == serial } }
 
+/// Whether the pet page's stored answer is the one to question `ask` about window `window`: `Some(ok)`, or `None` for any other (keep).
+pub fn answer_for(stored: (u64, u64, bool), ask: u64, window: u64) -> Option<bool> { (stored.0 == ask && stored.1 == window).then_some(stored.2) }
+
+/// How long a kept box is left alone before it is looked at again.
+pub const RETRY_MS: u64 = 5_000;
+
+/// The watcher's memory of a hidden box: which hide generation, since when, and when to look next.
+#[derive(Default)]
+pub struct Idle { hidden: Option<(u64, u64)>, again: u64 }
+impl Idle {
+    pub fn showing(&mut self) { self.hidden = None; }
+    /// The box is hidden at generation `seen`. `(first, due)`: `first` when this hide was not seen before (the 45 s start again); `due`: the time it has been
+    /// hidden, when it is time to try the destroy.
+    pub fn hidden(&mut self, seen: u64, now: u64) -> (bool, Option<u64>) {
+        let (first, since) = match self.hidden { Some((g, at)) if g == seen => (false, at), _ => { self.hidden = Some((seen, now)); self.again = 0; (true, now) } };
+        let age = now.saturating_sub(since);
+        let due = age >= IDLE_MS && now >= self.again;
+        if due { self.again = now + RETRY_MS; }
+        (first, due.then_some(age))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refused_box_is_left_alone_and_a_new_hide_starts_the_time_again() {
+        let mut idle = super::Idle::default();
+        assert_eq!(idle.hidden(1, 1000), (true, None));
+        assert_eq!(idle.hidden(1, 45_999), (false, None));
+        assert_eq!(idle.hidden(1, 46_000), (false, Some(45_000)));
+        assert_eq!(idle.hidden(1, 46_100), (false, None), "not every 100 ms");
+        assert_eq!(idle.hidden(1, 51_000), (false, Some(50_000)));
+        assert_eq!(idle.hidden(2, 51_100), (true, None), "a new hide generation");
+        assert_eq!(idle.hidden(2, 96_099).1, None);
+        assert_eq!(idle.hidden(2, 96_100).1, Some(45_000));
+        idle.showing();
+        assert_eq!(idle.hidden(2, 96_200), (true, None));
+    }
+
+    #[test]
+    fn only_the_answer_to_this_question_about_this_window_counts() {
+        assert_eq!(super::answer_for((7, 2, true), 7, 2), Some(true));
+        assert_eq!(super::answer_for((7, 2, false), 7, 2), Some(false));
+        assert_eq!(super::answer_for((6, 2, true), 7, 2), None, "an earlier question, also from before a reload of the pet page");
+        assert_eq!(super::answer_for((7, 1, true), 7, 2), None, "another window");
+    }
+
     #[test]
     fn a_late_end_of_an_older_window_clears_nothing() {
         let e = super::end_of(1, 1, 1);

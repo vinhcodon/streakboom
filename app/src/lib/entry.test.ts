@@ -468,7 +468,7 @@ test("the page and Rust: both invitation paths re-check the committed visit afte
   assert.ok(src.includes('await invoke<string>("duo_membership", { out })'));
   assert.ok(rust.includes("let done = ENTRY.guarded(g, false, || { reached = with_box(&app, |w| match w {"), "the show worker checks the generation under the gate's lock at the effect");
   assert.ok(rust.includes("if let Err(e) = persist(s) { s.pets.paws = before; return Err(e.to_string()); }"));
-  assert.ok(box.includes("returnsHeld.arrive(composing, e.payload.id, e.payload.text)") && box.includes("reportComposition(true)") && box.includes('invoke("chatbox_composition", { active })'));
+  assert.ok(box.includes("returnsHeld.arrive(composing, e.payload.id, e.payload.text)") && box.includes("reportComposition(true)") && box.includes('invoke("chatbox_composition", { active, w: boxWindow })'));
   assert.ok(/listen(?:<\{ page: string[^>]*\}>)?\("chatbox-ready"[\s\S]{0,900}if \(boxComposing\) \{ boxComposing = false;/.test(src));
 });
 
@@ -914,7 +914,7 @@ test("T3b2 row 30a: the mirror gives the lost page's draft once, on a destroy an
 test("T3b2: the pages are wired to it (the draft mirrored outside composition, the loss handled before anything is sent to the new page)", () => {
   const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const page = read("../routes/+page.svelte");
-  assert.match(page, /arrived === "reload"\) \{ boxLost\("reloaded"\); void invoke\("chatbox_lost"\)[^\n]*return; \}\n[^\n]*\n\s+pushBox\(true\);/);
+  assert.match(page, /arrived === "reload"\) \{ boxLost\("reloaded"\); void invoke\("chatbox_lost", [^\n]*return; \}\n[^\n]*\n\s+pushBox\(true\);/);
   assert.match(page, /if \(boxMirror\.destroyed\(e\.payload\.win\)\) \{ boxLost\("destroyed"\); return; \}/);
   assert.match(page, /pending: fadeHeld\(fadePending\(\)\), inviting: invitation !== null, returns: restorer\.waitsForBox\(\)/);
   assert.match(page, /returned: soloReturns/);
@@ -1099,24 +1099,44 @@ test("ADR-0203: the late end of an old window clears neither the new page nor it
 test("ADR-0203: the box is let go only on a fresh empty and idle answer for its own window", () => {
   const idle = { pending: false, inviting: false, returns: false };
   const m = new BoxMirror();
-  assert.equal(answerIdle(m, 1, idle), false, "no page yet");
+  assert.equal(answerIdle(m, 9, 1, idle), false, "no page yet");
   m.arrive("a", 1);
-  assert.equal(answerIdle(m, 1, idle), false, "no draft report yet");
+  assert.equal(answerIdle(m, 9, 1, idle), false, "no draft report yet");
   m.draft("a", "");
-  assert.equal(answerIdle(m, 2, idle), false, "another window is asked about");
-  assert.equal(answerIdle(m, 1, { ...idle, inviting: true }), false, "an invitation before any entry exists");
-  assert.equal(answerIdle(m, 1, { ...idle, returns: true }), false, "a return made since the last look");
-  assert.equal(answerIdle(m, 1, { ...idle, pending: true }), false);
+  assert.equal(answerIdle(m, 9, 2, idle), false, "another window is asked about");
+  assert.equal(answerIdle(m, 9, 1, { ...idle, inviting: true }), false, "an invitation before any entry exists");
+  assert.equal(answerIdle(m, 9, 1, { ...idle, returns: true }), false, "a return made since the last look");
+  assert.equal(answerIdle(m, 9, 1, { ...idle, pending: true }), false);
   m.draft("a", "x");
-  assert.equal(answerIdle(m, 1, idle), false);
+  assert.equal(answerIdle(m, 9, 1, idle), false);
   m.draft("a", "");
   assert.equal(m.retiring(), false);
-  assert.equal(answerIdle(m, 1, idle), true);
+  assert.equal(answerIdle(m, 9, 1, idle), true);
   assert.equal(m.retiring(), true, "nothing is sent to it any more");
-  m.unfence();
+  assert.equal(m.lift(8), false, "an earlier question's word");
+  assert.equal(m.lift(9), true);
   assert.equal(m.retiring(), false);
-  answerIdle(m, 1, idle);
+  answerIdle(m, 9, 1, idle);
   m.arrive("b", 2);
   assert.equal(m.retiring(), false, "the next window takes the returns");
-  assert.equal(answerIdle(m, 2, idle), false, "the old page's report does not count for the new one");
+  assert.equal(answerIdle(m, 9, 2, idle), false, "the old page's report does not count for the new one");
+});
+
+test("ADR-0203: after a yes the returned text reaches the living box when the window stays, and the new one when an invitation started after the yes", async () => {
+  const idle = { pending: false, inviting: false, returns: false };
+  for (const outcome of ["kept", "retired"] as const) {
+    const m = new BoxMirror();
+    const got: string[] = [];
+    const restorer = new Restorer((id, text) => { if (m.retiring()) return Promise.reject(new Error("retiring")); got.push(text); return Promise.resolve(); });
+    m.arrive("a", 1);
+    m.draft("a", "");
+    assert.equal(answerIdle(m, 4, 1, idle), true); // too late for the program, or followed by an invitation
+    restorer.give(["carried"]);
+    assert.deepEqual(got, [], "held back");
+    if (outcome === "kept") { assert.equal(m.lift(4), true); restorer.retry(); }
+    else { m.retired(1); m.arrive("b", 2); restorer.retry(); }
+    assert.deepEqual(got, ["carried"], outcome);
+  }
+  const reloaded = new BoxMirror(); // the pet page was loaded again: it knows no box page
+  assert.equal(answerIdle(reloaded, 5, 1, idle), false);
 });

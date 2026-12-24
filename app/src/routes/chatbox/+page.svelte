@@ -111,7 +111,7 @@
     input?.focus();
   }
   function reportComposition(active: boolean) {
-    if (pawsMode === "chat") void invoke("chatbox_composition", { active }).catch(() => {});
+    if (pawsMode === "chat") void invoke("chatbox_composition", { active, w: boxWindow }).catch(() => {});
     else void emitTo("main", "chatbox-composing", active).catch(() => {});
   }
   /** A real close or hide, not an ordinary blur: a composition the typing program never ended is dropped here (Codex on #29). Only the settled text stays; held
@@ -195,7 +195,7 @@
     const h = Math.ceil(inner.offsetHeight) + 16 + FADE_HEAD;
     if (Math.abs(h - lastFit) < 2) return;
     lastFit = h;
-    void invoke("chatbox_fit", { h }).catch(() => {});
+    void invoke("chatbox_fit", { h, w: boxWindow }).catch(() => {});
   }
   $effect(() => { if (!inner) return; const ro = new ResizeObserver(() => fit()); ro.observe(inner); fit(); return () => ro.disconnect(); });
   async function toBottom() {

@@ -1231,7 +1231,8 @@ pub fn paws_in(app: &AppHandle) -> bool { chat_member() && app.try_state::<Duo>(
 /// An invitation that failed leaves no box behind (the page asks only when the box was not open before it).
 #[tauri::command]
 pub fn duo_box_drop(app: AppHandle) {
-    if !chat_member() || paws_in(&app) { return; }
+    // ADR-0203: no window number: it ends its own invitation within seconds, and a window is replaced only after 45 s hidden; a retiring window is left alone
+    if !chat_member() || paws_in(&app) || BOX_RETIRED.load(Ordering::SeqCst) == BOX_SERIAL.load(Ordering::SeqCst) { return; }
     box_session(&app, false);
     if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box(&w, next_close_gen()); }
 }
@@ -1305,8 +1306,9 @@ fn box_lost(app: &AppHandle) {
 
 /// The pet page saw the box's page load again: the same end, and the box leaves the screen.
 #[tauri::command]
-pub fn chatbox_lost(app: AppHandle) {
-    if !enabled() { return; }
+pub fn chatbox_lost(app: AppHandle, w: u64) {
+    let serial = BOX_SERIAL.load(Ordering::SeqCst);
+    if !enabled() || !crate::boxlife::still_that_window(w, serial, BOX_RETIRED.load(Ordering::SeqCst)) { return; } // about the window whose page was loaded again, no other
     box_lost(&app);
     if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box(&w, next_close_gen()); emit_fade(&app, 1000); }
 }
@@ -1669,23 +1671,22 @@ fn spawn_hover(app: AppHandle) {
     std::thread::spawn(move || {
         let (mut inside_since, mut outside_since): (Option<u64>, Option<u64>) = (None, None);
         let mut ticks = 0u32;
-        let (mut hidden, mut kept, mut again): (Option<(u64, u64)>, &str, u64) = (None, "", 0);
+        let (mut idle, mut kept) = (crate::boxlife::Idle::default(), "");
         loop {
             std::thread::sleep(Duration::from_millis(100));
-            let Some(win) = app.get_webview_window(BOX_LABEL) else { hidden = None; continue };
+            let Some(win) = app.get_webview_window(BOX_LABEL) else { idle.showing(); continue };
             if !win.is_visible().unwrap_or(false) {
                 inside_since = None; outside_since = None; fade_reset(); WAS_WHOLE.store(true, Ordering::SeqCst);
                 // ADR-0203: hidden since when, and since which showing or close
                 let (seen, now) = (BOX_COMPOSITION.lock().unwrap().generation, now_ms());
-                let since = match hidden { Some((g, at)) if g == seen => at, _ => { hidden = Some((seen, now)); kept = ""; again = 0; if chat_member() { log(&app, &format!("box hidden (window {})", BOX_SERIAL.load(Ordering::SeqCst))); } now } };
-                if chat_member() && now.saturating_sub(since) >= crate::boxlife::IDLE_MS && now >= again {
-                    drop(win);
-                    again = now + 2000; // a kept box is asked about again, not on every look
-                    if let Err(why) = destroy_idle_box(&app, seen, now.saturating_sub(since), || {}) { if why != kept { kept = why; log(&app, &format!("box kept: {why}")); } }
+                let (first, due) = idle.hidden(seen, now);
+                if first { kept = ""; if chat_member() { log(&app, &format!("box hidden (window {})", BOX_SERIAL.load(Ordering::SeqCst))); } }
+                if let (true, Some(age)) = (chat_member(), due) {
+                    if let Err(why) = destroy_idle_box(&app, seen, age, || {}) { if why != kept { kept = why; log(&app, &format!("box kept: {why}")); } }
                 }
                 continue;
             }
-            hidden = None;
+            idle.showing();
             ticks = ticks.wrapping_add(1);
             if ticks % 10 == 0 { box_replace(&app, &win); }
             let Some((inside, (px, py), pos, size)) = pointer_on_box(&app, &win) else { continue };
@@ -1737,7 +1738,8 @@ fn box_matters(inside: bool, win: &tauri::WebviewWindow) -> bool {
 
 /// The page says how tall the stack is: the window takes that height (within a part of the screen) and stays at the bottom right.
 #[tauri::command]
-pub fn chatbox_fit(app: AppHandle, h: f64) {
+pub fn chatbox_fit(app: AppHandle, h: f64, w: u64) {
+    if w != BOX_SERIAL.load(Ordering::SeqCst) { return; }
     if chat_member() && BOX_COMPOSITION.lock().unwrap().blocks_fit() { return; }
     let s = scale(&app);
     let cap = monitors(&app).first().map(|m| (m.h as f64 * 0.6 / s).round()).unwrap_or(600.0);
@@ -2246,8 +2248,8 @@ fn finish_box_composition(app: &AppHandle, win: &tauri::WebviewWindow) -> bool {
 }
 
 #[tauri::command]
-pub fn chatbox_composition(app: AppHandle, window: tauri::WebviewWindow, active: bool) {
-    if window.label() != BOX_LABEL || !chat_member() { return; }
+pub fn chatbox_composition(app: AppHandle, window: tauri::WebviewWindow, active: bool, w: u64) {
+    if window.label() != BOX_LABEL || !chat_member() || w != BOX_SERIAL.load(Ordering::SeqCst) { return; }
     if !active {
         finish_box_composition(&app, &window);
         return;
@@ -2385,18 +2387,17 @@ static BOX_SERIAL: AtomicU64 = AtomicU64::new(0);
 static BOX_RETIRED: AtomicU64 = AtomicU64::new(0);
 /// ADR-0203: the question to the pet page at the moment of a destroy (its number) and the page's answer. No answer, or another number's, keeps the box.
 static IDLE_ASK: AtomicU64 = AtomicU64::new(0);
-static IDLE_ANSWER: Mutex<(u64, bool)> = Mutex::new((0, false));
+static IDLE_ANSWER: Mutex<(u64, u64, bool)> = Mutex::new((0, 0, false));
 const IDLE_ANSWER_BOUND: Duration = Duration::from_secs(1);
 #[tauri::command]
-pub fn chatbox_idle_answer(ask: u64, ok: bool) { *IDLE_ANSWER.lock().unwrap() = (ask, ok); }
+pub fn chatbox_idle_answer(ask: u64, win: u64, ok: bool) { *IDLE_ANSWER.lock().unwrap() = (ask, win, ok); }
 /// `Some`: what the page answered to question `ask` within the bound. Not on the main thread.
-fn ask_idle(app: &AppHandle, window: u64) -> Option<bool> {
-    let ask = IDLE_ASK.fetch_add(1, Ordering::SeqCst) + 1;
+fn ask_idle(app: &AppHandle, ask: u64, window: u64) -> Option<bool> {
     let _ = app.emit_to("main", "chatbox-idle-ask", serde_json::json!({ "ask": ask, "win": window }));
     let end = Instant::now() + IDLE_ANSWER_BOUND;
     while Instant::now() < end {
         let answer = *IDLE_ANSWER.lock().unwrap();
-        if answer.0 == ask { return Some(answer.1); }
+        if let Some(ok) = crate::boxlife::answer_for(answer, ask, window) { return Some(ok); }
         std::thread::sleep(Duration::from_millis(20));
     }
     None
@@ -2465,8 +2466,10 @@ fn destroy_idle_box(app: &AppHandle, seen: u64, hidden_ms: u64, before: impl FnO
         let Some(win) = win else { return Ok(()) };
         box_state(app, &win, seen, hidden_ms, false)?;
         let serial = BOX_SERIAL.load(Ordering::SeqCst);
-        let answer = ask_idle(app, serial);
-        let kept = |why: &'static str| { let _ = app.emit_to("main", "chatbox-idle-kept", serde_json::json!({ "win": serial })); Err(why) };
+        let ask = IDLE_ASK.fetch_add(1, Ordering::SeqCst) + 1; // never starts again in a process, also when the pet page is loaded again
+        let answer = ask_idle(app, ask, serial);
+        // the outcome the page is waiting for after a yes: "kept" lifts its fence, the window's end ("chatbox-retired") is the other
+        let kept = |why: &'static str| { let _ = app.emit_to("main", "chatbox-idle-kept", serde_json::json!({ "ask": ask, "win": serial })); Err(why) };
         match answer {
             None => return kept("no answer from the pet page"),
             Some(ok) => if let Err(why) = box_state(app, &win, seen, hidden_ms, !ok) { return kept(why); }
@@ -2539,6 +2542,7 @@ fn make_box(app: &AppHandle, engaged: bool) {
             return;
         }
         if let tauri::WindowEvent::Focused(false) = e {
+            if !crate::boxlife::still_that_window(serial, BOX_SERIAL.load(Ordering::SeqCst), BOX_RETIRED.load(Ordering::SeqCst)) { return; } // an old blur touches no other window
             if chat_member() {
                 if let Some(w) = app2.get_webview_window(BOX_LABEL) {
                     // The native blur also settles a composition when WebView2 never sends compositionend.
