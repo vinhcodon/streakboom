@@ -186,15 +186,27 @@ function CmdConsumed { $f = Join-Path $Data "duo-cmd.txt"; $end = (Get-Date).Add
 function Lines { @(Get-Content (Join-Path $Data "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { if ($_ -match '^(\d{13}) (.*)$') { $ms = [long]$matches[1]; if ($ms -ge $runStart) { [pscustomobject]@{ ms = $ms; t = $matches[2] } } } }) }
 function LinesAfter([long]$after, [string]$pattern) { @(Lines | Where-Object { $_.ms -ge $after -and $_.t -match $pattern }) }
 function WaitLine([long]$after, [string]$pattern, [int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { $l = @(LinesAfter $after $pattern) | Select-Object -First 1; if ($l) { return $l }; Start-Sleep -Milliseconds 100 }; $null }
-# Codex on #29 (row 29): the outcome of the line of Paws with Peak hidden from outside. $samples: {ms, visible, fixed} in time order, fixed = the repair line was
-# already written when the window was read. $lines: the program's lines since the hide, in the log's order. The repair line shows intent only; the window is read.
+# the program's log as one text, read without keeping the program from appending to it; a whole line counted in it
+function RawLog {
+  $f = Join-Path $Data "duo-log.txt"
+  try { $fs = New-Object System.IO.FileStream($f, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]"ReadWrite, Delete")) } catch [System.IO.FileNotFoundException] { return "" }
+  try { (New-Object System.IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+}
+function Count-Line([string]$raw, [string]$text) { [regex]::Matches($raw, "(?m)^\d{13} " + [regex]::Escape($text) + "\r?$").Count }
+$BodyHandled = "box shows: no bubble for paws"; $BodyRepair = "sync_fix peak state_out=true"
+# Codex on #29 (row 29): the outcome of the line of Paws with Peak hidden from outside. $samples, in time order: {ms, visible, handledBefore (the line's marker was
+# in the log before the window was read), markBefore, markAfter (the program's repair line was in the log before, after that reading)}. $lines: the program's lines
+# since the hide, in the log's order. The program writes its repair line and then shows the window: seen with the line in neither reading is a reveal by something
+# else; a line that appears between the two readings cannot be ordered against what the window showed. The repair line shows intent only; the window is read.
 function Judge-Body($samples, $lines) {
   $lines = @($lines); $handled = 0; while ($handled -lt $lines.Count -and $lines[$handled].t -cne "box shows: no bubble for paws") { $handled++ }
   if ($handled -ge $lines.Count) { return @{ verdict = "void"; why = "the line of Paws never reached the box route (no marker)" } }
-  if (@($samples | Where-Object { $_.visible -and -not $_.fixed }).Count) { return @{ verdict = "fail"; why = "Peak was visible with no repair of the program begun" } }
+  if (@($samples | Where-Object { $_.visible -and -not $_.markBefore -and -not $_.markAfter }).Count) { return @{ verdict = "fail"; why = "Peak was visible before any repair of the program" } }
   $repair = 0; while ($repair -lt $lines.Count -and $lines[$repair].t -cne "sync_fix peak state_out=true") { $repair++ }
   if ($repair -lt $handled) { return @{ verdict = "void"; why = "the program's repair came before the line of Paws was handled" } }
-  if (-not @($samples | Where-Object { -not $_.visible -and -not $_.fixed -and $_.ms -ge $lines[$handled].ms }).Count) { return @{ verdict = "void"; why = "Peak was not read hidden between the line's arrival and the repair: the order cannot be told" } }
+  $seen = @($samples | Where-Object { $_.visible }) | Select-Object -First 1
+  if ($seen -and -not $seen.markBefore) { return @{ verdict = "void"; why = "the repair line appeared while the window was read visible: the order cannot be told" } }
+  if (-not @($samples | Where-Object { -not $_.visible -and $_.handledBefore -and -not $_.markAfter }).Count) { return @{ verdict = "void"; why = "Peak was not read hidden between the line's arrival and the repair: the order cannot be told" } }
   @{ verdict = "pass"; why = "" }
 }
 function Body-Timeline([long]$hid, $samples, $lines) {
@@ -596,7 +608,11 @@ try {
       Note "INFO" "asleep$($of): last input $before before the sleep command, $atPress before the press"
       if ($atPress -ne $before) { VoidErr "asleep$($of): there was input between the sleep command and the press: Peak may not have been asleep" }
       $t = Cmd "press:shortcut"
-      Check ([bool](WaitLine $t '^solo input \(shortcut\): wake, open$' 3000)) "asleep$($of): the page's acts are wake, then open"
+      $woke = [bool](WaitLine $t '^solo input \(shortcut\): wake, open$' 3000)
+      $after = LastInput # before any key of the harness: input while the shortcut was on its way may have ended the held sleep
+      Note "INFO" "asleep$($of): last input $after after the outcome"
+      if ($after -ne $before) { VoidErr "asleep$($of): there was input between the press and its outcome: Peak may not have been asleep" }
+      Check $woke "asleep$($of): the page's acts are wake, then open"
       [void](Cmd "peakpose:release")
       BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
     }
@@ -837,6 +853,7 @@ try {
     $p = Win $PEAK
     if ($p -eq [IntPtr]::Zero) { VoidErr "body: Peak's window was not found" }
     $t = NowMs
+    $raw = RawLog; $handledBase = Count-Line $raw $BodyHandled; $repairBase = Count-Line $raw $BodyRepair
     [void][T3S]::ShowWindow($p, 0) # hidden from outside: only the program under test's own window
     try {
       # the line at once: the program puts a window hidden from outside back by its own check of ADR-0158 ("sync_fix peak"), from about 0.9 s after the hide.
@@ -845,9 +862,11 @@ try {
       $samples = New-Object System.Collections.ArrayList
       $until = (Get-Date).AddSeconds(6) # the repair's check runs every 3 s and waits 0.9 s
       while ((Get-Date) -lt $until) {
-        $at = NowMs; $visible = [bool](Shown $PEAK); $since = @(LinesAfter $t '.')
-        [void]$samples.Add([pscustomobject]@{ ms = $at; visible = $visible; fixed = [bool](@($since | Where-Object { $_.t -ceq "sync_fix peak state_out=true" }).Count) })
-        if ($visible -and @($since | Where-Object { $_.t -ceq "box shows: no bubble for paws" }).Count) { break }
+        # the log read right before and right after the window: a repair line that was in neither reading was not yet written when the window was seen
+        $at = NowMs; $r1 = RawLog; $visible = [bool](Shown $PEAK); $r2 = RawLog
+        $handledBefore = (Count-Line $r1 $BodyHandled) -gt $handledBase
+        [void]$samples.Add([pscustomobject]@{ ms = $at; visible = $visible; handledBefore = $handledBefore; markBefore = (Count-Line $r1 $BodyRepair) -gt $repairBase; markAfter = (Count-Line $r2 $BodyRepair) -gt $repairBase })
+        if ($visible -and $handledBefore) { break }
         Start-Sleep -Milliseconds 40
       }
       if (-not (CmdConsumed)) { VoidErr "body: the program did not read the line of Paws" }

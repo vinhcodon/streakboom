@@ -14,6 +14,22 @@ $idle = Join-Path $Scratch "idle.txt"; Set-Content $idle "300000 200000" -Encodi
 $never = Join-Path $Scratch "idle-never.txt"; Set-Content $never "-1 200000" -Encoding ascii
 $data = Join-Path $Scratch "data"
 $results = @()
+# the judgement of the body case on readings no dry run can time: no window, no program (-Only judge)
+if (-not $Only -or $Only -eq "judge") {
+  $src = Get-Content $Harness -Raw; $from = $src.IndexOf("function Judge-Body"); $to = $src.IndexOf("function Body-Timeline"); Invoke-Expression $src.Substring($from, $to - $from)
+  function Read-At($ms, $visible, $handled, $before, $after) { [pscustomobject]@{ ms = $ms; visible = $visible; handledBefore = $handled; markBefore = $before; markAfter = $after } }
+  function Line-At($ms, $t) { [pscustomobject]@{ ms = $ms; t = $t } }
+  $h = "box shows: no bubble for paws"; $fx = "sync_fix peak state_out=true"
+  function JudgeCase($name, $want, $samples, $lines) { $j = Judge-Body $samples $lines; $script:results += $(if ($j.verdict -eq $want) { "PASS judge-$name ($($j.verdict))" } else { "FAIL judge-$name ($($j.verdict) $($j.why), wanted $want)" }) }
+  JudgeCase "codex-straddle" "fail" @((Read-At 110 $false $true $false $false), (Read-At 115 $true $true $false $false)) @((Line-At 109 $h), (Line-At 120 $fx))
+  JudgeCase "marker-between-readings" "void" @((Read-At 110 $false $true $false $false), (Read-At 115 $true $true $false $true)) @((Line-At 109 $h), (Line-At 116 $fx))
+  JudgeCase "normal-repair" "pass" @((Read-At 110 $false $true $false $false), (Read-At 1100 $true $true $true $true)) @((Line-At 109 $h), (Line-At 1090 $fx))
+  JudgeCase "no-repair-stays-hidden" "pass" @((Read-At 110 $false $true $false $false)) @((Line-At 109 $h))
+  JudgeCase "reveal-no-repair" "fail" @((Read-At 115 $true $true $false $false)) @((Line-At 109 $h))
+  JudgeCase "no-hidden-after-marker" "void" @((Read-At 100 $false $false $false $false), (Read-At 1100 $true $true $true $true)) @((Line-At 109 $h), (Line-At 1090 $fx))
+  JudgeCase "repair-first" "void" @((Read-At 950 $true $false $true $true)) @((Line-At 900 $fx), (Line-At 960 $h))
+  JudgeCase "no-line-marker" "void" @((Read-At 1100 $true $false $true $true)) @((Line-At 1090 $fx))
+}
 function Case([string]$name, [int]$want, [string[]]$must, [string[]]$a) {
   if ($Only -and $name -ne $Only) { return }
   $out = Join-Path $Scratch "out-$name"; if (Test-Path $out) { Remove-Item $out -Recurse -Force }
@@ -44,6 +60,7 @@ Case "bodyearly" 2 @("body: the program's repair came before the line of Paws wa
 Case "bodynoline" 2 @("body: the line of Paws never reached the box route") @("-IdleFile", $idle, "-Fault", "bodynoline", "-Cases", "body")
 Case "asleeptimes" 0 @("PASS\s+asleep \(3 of 3\): the page's acts are wake, then open") @("-IdleFile", $idle, "-Cases", "asleep", "-AsleepTimes", "3")
 Case "asleepinput" 2 @("asleep: there was input between the sleep command and the press") @("-IdleFile", $idle, "-Fault", "inputasleep", "-Cases", "asleep")
+Case "asleepatpress" 2 @("asleep: there was input between the press and its outcome") @("-IdleFile", $idle, "-Fault", "inputatpress", "-Cases", "asleep")
 Case "nowake" 1 @("FAIL\s+asleep: the page's acts are wake, then open") @("-IdleFile", $idle, "-Fault", "nowake", "-Cases", "asleep")
 Case "gap" 0 @("PASS\s+gap: the pending view renders in the new window with no press", "PASS\s+gap: it is the marked line") @("-IdleFile", $idle, "-Cases", "gap")
 Case "nogapfix" 1 @("FAIL\s+gap: the ensure left a new bubble window") @("-IdleFile", $idle, "-Fault", "nogapfix", "-Cases", "gap")

@@ -62,6 +62,7 @@ function PeakShow([bool]$on) { if ($on) { $peak.Show() } else { $peak.Hide(); Bu
 function Press([string]$p) {
   if ($Fault -eq "latepress" -and $p -eq "shortcut" -and $S.ending -gt 0 -and (NowMs) - $S.ending -lt 2000 -and -not $script:replay) { Later 600 { $script:replay = $true; try { Press "shortcut" } finally { $script:replay = $false } }; return }
   $pv = $peak.IsVisible
+  if ($Fault -eq "inputatpress" -and $p -eq "shortcut" -and $S.pose -eq "sleep") { [System.IO.File]::WriteAllText((Join-Path $Data "dry-input.txt"), [string](NowMs), [System.Text.Encoding]::ASCII) }
   $r = if ($p -eq "tray") { if ($S.entry -or $S.visit) { "BoxTray" } else { "TogglePeak" } }
        elseif ($S.entry) { "Defer" } elseif ($S.visit) { "FocusBox" }
        elseif ($p -eq "double click") { if ($pv) { "SoloInput { show_peak: false }" } else { "Nothing" } }
