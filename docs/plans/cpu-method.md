@@ -56,7 +56,7 @@ Each segment is one booked slot with its own lease, at most 85 minutes (ADR-0192
 | # | Segment | Command (`-Plan`) | Minutes | Lease | Needed? |
 |---|---|---|---|---|---|
 | 1 | A/B: baseline x3, T5 x3, baseline x3 | `baseline-solo.json=3,t5-duo.json=3,baseline-solo.json=3` | 65 | 68 of 90 | **yes**: this is T5 |
-| 2 | Twenty visits in a row x2 | `t5-repeats.json=2` | 66 | 69 of 90 | only if segment 1's `trend.csv` shows private memory rising over its five visits in at least two of the three launches by more than the spread of `7_teardown` (segment 1 on `77a17b8` met this in `6c_repeat_after_close`, 3 of 3 launches; see below) |
+| 2 | Twenty visits in a row x2 | `t5-repeats.json=2` | 66 | 69 of 90 | only if segment 1's `trend.csv` shows private memory rising over its five visits in at least two of the three launches by more than the spread of `7_teardown` (segment 1 on `77a17b8` met this in `6c_repeat_after_close`, 3 of 3 launches; run 2026-12-25 with a duo-off launch before and after, see below) |
 
 How a segment is run:
 1. The coordinator books the slot and the holder creates the lease. No release builds or heavy tests run on the laptop meanwhile (ADR-0190).
@@ -168,6 +168,40 @@ Run by the coordinator on Vinh's go, on this laptop, from 02:13:24 to 03:05:24 (
 - Figures are rounded half up to 0.1 (the coordinator's comment on #9 rounded seven of them down, by 0.05).
 
 **Segment 2's condition.** The closed box's memory (`6c_repeat_after_close`) rose from cycle 1 to cycle 5 by 8.7, 10.3 and 11.0 MB. The spread of `7_teardown` within a launch is at most 3.6 MB. The visit phases (`6a`, `6b`) fell instead, because their cycle 1 has the box just rebuilt.
+
+## Segment 2 on the T4 build (2026-12-25, live)
+Run by the coordinator on Vinh's order, on this laptop, from 04:18:57 to 05:13:41. Plan: `baseline-solo.json=1,t5-repeats.json=2,baseline-solo.json=1`, with a duo-off launch before and after as C3 suggested; the planner said 70 minutes. Build `77a17b8`, scripts `df01d1c`. Records: `D:\Claude\projects\streakboom-t3b1-run\t5-seg2-77a17b8`.
+- Exit 0, the data restored with every hash matching, the lock released.
+- No provider request was let through or refused.
+- The session is "continuous AC" (four launch checks, the System log with 0 events).
+- 136 of 136 intervals valid, 4 with churn, 135 with complete job coverage. All 40 visits completed.
+- No card, no remark, and no error line in the program's log.
+
+**The closed, kept box over twenty visits** (`6c_repeat_after_close`, private memory of the tree, MB, the mean of each five visits):
+
+| Launch | 1-5 | 6-10 | 11-15 | 16-20 | visit 1 → 20 | slope over 11-20 |
+|---|---|---|---|---|---|---|
+| b2.1 | 162.8 | 168.8 | 172.1 | 172.7 | 153.3 → 171.7 | 0.11 MB per visit |
+| b2.2 | 160.6 | 165.6 | 170.3 | 172.5 | 153.7 → 173.7 | 0.53 MB per visit |
+
+- Most of the rise is in the first ten visits. b2.1 is nearly flat after visit 10, while b2.2 still rose slowly at visit 20. The rise slows; a ceiling is not shown.
+- The open box with Paws gone (`6b`, visits 16 to 20, without the bubble below) is at the same level, 168 to 173 MB.
+- After the last close, its destroy and the 60 s teardown, the tree was at 122.6 and 120.8 MB (b2.1), and 118.7 and 115.1 MB (b2.2). The duo-off launches were 130.2 to 108.3 MB before and 141.4 to 112.9 MB after, falling over their first minute. Solo in the T5 launches was 135.3, 128.4 and 127.9, 120.0, measured only in the first 30 s after the warm-up.
+- A visit with talk (`6a`): interval means 151.8 to 208.7 MB, median 175.8, highest sample 213.8. CPU, the median of `cpu_job_pct`: 23.2 % of a core with talk, 11.7 with Paws gone, 7.9 closed. The machine's other load was 44 to 194 %, so no finer CPU conclusion is drawn.
+
+**The third renderer: Peak's bubble window, identified by timing and the log.**
+- In 8 of the 40 visits (b2.1 visits 4, 7, 8, 10 and 19; b2.2 visits 7, 10 and 13), a third renderer of 22.8 to 29.8 MB was in the `6a` and `6b` intervals and gone by `6c`. These are the eight highest `6a` readings.
+- In exactly those 8 visits and in none of the other 32, the log has `bubble peak anchor=main` and `shown peak <N>` (31 to 39 characters), at the invitation, before Paws joined. The bubble window is made when used and destroyed 45 s after it is hidden (`BUBBLE_IDLE_DESTROY`, `lib.rs`).
+- The renderer was in the first `6a` sample, about 9 s after the bubble showed. It was still in the last `6b` sample (44 s after) and gone by the first `6c` sample (55 s after). That is where a 45 s idle destroy falls after a few seconds of showing, all 8 times.
+- Not shown: the bubble's hide and destroy times (not in the record), a link from the process to the window, and why Peak speaks at the invitation in only some visits.
+- In segment 1 the same lines came before the second box was built in b2.1 and b2.2.
+
+**The main process.**
+- It rose in steps over the visits: by `6c` from 8.7 to 9.8 MB in b2.1 (most of it by visit 10) and from 7.5 to 9.4 in b2.2 (steps at visits 8 and 14). The box's destroy lowered it by 1.1 MB in both, to 8.7 and 8.3.
+- Segment 1 ended at 8.1 to 8.5 after five visits and the talk, in all three launches. A settled duo-off main is 5.4 to 6.7.
+- So the main process ends about 2 to 2.5 MB above a settled solo after five visits or twenty. That reads as a one-time step after the duo's first use rather than a growth per visit. Its cause is not known; duo state or allocator pages kept after first use would fit, unmeasured.
+
+**Limits.** Twenty visits in a row at most, about 70 s apart, in two launches. One machine, canned replies, no hours of use, no battery. The solo reference in these launches is their first 30 s only.
 
 ## Offline evidence so far (2026-12-06, this laptop, no Streakboom program)
 - `test-proc-sample.ps1`: a parent PowerShell process started two children that each burnt about 1.5 s of CPU and exited.
