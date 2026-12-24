@@ -3,6 +3,7 @@
 # and it is pasted only when the program under test has the keyboard: never into another window. Pictures, strips of frames and the trace go to -Out.
 param([string]$Out = "$env:TEMP\duo-live2", [switch]$KeepRunning, [string[]]$Steps = @("s1", "s2", "s3", "s4"),
       [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

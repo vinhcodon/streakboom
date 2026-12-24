@@ -1,5 +1,6 @@
 # ADR-0159 check: the box shortcut opens and never hides, the second shortcut is gone, and Esc hides the box after a fade. Canned replies, no key. Keys are sent only while the program under test has the keyboard.
 param([switch]$OldShow, [string]$Out = "$env:TEMP\duo-focus", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

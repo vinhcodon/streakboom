@@ -1,5 +1,6 @@
 # Issue 17 (revision r1, option A) check: Paws as a chat member with no window. The rows of point 4 of r1: invite and repeat, targeted and ordinary messages, hide with a reply pending and reopen, reinvite, auto-hide, restart; the call records (log: call <pet>) and the lines said. Canned replies; a no-brain run with STREAKBOOM_DUO_NOBRAIN=1 (the stored key is not touched). Keys only while the program under test has the keyboard.
 param([switch]$OldShow, [string]$Out = "$env:TEMP\duo-focus", [string]$Exe = "D:\Claude\projects\streakboom-i17\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

@@ -32,6 +32,7 @@ param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)]
       [string]$Data = "$env:APPDATA\com.streakboom.duospike",
       [int]$IdleCapSec = 360, [int]$IdleMarginMs = 10000, [string]$IdleFile = "",
       [string]$StandIn = "")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 if (-not $StandIn) { $StandIn = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "leave-standin.ps1" } # $PSScriptRoot is empty in a default of PowerShell 5.1
 New-Item -ItemType Directory -Force $Out | Out-Null

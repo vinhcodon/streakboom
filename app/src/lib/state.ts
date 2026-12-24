@@ -27,7 +27,7 @@ export interface AiUsage {
   proactive: number;
   note: number; // background "note a few facts" requests; they never use up the chat cap
   coolUntil: number; // after a rate limit, no AI calls until then
-  pawsDay: string; // the day Paws last joined the chat (ADR-0205): on that day the chat cap is higher. Added in 0.12.0; "" when never
+  pawsDay: string; // the day Paws last joined the chat (ADR-0205): on that day the chat cap is higher. Added in 0.12.0; "" when never. An older build drops it when it saves: the cap is then 60 again, no more
 }
 
 export type AiKind = "chat" | "proactive" | "note";

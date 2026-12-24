@@ -137,3 +137,11 @@ test("the page records Paws's join where every entry ends, for a committed entry
   assert.equal(count(page, "markPawsJoined("), 1, "nowhere else: a failed or closed entry is not a join");
   assert.equal(count(page, "entryTurn("), 1, "every entry goes through it");
 });
+
+test("the release-check config holds its identifier and nothing else, and no release path names it", () => {
+  assert.deepEqual(JSON.parse(read("../../src-tauri/tauri.releasecheck.conf.json")), { identifier: "com.streakboom.releasecheck" });
+  for (const path of ["../../../.github/workflows/release.yml", "../../../.github/ci/tauri.ci.conf.json", "../../../scripts/windows/release.ps1", "../../../scripts/windows/release-lib.ps1", "../../../scripts/windows/release-finish.ps1", "../../../scripts/windows/ci-release-prepare.ps1", "../../src-tauri/tauri.conf.json"]) {
+    assert.ok(!/releasecheck/i.test(read(path)), path);
+  }
+  assert.equal(rust.reduce((n, r) => n + count(product(r.src), '"com.streakboom.releasecheck"'), 0), 1, "one comparison, in the provider's guard");
+});

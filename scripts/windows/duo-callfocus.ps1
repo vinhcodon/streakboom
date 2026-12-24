@@ -1,5 +1,6 @@
 # Does calling a pet out (Paws, Peak) from the chat box take the keyboard from the box? Canned replies, no key. Clicks only inside windows of the program under test.
 param([switch]$OldShow, [string]$Out = "$env:TEMP\duo-focus", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

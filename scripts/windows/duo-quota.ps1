@@ -3,6 +3,7 @@
 # goes to any window. The test data's pet.json is backed up first, its usage is seeded per row, and the backup is put back at the end.
 # What canned evidence cannot show: the provider's own latency, errors and billing; only the app's gate, its charge before each request and its log.
 param([string]$Out = "$env:TEMP\duo-quota", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force $Out | Out-Null
 $data = "$env:APPDATA\com.streakboom.duospike"

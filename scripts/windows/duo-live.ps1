@@ -2,6 +2,7 @@
 # store and are used by the program itself: this script never reads, prints or passes a key. Peak and Paws speak with the active provider (the developer flag that gave Paws another brain went with Groq, ADR-0150). The messages are short test lines typed through the developer channel (duo-cmd.txt, ASCII).
 # The program is left running at the end so the person can try it; the pictures and the trace go to -Out.
 param([string]$Out = "$env:TEMP\duo-live", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class Dpi { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }'

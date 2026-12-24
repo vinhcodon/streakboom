@@ -3,6 +3,7 @@
 # The whole process tree is counted (the program and its WebView2 processes). No click is made and no key is sent; the commands go through the developer channel.
 # Output: a csv of the raw samples and a summary, in $Out (numbers only, no screen content).
 param([string]$Out = "$env:TEMP\duo-perf", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe", [int]$Seconds = 15, [int]$Runs = 3)
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"

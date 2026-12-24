@@ -2,6 +2,7 @@
 # a message with no name goes to every pet that is out, a name picks one, with both in the field says so and refuses what is not a command. Canned replies; no brain, no key.
 # Clicks only inside the windows of the program under test; keys only while it has the keyboard.
 param([string]$Out = "$env:TEMP\duo-dblclick", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

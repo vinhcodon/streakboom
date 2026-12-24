@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { ChargeNotSaved, NotIssued, PetWriter, SendGate, SoloWork, chargeSolo, chargedRequest, quota, routeBoxSend, soloTurn } from "./dispatch.ts";
 import { Conversation, type Deps, type Line } from "./conversation.ts";
 import { SendQueue } from "./send-queue.ts";
@@ -517,4 +518,23 @@ test("R2, second return, the visit path: Quiet on (a cancel) during the held cha
   assert.deepEqual(p.requests, []);
   assert.deepEqual(p.lines, []);
   assert.equal(p.disk.chat(), 10);
+});
+
+test("a visit that runs past midnight: at 60 of the new day the person gets the ordinary cap line, never a silent stop (ADR-0205)", async () => {
+  const p = page({ paws: false, day: dayKey(at(0, 30, 0, 0, 29)), chat: AI_CHAT_DAILY_CAP, now: at(0, 30, 0, 0, 29) });
+  p.setData({ ...p.data(), ai: { ...p.data().ai, pawsDay: dayKey(at(23)) } }); // joined before midnight; still in the chat
+  assert.equal(p.q.gate(), "cap");
+  // the page's own branch for a message while Paws is in, run as written
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const from = src.indexOf("    const gate = duoQuota.gate();"), to = src.indexOf("\n    busy = true;", from);
+  assert.ok(from > 0 && to > from);
+  const said: string[] = [], rows: string[] = [];
+  const body = stripTypeScriptTypes(`async function run(text: string, to: string[]) {\n${src.slice(from, to)}\n    return false;\n  }`);
+  const run = new Function("duoQuota", "quiet", "away", "ui", "wordsLog", "talk", "addTurn", "syncLog", "supersede", "sayAs", `${body}; return run;`)(
+    p.q, false, false, { capHit: ["cap line"], err: { rate_limit: "rate line" } }, () => {}, { notePerson: () => {}, room: {} },
+    (room: unknown, turn: { text: string }) => { rows.push(turn.text); return { room }; }, () => {}, () => {}, async (pet: string, line: string) => { said.push(`${pet}:${line}`); });
+  assert.equal(await run("hello", ["peak", "paws"]), true);
+  assert.deepEqual(said, ["peak:cap line"]);
+  assert.deepEqual(rows, ["cap line"], "and it stands in the box");
+  assert.deepEqual(p.requests, []);
 });

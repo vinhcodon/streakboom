@@ -3,6 +3,7 @@
 # returned text is read back from the box's field with Ctrl+A Ctrl+C typed only into the box of the program under test (the clipboard is put back).
 # What it cannot show: a held native save (only a refused one, by the developer channel's [fake:join-fail], and a slow one, [fake:join-slow], 3 s).
 param([string]$Out = "$env:TEMP\duo-entry", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"

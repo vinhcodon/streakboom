@@ -3,7 +3,6 @@ mod claude;
 mod fastpass;
 mod ground;
 mod platform;
-mod spike; // the duo render spike (exp/duo-prototype only)
 mod duo;
 mod fade; // T3a: the clock of the chat box's automatic fade and the tray's act on the box (pure)
 mod boxlife; // ADR-0203: when the closed box window may be destroyed (pure)
@@ -1074,9 +1073,11 @@ fn current_model(state: &AppState) -> String {
 
 /// A test build never contacts a provider (C1, 2026-12-23): a canned-reply run (`STREAKBOOM_DUO_FAKE`), or `STREAKBOOM_TEST_NO_BRAIN=1` in the duospike build
 /// only; Stable and Preview never honour that variable. The duospike build reads the same stored key as the installed Peak, so the cut is here, before the key
-/// is read and before any network.
+/// is read and before any network. The release-check build (`tauri.releasecheck.conf.json`, never released) is cut off the same way, by its identifier alone:
+/// everywhere else it behaves as a release, the developer channels off.
+const RELEASE_CHECK_IDENTIFIER: &str = "com.streakboom.releasecheck";
 fn provider_is_blocked(fake: bool, no_brain: Option<&str>, identifier: &str) -> bool {
-    fake || (no_brain == Some("1") && duo::is_test_build(identifier))
+    identifier == RELEASE_CHECK_IDENTIFIER || fake || (no_brain == Some("1") && duo::is_test_build(identifier))
 }
 
 /// The guard of every command that contacts a provider. A refusal is a network error (as offline: no key marked bad, no setting changed) and a line in duo-log
@@ -2156,9 +2157,6 @@ pub fn run() {
         .setup(|app| {
             duo::note_build(app.handle()); // before anything asks how Paws appears
             brain::forget_retired_keys(); // Groq is retired (ADR-0150); its stored key goes with it
-            if let Some(m) = spike::mode() {
-                return spike::setup(app, &m); // a measurement scenario, not the pet
-            }
             let dir = app.path().app_data_dir()?;
             let _ = fs::create_dir_all(&dir);
             let path = dir.join("state.json");
@@ -2265,7 +2263,6 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            spike::spike_phase,
             duo::duo_stage,
             duo::duo_pos,
             duo::duo_paws_drag,
@@ -2397,6 +2394,18 @@ mod away_tests {
         assert!(duo::portrait_on(true, true, Some("1")));
         assert!(!duo::portrait_on(true, false, Some("1")), "no portrait in a release");
         assert!(!duo::portrait_on(true, true, None) && !duo::portrait_on(false, true, Some("1")));
+    }
+
+    #[test]
+    fn the_release_check_build_never_reaches_a_provider_and_is_otherwise_a_release() {
+        let check = "com.streakboom.releasecheck";
+        assert!(provider_is_blocked(false, None, check) && provider_is_blocked(false, Some("1"), check));
+        for id in ["com.streakboom.app", "com.streakboom.duospike", "com.streakboom.releasecheck2", "com.streakboom.unknown"] {
+            assert!(!provider_is_blocked(false, None, id), "{id}");
+        }
+        assert!(provider_is_blocked(true, None, "com.streakboom.duospike") && provider_is_blocked(false, Some("1"), "com.streakboom.duospike"));
+        assert!(!provider_is_blocked(false, Some("1"), "com.streakboom.app") && !provider_is_blocked(false, Some("1"), "com.streakboom.unknown"));
+        assert!(!duo::is_test_build(check) && !duo::fake_on(true, Some("1"), check) && !dev_flag_on("STREAKBOOM_DUO_NOBRAIN", Some("1"), check));
     }
 
     #[test]

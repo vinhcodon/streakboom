@@ -2,6 +2,7 @@
 # Shift+Enter breaks the line, / opens the list of commands. Real keys, only while the program under test has the keyboard; clicks only inside its own windows.
 # Canned replies (STREAKBOOM_DUO_FAKE): no brain, no key.
 param([string]$Out = "$env:TEMP\duo-keys", [string]$Exe = "D:\Claude\projects\streakboom-duo\app\src-tauri\target\release\streakboom.exe")
+. (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"
