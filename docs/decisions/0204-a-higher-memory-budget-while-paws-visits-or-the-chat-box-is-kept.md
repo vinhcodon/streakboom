@@ -29,7 +29,7 @@ The highest readings of the second segment came with a third renderer of about 2
 - **Keep 120 MB for every state:** the duo does not fit, so it stays out of Stable.
 
 ## Consequences and when to revisit
-- A person who leaves the box open keeps about 170 MB.
+- What was seen of a kept box: about 170 MB with the box closed but not yet destroyed, late in a run of twenty visits (15 s windows, segment 2); 152 to 200 MB with the box open and Paws gone (15 to 60 s windows, both segments). Nobody measured a box left open for longer, so that case is not verified.
 - Not known: a ceiling for long sessions (in one of two launches memory still rose by about 0.5 MB per visit between visits 11 and 20), hours of use, other machines, battery, real replies.
 - One launch of three was still at about 155 MB just after the destroy; it was back in the solo range by the end, and the cause is not known.
 - The README, `docs/features.md` and the website say "about 100 to 120 MB". That stays true for Peak alone; the release that brings Paws must add the figure with Paws.
