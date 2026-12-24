@@ -48,9 +48,12 @@ Check (@($ev | Where-Object { $_.kind -eq "received" -and $_.cmd -like "type:*" 
 Check (@($ev | Where-Object { $_.kind -in @("timeout", "missing", "void") }).Count -eq 0) "pass: no timeout, no missing line, no VOID"
 $tr = if (Test-Path (Join-Path $f.root "trend.csv")) { Import-Csv (Join-Path $f.root "trend.csv") } else { @() }
 Check ([bool]($tr | Where-Object { $_.phase -eq "b2/6c_repeat_after_close" -and [int]$_.intervals -eq 5 })) "pass: trend.csv has the five repeated visits"
-# ADR-0203: destroy.csv says per launch whether the stand-in's destroy (45 s after the close, real time, not scaled) fell in the 5a to 5b gap; only at time
-# scale 1 can it; at a shortened scale the next visit comes first, so there is no destroy line and 5b must not be called after-destroy
+# ADR-0203: destroy.csv says per launch whether the stand-in's destroy line fell in the 5a to 5b gap, and 5b is called after-destroy exactly when it did
+# (whichever stand-in runs: with no destroy, or one at another delay, the rows must still agree)
 $dc = if (Test-Path (Join-Path $f.root "destroy.csv")) { @(Import-Csv (Join-Path $f.root "destroy.csv")) } else { @() }
+$d5b = @($ph | Where-Object { $_.phase -eq "b2/5b_after_destroy" })
+$want5b = if ($dc.Count -eq 1 -and $dc[0].in_gap -eq "1") { "yes" } else { "no" }
+Check ($dc.Count -eq 1 -and $d5b.Count -eq 1 -and $d5b[0].after_destroy -eq $want5b) "pass: destroy.csv has the T5 launch and 5b's after_destroy agrees with it (in_gap $($dc[0].in_gap), 5b $($d5b[0].after_destroy); $($dc[0].note))"
 $d5b = @($ph | Where-Object { $_.phase -eq "b2/5b_after_destroy" })
 if ($TimeScale -eq 1) {
   Check ($dc.Count -eq 1 -and $dc[0].in_gap -eq "1" -and $dc[0].built_ms -ne "" -and @($d5b | Where-Object { $_.after_destroy -eq "yes" }).Count -eq 1) "pass: the destroy fell in the 5a to 5b gap and the next visit rebuilt the box (destroy.csv, 5b after_destroy yes)"

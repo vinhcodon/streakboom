@@ -35,7 +35,6 @@ $box = NewWindow "Streakboom chat" 900 400 340 300; $boxField = New-Object Syste
 $script:bubble = $null; $script:bubbleField = $null
 $S = @{ entry = $false; visit = $false; panel = $null; pose = "idle"; ending = 0; gen = 0 }
 $script:later = New-Object System.Collections.ArrayList
-$script:boxGen = 0; $script:boxGone = $false # ADR-0203 in the stand-in (C3 for T5)
 function Later([int]$ms, [scriptblock]$do, $arg = $null) { [void]$script:later.Add(@(((NowMs) + $ms), $do, $arg)) }
 
 function BubbleWin {
@@ -103,8 +102,7 @@ function Handle([string]$c) {
     } $g
   }
   elseif ($c -like "type:*") { Submit $c.Substring(5) }
-  # (C3 for T5) pawsinvite: ADR-0203's rebuild of a destroyed box logs "box built"; boxGen counts showings and closes for the 45 s destroy below
-  elseif ($c -eq "pawsinvite") { $script:boxGen++; if ($script:boxGone) { $script:boxGone = $false; Log "box built" }; $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat"; if ($Fault -eq "reopened") { Log "box session ends"; Log "box session begins"; Log "panel open tour" }; if ($Fault -eq "tourcard") { Later 2000 { Log "panel open consent"; (BubbleWin).Show() }; Later 3000 { BubbleHide } } }
+  elseif ($c -eq "pawsinvite") { $box.Show(); SetFront (Hwnd $box); $S.visit = $true; Log "box session begins"; Log "paws joined the chat"; if ($Fault -eq "reopened") { Log "box session ends"; Log "box session begins"; Log "panel open tour" }; if ($Fault -eq "tourcard") { Later 2000 { Log "panel open consent"; (BubbleWin).Show() }; Later 3000 { BubbleHide } } }
   elseif ($c -eq "pawsleave") { Log "paws left the chat"; if ($Fault -eq "fades") { $box.Hide(); Log "box fade begins" } }
   elseif ($c -like "draft:*") { $boxField.Text = $c.Substring(6) }
   elseif ($c -eq "boxdestroy" -or $c -eq "boxreload") {
@@ -112,7 +110,6 @@ function Handle([string]$c) {
     if ($Fault -ne "noend") { $box.Hide(); $S.visit = $false; $S.ending = NowMs; Log "visit ended with the chat: paws is no longer a member" }
   }
   elseif ($c -eq "boxclose") { $was = $box.IsVisible; $box.Hide(); $S.visit = $false; if ($was) { Log "box session ends" } } # as the app's end_box_session (C3 for T5: its expect)
-    if ($c -eq "boxclose") { $script:boxGen++; Later 45000 { param($g) if ($script:boxGen -eq $g -and -not $box.IsVisible -and -not $script:boxGone) { $script:boxGone = $true; Log "box destroyed after 45 s hidden" } } $script:boxGen } # ADR-0203: the closed box destroyed after 45 s hidden, if not shown since (C3 for T5; not scaled by -TimeScale)
   elseif ($c -eq "say:paws:a line while peak is hidden") { # Peak was hidden by the harness from outside; the real program repairs that by itself (ADR-0158)
     $repair = { Log "sync_fix peak state_out=true"; $peak.Hide(); $peak.Show() }
     if ($Fault -eq "bodyearly") { & $repair }
