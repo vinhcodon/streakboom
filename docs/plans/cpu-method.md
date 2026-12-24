@@ -56,7 +56,7 @@ Each segment is one booked slot with its own lease, at most 85 minutes (ADR-0192
 | # | Segment | Command (`-Plan`) | Minutes | Lease | Needed? |
 |---|---|---|---|---|---|
 | 1 | A/B: baseline x3, T5 x3, baseline x3 | `baseline-solo.json=3,t5-duo.json=3,baseline-solo.json=3` | 65 | 68 of 90 | **yes**: this is T5 |
-| 2 | Twenty visits in a row x2 | `t5-repeats.json=2` | 66 | 69 of 90 | only if segment 1's `trend.csv` shows private memory rising over its five visits in at least two of the three launches by more than the spread of `7_teardown` |
+| 2 | Twenty visits in a row x2 | `t5-repeats.json=2` | 66 | 69 of 90 | only if segment 1's `trend.csv` shows private memory rising over its five visits in at least two of the three launches by more than the spread of `7_teardown` (segment 1 on `77a17b8` met this in `6c_repeat_after_close`, 3 of 3 launches; see below) |
 
 How a segment is run:
 1. The coordinator books the slot and the holder creates the lease. No release builds or heavy tests run on the laptop meanwhile (ADR-0190).
@@ -120,6 +120,54 @@ The timed cards and lines, read in the pet page at `claude/t4-integration@29d735
 - **The planner's costs** (`COST` in `plan.mjs`) against the real program: the time per command and per interval of sampling on this laptop with WebView2's processes. The lease check before every interval stops a slow segment early instead of running past its lease.
 - **Reply latency.** Not measured in segment 1, per message or on screen: only the command channel and the line and call totals.
 - **Not covered.** Other machines, monitors, DPI, battery, Windows 11, real providers (they need keys), and trends of hours (ADR-0192).
+
+## Segment 1 on the T4 build (2026-12-25, live)
+Run by the coordinator on Vinh's go, on this laptop, from 02:13:24 to 03:05:24 (52 minutes against the planner's 66). Build `77a17b8` (duospike, sha256 `eb5b13d8…1928`), scripts `df01d1c`, the baseline the same build with the duo flags off. Records: `D:\Claude\projects\streakboom-t3b1-run\t5-seg1-77a17b8`. Exit 0, the data restored with every hash matching, the lock released. The provider guard refused one request (`brain_chat`, in the first baseline launch) and let none through.
+
+**What the run settled about the method.**
+- The real build took its commands under the job start: no VOID, every `expect` met.
+- WebView2's processes stayed in the job. 140 of 141 intervals have complete job coverage; one has a single renderer sample of unknown membership (b3.2, interval 2), so that interval has no job figure.
+- The process kinds came out as planned: main, browser, gpu, two utilities, crashpad, renderers, and none unknown.
+- In each T5 launch exactly one renderer ended in the 5a to 5b gap. It is reported as a candidate for the box's, not linked to the window.
+- The power record was complete: AC in every sample, the nine launch checks, the System log read with 0 events. The session is "continuous AC".
+- No card was open and no unprompted remark came in any interval. 141 of 141 intervals are valid.
+
+**Figures.** Private memory of the whole tree, MB, the median of each launch's intervals:
+
+| Phase | b2.1 | b2.2 | b2.3 |
+|---|---|---|---|
+| `1_solo_idle` | 119.8 | 120.7 | 114.9 |
+| `2_visit_idle` | 145.1 | 171.4 | 167.9 |
+| `3_visit_talk` | 159.9 | 168.9 | 177.9 |
+| `4_box_open_paws_gone` | 159.6 | 170.1 | 192.5 |
+| `5a_closed_kept` | 162.5 | 173.8 | 198.7 |
+| `5b_after_destroy` | 118.9 | 122.2 | 155.0 |
+| `6a_repeat_visit` | 173.3 | 170.4 | 167.4 |
+| `7_teardown` | 120.6 | 125.9 | 117.1 |
+
+- The destroy came 45,047 to 45,123 ms after the hide, in the gap, with no flag.
+- From 5a to 5b the tree fell by 43.6, 51.6 and 43.7 MB. The candidate renderers held 41.7, 47.9 and 46.5 MB when last seen.
+- At teardown each launch was 0.8, 5.2 and 2.3 MB above its own solo median.
+- CPU, % of one core, the median of all the block's intervals (`cpu_job_pct`): solo 8.4, visit idle 13.7, talk 36.2 (canned replies), Paws gone with the box open 11.7, closed and kept 8.2, after the destroy 7.8, teardown 6.7.
+
+**Launch b2.3 after the destroy.**
+- Facts:
+  - In 5b the tree was still 40 MB above its solo median. Nearly all of it was the renderer that had been there since solo (pid 7404, the only renderer present from solo to teardown). Its median was 34.1 MB in solo. It rose through the visit (42 to 45) and the talk (48 to 65 by interval). It kept rising with nothing said: 72 to 74 with Paws gone, 76 closed, and 77 to 85 after the destroy. It peaked at 93.1 in the first repeated visit.
+  - Between two samples 1 s apart (02:53:05.8 and 02:53:06.8) it fell to 52.7, and then to 40.5. It stayed at 40 to 46 to the end; the teardown median was 42.2.
+  - The fall came 0.8 to 1.8 s after the last reply of that visit's exchange was shown (`presented paws row`). No line of the program's log falls at the fall itself. The next line, `box hold false`, came 0.9 s after the first low sample.
+  - In b2.1 and b2.2 the same renderer stayed between 40 and 59 MB throughout.
+  - Compared with b2.1 and b2.2, b2.3's log has one fewer `bubble peak` line (none before the second box was built) and one more `box hidden`, at 1 ms after `box session begins` on the fifth repeat's invitation, outside every interval. The rest of the log is the same, line kind by line kind.
+- Inference, not measured: memory the page had not yet collected, freed by a garbage collection after the exchange, would fit. The growth was in the pet's own renderer and was freed without a destroy, so it is not the box's window.
+- So: b2.3's 5b figure is not the box's cost and not a leak that stays. The 5b median over the three launches is pulled up by it.
+
+**Limits.**
+- The baseline (the same build, duo off) was 8.65 % of a core in the first block and 4.3 % in the last. So the machine alone moved by about 4 points, and differences in CPU of that size say nothing about the duo. Memory moved less: the baseline medians were 114.0 to 131.8 MB before and 112.9 to 119.7 MB after.
+- One machine, one night, canned replies.
+- `latency.csv` is the test channel's delay, not a person's wait.
+- "Box kept" in 5a is inferred from the program's log (the last hide before the interval, a clean destroy after it, no box line inside), not seen on screen.
+- Figures are rounded half up to 0.1 (the coordinator's comment on #9 rounded seven of them down, by 0.05).
+
+**Segment 2's condition.** The closed box's memory (`6c_repeat_after_close`) rose from cycle 1 to cycle 5 by 8.7, 10.3 and 11.0 MB. The spread of `7_teardown` within a launch is at most 3.6 MB. The visit phases (`6a`, `6b`) fell instead, because their cycle 1 has the box just rebuilt.
 
 ## Offline evidence so far (2026-12-06, this laptop, no Streakboom program)
 - `test-proc-sample.ps1`: a parent PowerShell process started two children that each burnt about 1.5 s of CPU and exited.
