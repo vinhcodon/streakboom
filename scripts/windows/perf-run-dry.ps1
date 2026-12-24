@@ -58,7 +58,7 @@ $kBad = @($ki | Where-Object { $iv = $_; [math]::Abs((($kOk | ForEach-Object { [
 Check ($ki.Count -gt 0 -and $kBad.Count -eq 0) "pass: in every valid interval the kinds add up to the tree's private MB ($($kBad.Count) off)"
 # ADR-0203: destroy.csv says per launch whether the stand-in's destroy line fell in the 5a to 5b gap, and 5b is called after-destroy exactly when it did
 # (whichever stand-in runs: with no destroy, or one at another delay, the rows must still agree)
-$dc = if (Test-Path (Join-Path $f.root "destroy.csv")) { @(Import-Csv (Join-Path $f.root "destroy.csv")) } else { @() }
+$dc = @(if (Test-Path (Join-Path $f.root "destroy.csv")) { Import-Csv (Join-Path $f.root "destroy.csv") }) # @() outside the if: an if hands back one row as an object, with no Count in PowerShell 5.1
 if ($dc.Count -eq 0) { $dc = @([pscustomobject]@{ in_gap = ""; box_renderer = ""; note = "no destroy.csv"; destroyed_ms = ""; gap_from_ms = ""; gap_to_ms = ""; built_ms = "" }) ; $dcMissing = $true } else { $dcMissing = $false } # a VOID run writes none: the checks fail, the suite goes on
 $d5b = @($ph | Where-Object { $_.phase -eq "b2/5b_after_destroy" })
 $want5b = if ($dc.Count -eq 1 -and $dc[0].in_gap -eq "1") { "yes" } else { "no" }
