@@ -1,6 +1,6 @@
 # ADR-0203: The closed chat box's window is destroyed after 45 s hidden (group chat only)
 
-- **Status:** accepted on 2026-12-24 for 0.12.0, inside the duo experiment (`STREAKBOOM_DUO`, group chat). Built on `claude/t4-integration`; **not verified in a live run**.
+- **Status:** accepted on 2026-12-24 for 0.12.0, inside the duo experiment (`STREAKBOOM_DUO`, group chat). Built on `claude/t4-integration`; ran live on 2026-12-25 on build `77a17b8` on one machine (the box was destroyed 45,088 ms and 45,110 ms after it was hidden); what is still not verified is in V-254, and the memory figures go on #9.
 - **Date:** 2026-12-24
 - **Decided by:** Vinh (author), choosing between this and keeping the memory as a known limit.
 
