@@ -789,7 +789,7 @@ try {
     [void](Cmd "press:double click")
     if (-not (WaitShown $BUBBLE $true 3000)) { VoidErr "quick: the bubble input did not open" }
     $b = Win $BUBBLE
-    if (-not (WaitEditable $b 3000)) { VoidErr "quick: the bubble input did not take the keyboard" }
+    if (-not (WaitEditable $b 3000)) { Note "INFO" "evidence (quick): field enabled: $(FieldEnabled $b); shown: $(Shown $BUBBLE)"; FrontEvidence "quick"; VoidErr "quick: the bubble input did not take the keyboard" }
     $t0 = Cmd "type:one [fake:slow]"
     if (-not (WaitLine $t0 '^call peak solo$' 4000)) { VoidErr "quick: the first message was not sent" }
     $t = Cmd "type:two [fake:slow]"
@@ -972,7 +972,7 @@ try {
     [void](Cmd "press:double click")
     if (-not (WaitShown $BUBBLE $true 3000)) { VoidErr "typing: the bubble input did not open" }
     $b = Win $BUBBLE
-    if (-not (WaitEditable $b 3000)) { VoidErr "typing: the bubble input did not take the keyboard" }
+    if (-not (WaitEditable $b 3000)) { Note "INFO" "evidence (typing): field enabled: $(FieldEnabled $b); shown: $(Shown $BUBBLE)"; FrontEvidence "typing"; VoidErr "typing: the bubble input did not take the keyboard" }
     $total = 45
     # paired: each pair is one reveal trial and one static trial of the same reply, in a random order
     $kinds = @(); for ($i = 0; $i -lt $Trials; $i++) { $kinds += @(@("reply", "control") | Sort-Object { $rng.Next() }) }
