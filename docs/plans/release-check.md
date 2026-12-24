@@ -7,14 +7,20 @@ ADR-0205 ships Paws on for everyone in Stable 0.12.0. Its point 5 says the duo's
 ## The build
 - The build is made from the release source with its own identifier, `com.streakboom.releasecheck`. It has its own data folder and its own single-instance lock, and it is never `com.streakboom.app`. The config is C2's `app/src-tauri/tauri.releasecheck.conf.json` (the only one), and the command, from `app/`, is `npm run tauri build -- --no-bundle --config src-tauri/tauri.releasecheck.conf.json`.
 - `--no-bundle` makes no installer and no updater artifact, so no signing key is involved. The exe lands where every build lands (`src-tauri/target/release`), so it is copied to a named file before another build overwrites it.
-- `Assert-ExeIdentity -Approved com.streakboom.releasecheck` checks two things before anything starts. The exe must carry that identifier and not `com.streakboom.app`. The data folder must be `%APPDATA%\com.streakboom.releasecheck`, directly under `%APPDATA%`, and not a link.
+- **Build it with `scripts/windows/release-check-build.ps1 -Out <new folder>`.** It refuses a checkout with changes, builds with C2's config, copies the exe to `streakboom-releasecheck-<commit>.exe`, and writes the build record beside it (`.build.json`: identifier, config, commit, SHA-256).
+- **The identity rests on the record and on the program's start, not on the exe's text** (the coordinator, 2026-12-25). Since `84091a8` every build carries the text of both test identifiers, so the strings cannot tell this build from duospike. Before anything starts:
+  - `Assert-ExeIdentity -Approved com.streakboom.releasecheck` still refuses an exe with `com.streakboom.app` in it, and a data folder that is not `%APPDATA%\com.streakboom.releasecheck`, directly under `%APPDATA%` and not a link;
+  - the record must name the releasecheck config, its SHA-256 must be the exe's as it is now, and its commit must contain the guard's commit.
+- **In every case, the program must show where it writes.** Within the first seconds it must write into `%APPDATA%\com.streakboom.releasecheck` or `%LOCALAPPDATA%\com.streakboom.releasecheck` (WebView2's folder), and into no other identifier's folder (the installed Peak's, Preview's, duospike's).
+  - A write elsewhere is FAIL. No write within 20 s is VOID.
+  - Either way the run stops there, before anything is typed, and later cases do not run.
 
 ## No provider request
 The key entry is shared by every identifier: the keyring service is `streakboom` (`brain.rs`), the same for the installed Peak, Preview and every test build. A release-identifier build ignores `STREAKBOOM_TEST_NO_BRAIN` and `STREAKBOOM_DUO_FAKE` by design. And the program calls a provider by itself: segment 1's duo-off baseline tried `brain_chat` 80 s in, with no input. A proxy cannot stop it either, because requests go through ureq 2.12, which ignores proxy variables unless the code opts in.
 
 **The guarantee is the provider guard (the coordinator's choice, 2026-12-25).** `provider_is_blocked` also refuses the identifier `com.streakboom.releasecheck`.
 - The refusal comes before any key is read, and only from the app's own identifier, by exact match. `com.streakboom.app` and every other identifier are unchanged, with a test for that. C2 writes it.
-- **So the checked build differs from the release in that one refusal.** `runner.txt` says so. The run refuses to start unless the build's commit contains the guard's commit (`-GateCommit`, `-BuildCommit`).
+- **So the checked build differs from the release in that one refusal.** `runner.txt` says so. The run refuses to start unless the build record's commit contains the guard's commit (`-GateCommit`).
 
 **Every provider path goes through one guard** (read at `32c01b1`).
 - The four commands that reach a provider call `provider_blocked` first, before the key is read: `brain_connect` (validates a pasted key), `brain_models`, `brain_chat` (Peak and Paws) and `brain_remember`.
@@ -24,14 +30,14 @@ The key entry is shared by every identifier: the keyring service is `streakboom`
 - The updater also uses ureq (`updater.rs`) and is not behind the guard. It stays off in every seed (`updates: "off"`), and the watch would see it.
 
 **The connection watch is a second line, not the guarantee.**
-- It reads the TCP table with `GetExtendedTcpTable` (IPv4 and IPv6, with the owning process; about 3 ms a read, and it matched `Get-NetTCPConnection` row for row on this laptop). It reads every 50 ms, from the program's start to the moment its tree is closed, and counts any connection of the main process to an address that is not loopback, an attempt (SynSent) included.
+- It runs on its own thread, so the invitation step can type while it samples. It reads the TCP table with `GetExtendedTcpTable` (IPv4 and IPv6, with the owning process; about 3 ms a read, and it matched `Get-NetTCPConnection` row for row on this laptop). It reads every 50 ms, from the program's start to the moment its tree is closed, and counts any connection of the main process to an address that is not loopback, an attempt (SynSent) included.
 - A gap over 500 ms anywhere, the start included, or a program that ended early, makes the case VOID, not passed.
 - A connection that opens and closes within one 50 ms gap can be missed. The dry suite records whether its 10 ms connection was caught.
 
 **The real data.** The app's real data folders (`%APPDATA%\com.streakboom.app`, `%LOCALAPPDATA%\com.streakboom.app`, `%APPDATA%\com.streakboom.preview`) are listed by name, size and write time before and after, never opened. Any change fails the run. The run refuses while any Streakboom program runs.
 
 ## What the run shows (`scripts/windows/release-check.ps1`)
-Four launches, about 90 s each, on synthetic data in the build's own folder. A command file `duo-cmd.txt` with the line `dump` is written before each launch.
+Six launches, about 90 s each, on synthetic data in the build's own folder. A command file `duo-cmd.txt` with the line `dump` is written before each launch. Every case also has the identity row, and the run has one row for the real data.
 
 | Case | Seed | Shown |
 |---|---|---|
@@ -39,6 +45,17 @@ Four launches, about 90 s each, on synthetic data in the build's own folder. A c
 | flags | the same, with `STREAKBOOM_DUO_FAKE=1`, `STREAKBOOM_DUO_NOBRAIN=1`, `STREAKBOOM_TEST_NO_BRAIN=1` | the same: the variables open no developer channel |
 | upgrade-0.10.0 | `pet.json` and `memory.json` as 0.10.0 wrote them | the same, and what the program wrote back keeps every field and value of the old files except what a run moves by itself (`scripts/upgrade/compare-data.mjs`) |
 | upgrade-0.11.11 | the same for 0.11.11 | the same |
+| invite | returning user, no variable | the same as plain, and: one double click on Peak's own window, then an invitation (`call Paws`) typed into Peak's own input, read back before Enter; the group chat window opens; one message is typed into the chat's own field and sent; after 12 s the chat shows none of the test build's canned replies (its text is kept in `invite-chat.txt`) |
+| invite-flags | the same, with the three variables | the same: with FAKE set, a canned reply would show it working in a release |
+
+**The input rules of the invitation step** (`scripts/windows/lib/release-invite.ps1`):
+- Nothing is clicked but Peak's own window, and only if the window under that point is the program's.
+- Before every key, all of these must hold, or the step stops at once, VOID:
+  - the window in front belongs to the program;
+  - the focused element is the program's own text field;
+  - that field is not a password field and is not named like a key field;
+  - no second window titled `Streakboom` (Settings) is open.
+- Settings and the brain card are never opened, because the shared key entry can be changed there.
 
 - **The shortcut probe**: the script registers each combination for its own thread and releases it at once. If another program already holds one before the launch, the run refuses.
 - **The data**: the folder is removed after each case and at the end. A folder the check did not make (no marker file) is never touched; the run refuses. WebView2's own folder under `%LOCALAPPDATA%\com.streakboom.releasecheck` stays; it holds no person's data.
@@ -54,21 +71,23 @@ Four launches, about 90 s each, on synthetic data in the build's own folder. A c
 
 ## Dry suite (`scripts/windows/release-check-dry.ps1`)
 It runs on `release-standin.ps1` in scratch folders, with a scratch lock and a scratch "real data" folder. It starts no Streakboom program, touches no window, and sends nothing off this machine: the connecting stand-in connects to this machine's own address.
-- The clean stand-in passes all 25 rows: the four cases and the real data.
+- The clean stand-in passes all 29 rows: the four cases with their identity rows, and the real data. The invitation cases are not in the dry suite: the stand-in has no windows.
 - Each fault gives only its own outcome:
   - FAIL for: the command file read; a log, dump or result file written; a shortcut held; the real data touched; a real connection; a field dropped; a value reset;
-  - VOID for: both files left unwritten, a program that ends early, and a watch that missed 900 ms.
+  - VOID for: both files left unwritten, a program that ends early, and a watch that missed 900 ms;
+  - the identity: a write into another identifier's folder is FAIL, no write at the start is VOID, and either stops the run before the next case.
 - Its 10 ms connection is recorded as caught or missed, without a verdict.
 - The table reader is compared with `Get-NetTCPConnection`.
 - Seven refusals come before anything starts.
-- The first version (without the watch and the real data) ran 2026-12-25 with 20 ok, 0 FAIL. This version has not run yet: the desktop was C2's at the time.
+- The first version (without the watch, the real data and the identity) ran 2026-12-25 with 20 ok, 0 FAIL. This version has not run yet: the desktop was C2's at the time.
 
 ## Not shown, and why
-- **That the group chat is on with no variable set.** It needs an invitation through the program's own window (the typed route of `runInvitation`), which is written once the release build exists. The script touches no window yet.
-- **That FAKE and NOBRAIN do nothing to a message.** No message is sent. The invitation step (with C2's final build) sends one: the guard refuses it, and no canned reply and no connection is the evidence.
-- **The cap's rule on a day Paws has joined (60, then 120).** It needs C2's rule; the test has a `todo` for it. In the live run the fixtures' day is past, so today's counters start again.
+- **The invitation step has never run.** Its path (which window holds Peak's input after a double click with the group chat on, and whether UI Automation reads the chat's text) is read from the code, not seen. Any surprise there gives VOID, not a pass.
+- **What the guard's refusal looks like in the chat.** It is recorded in `invite-chat.txt`, not judged: only the absence of a canned reply and of a connection is.
+- **The cap's rule on a day Paws has joined (60, then 120)** is a unit test on the fixtures (`upgrade-data.test.ts`), not part of the live run. In the live run the fixtures' day is past, so today's counters start again.
 - **Shortcuts other than the experiment's two defaults.** Windows has no list of who holds what, so only Ctrl+Alt+P and Ctrl+Alt+Shift+P are probed.
-- **Whether the release build writes `pet.json` within 90 s.** If it does not, "kept" means untouched, and the row says so.
+- **Whether the release build writes `pet.json` and `memory.json` within 90 s.** If it does not, the row is VOID.
+- **Whether Tauri's WebView2 folder is `%LOCALAPPDATA%\com.streakboom.releasecheck`.** The identity row accepts a write into either of the build's own folders, so this is not assumed, but it is not seen.
 
 ## Time
-About 7 minutes for the four launches, plus the preflight; the lease needs 15. The build takes about 10 to 15 minutes before the slot and should not overlap a measuring run.
+About 10 minutes for the six launches, plus the preflight; the lease needs 15. The build takes about 10 to 15 minutes before the slot and should not overlap a measuring run.

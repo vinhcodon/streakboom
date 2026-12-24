@@ -3,15 +3,19 @@
 # writes pet.json and memory.json back as the app would, with a field added (allowed). Never started by a live run.
 #   -Fault connect: a real TCP connection to this machine's own non-loopback address (a listener in this process), held for a second. Nothing leaves the machine.
 #   -Fault blip: the same connection, opened and closed within about 10 ms (the watch may miss it: that is the stated limit).
-param([string]$Data, [double]$Sec = 6, [string]$Fault = "none", [string]$Real = "")
+#   At its start it writes into its own local folder (-Local), as WebView2 does in the real build; -Fault wrongfolder writes into another identifier's folder
+#   (-Real) instead, as a duospike build would; -Fault silent writes nowhere.
+param([string]$Data, [double]$Sec = 6, [string]$Fault = "none", [string]$Real = "", [string]$Local = "")
 $ErrorActionPreference = "Stop"
 Start-Sleep -Milliseconds 300
+$startDir = switch ($Fault) { "wrongfolder" { $Real } "silent" { "" } default { $Local } }
+if ($startDir) { New-Item -ItemType Directory -Path (Join-Path $startDir "EBWebView") -Force | Out-Null; Set-Content -LiteralPath (Join-Path $startDir "EBWebView\standin-start.txt") "start" }
 switch ($Fault) {
   "readcmd" { Remove-Item -LiteralPath (Join-Path $Data "duo-cmd.txt") -ErrorAction SilentlyContinue } # a test build: runs the line and removes the file
   "log" { Add-Content -LiteralPath (Join-Path $Data "duo-log.txt") "1 provider request: brain_chat" }
   "dump" { Set-Content -LiteralPath (Join-Path $Data "duo-dump.txt") "state" }
   "result" { Set-Content -LiteralPath (Join-Path $Data "duo-cmd-result.txt") "dump ok=true" }
-  "touchreal" { if ($Real) { New-Item -ItemType Directory -Path $Real -Force | Out-Null; Set-Content -LiteralPath (Join-Path $Real "pet.json") "{}" } }
+  "touchreal" { Start-Sleep -Milliseconds 1500; if ($Real) { New-Item -ItemType Directory -Path $Real -Force | Out-Null; Set-Content -LiteralPath (Join-Path $Real "pet.json") "{}" } }
   "hotkey" {
     Add-Type -Namespace StandIn -Name Hk -MemberDefinition '[DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint m, uint vk);'
     [void][StandIn.Hk]::RegisterHotKey([IntPtr]::Zero, 7, 0x4003, 0x50) # Ctrl+Alt+P, held until the process ends
@@ -27,7 +31,7 @@ if ($Fault -in @("connect", "blip")) {
   } else { Set-Content -LiteralPath (Join-Path $Data "standin-no-address.txt") "no non-loopback IPv4 address" }
 }
 if ($Fault -eq "exit") { exit 0 } # the program ends early
-if ($Fault -ne "nowrite") {
+if ($Fault -notin @("nowrite", "silent")) {
   foreach ($k in @("pet", "memory")) {
     $p = Join-Path $Data "$k.json"
     if (-not (Test-Path -LiteralPath $p)) { continue }

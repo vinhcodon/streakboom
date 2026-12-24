@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { aiGate, parse } from "./state.ts";
+import { aiGate, chatCap, markPawsJoined, parse } from "./state.ts";
 import { parseMemory } from "./memory.ts";
 
 // The upgrade check (ADR-0205, C1 c1-c3-live-67): pet.json and memory.json exactly as 0.10.0 and 0.11.11 wrote them (synthetic, made by those versions'
@@ -55,4 +55,22 @@ for (const v of VERSIONS) {
   });
 }
 
-test.todo("ADR-0205's rule on the upgraded data: the cap is 60 until Paws joins today, then 120 (needs C2's day-joined rule; the call goes here once it exists)");
+for (const v of VERSIONS) {
+  test(`ADR-0205 on the data of ${v}: the cap is 60 until Paws joins today, then 120; the next day 60 again; a file without pawsDay gives 60`, () => {
+    const d = parse(read(v, "pet.json"), NOW);
+    assert.equal(d.ai.pawsDay, "", "no older build knew Paws");
+    assert.equal(chatCap(d.ai, NOW), 60);
+    const joined = markPawsJoined(d, NOW);
+    assert.equal(chatCap(joined.ai, NOW), 120);
+    assert.equal(aiGate({ ...joined, ai: { ...joined.ai, chat: 60 } }, "chat", NOW), "ok", "the 61st chat is allowed on the day Paws joined");
+    assert.equal(aiGate({ ...joined, ai: { ...joined.ai, chat: 119 } }, "chat", NOW), "ok");
+    assert.equal(aiGate({ ...joined, ai: { ...joined.ai, chat: 120 } }, "chat", NOW), "cap");
+    assert.deepEqual(parse(JSON.stringify(joined), NOW), joined, "the joined day survives the write-back");
+    assert.equal(chatCap(joined.ai, NOW + 24 * 3600 * 1000), 60, "the next day is back at 60");
+    const older = JSON.parse(JSON.stringify(joined)) as { ai: Record<string, unknown> };
+    delete older.ai.pawsDay; // an older build (0.11.x) saves the file again: it does not know the field
+    const back = parse(JSON.stringify(older), NOW);
+    assert.equal(back.ai.pawsDay, "");
+    assert.equal(chatCap(back.ai, NOW), 60, "the cap falls back to 60, never higher");
+  });
+}

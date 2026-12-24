@@ -82,6 +82,38 @@ function Get-RemoteConnections([int[]]$Pids, [string]$DryFile = "") {
   @($rows | Where-Object { $Pids -contains [int]$_[0] -and $_[3] -notin @("Listen", "Closed", "") -and -not (Test-Loopback $_[1]) } | ForEach-Object { "{0}:{1} {2}" -f $_[1], $_[2], $_[3] })
 }
 
+# The watch runs on its own thread (a runspace), so the invitation step can type while it samples. It records every sample's time; Stop-ConnWatch returns
+# the connections seen, the number of samples and the largest gap, the gap from the program's start to the first sample and from the last sample to the stop
+# included. -StallMs (dry only) makes it miss a stretch once, to show that a missed stretch is VOID.
+function Start-ConnWatch([int]$ProcessId, [DateTime]$StartUtc, [string]$DryFile = "", [int]$EveryMs = 50, [int]$StallMs = 0) {
+  $st = [hashtable]::Synchronized(@{ stop = $false; conns = (New-Object System.Collections.ArrayList); samples = 0; maxGap = 0.0; last = $StartUtc; error = "" })
+  $ps = [PowerShell]::Create()
+  [void]$ps.AddScript({
+    param($st, $procId, $dryFile, $every, $stall)
+    try {
+      $stalled = $false; $t0 = [DateTime]::UtcNow
+      while (-not $st.stop) {
+        $rows = if ($dryFile) { if (Test-Path -LiteralPath $dryFile) { @(Get-Content -LiteralPath $dryFile | Where-Object { $_ } | ForEach-Object { , ([string[]]($_ -split ',')) }) } else { @() } } else { @([ReleaseProbe.Tcp]::Rows()) }
+        foreach ($r in $rows) {
+          if ([int]$r[0] -eq $procId -and $r[3] -notin @("Listen", "Closed", "") -and $r[1] -notmatch '^(127\.|::1$|0\.0\.0\.0$|::$|::ffff:127\.)') { [void]$st.conns.Add(("{0}:{1} {2}" -f $r[1], $r[2], $r[3])) }
+        }
+        $now = [DateTime]::UtcNow; $g = ($now - $st.last).TotalMilliseconds; if ($g -gt $st.maxGap) { $st.maxGap = $g }; $st.last = $now; $st.samples++
+        if ($stall -and -not $stalled -and ($now - $t0).TotalMilliseconds -ge 800) { Start-Sleep -Milliseconds $stall; $stalled = $true }
+        Start-Sleep -Milliseconds $every
+      }
+    } catch { $st.error = $_.Exception.Message }
+  }).AddArgument($st).AddArgument($ProcessId).AddArgument($DryFile).AddArgument($EveryMs).AddArgument($StallMs)
+  [pscustomobject]@{ ps = $ps; handle = $ps.BeginInvoke(); st = $st }
+}
+function Stop-ConnWatch($W) {
+  $W.st.stop = $true; [void]$W.handle.AsyncWaitHandle.WaitOne(5000)
+  $end = ([DateTime]::UtcNow - $W.st.last).TotalMilliseconds
+  $finished = $W.handle.IsCompleted
+  try { $W.ps.EndInvoke($W.handle) | Out-Null } catch {}
+  $W.ps.Dispose()
+  [pscustomobject]@{ conns = @($W.st.conns | Select-Object -Unique); samples = $W.st.samples; maxGap = [Math]::Max($W.st.maxGap, $end); error = $W.st.error; finished = $finished }
+}
+
 # The app's real data folders (C1 c1-c3-live-68, point 4): names, sizes and write times only, never opened. A run fails if any of them changes.
 function Get-FolderPrint([string[]]$Folders) {
   @(foreach ($f in $Folders) {
@@ -93,9 +125,33 @@ function Compare-FolderPrint([string[]]$Before, [string[]]$After) {
   @(Compare-Object -ReferenceObject @($Before + "") -DifferenceObject @($After + "") | ForEach-Object { "{0} {1}" -f $(if ($_.SideIndicator -eq "=>") { "now" } else { "was" }), $_.InputObject })
 }
 
+# The build's identity (C1 c1-c3-live-72): since 84091a8 every build carries the text of both test identifiers, so the exe's strings cannot tell the release-check
+# build from duospike. Two things decide instead, both before anything is typed:
+#   1. the build record written by release-check-build.ps1 next to the exe: the releasecheck config, a commit that contains the guard's commit, and the exe's
+#      SHA-256 as it is now;
+#   2. at its start, the program writes into the releasecheck data folders and into no other identifier's (Get-StartFolder, polled after the start).
+function Test-BuildRecord([string]$Exe, [string]$Repo, [string]$GateCommit) {
+  $p = "$Exe.build.json"
+  if (-not (Test-Path -LiteralPath $p)) { return @("no build record $p (made by release-check-build.ps1)") }
+  $r = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
+  $bad = @()
+  if ($r.identifier -ne "com.streakboom.releasecheck") { $bad += "the record's identifier is '$($r.identifier)'" }
+  if ($r.config -ne "src-tauri/tauri.releasecheck.conf.json") { $bad += "the record's config is '$($r.config)'" }
+  $sha = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
+  if ($r.sha256 -ne $sha) { $bad += "the exe's SHA-256 $sha is not the record's $($r.sha256)" }
+  if (-not (Test-GateInBuild $Repo $GateCommit $r.commit)) { $bad += "the record's commit '$($r.commit)' does not contain the guard's commit '$GateCommit'" }
+  $bad
+}
+function Get-BuildCommit([string]$Exe) { $p = "$Exe.build.json"; if (Test-Path -LiteralPath $p) { (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json).commit } else { "" } }
+# Files under the given folders written after $Since: "own" (the releasecheck folders) and "other" (every other identifier's folders, the real ones included).
+function Get-StartFolder([string[]]$Own, [string[]]$Other, [DateTime]$Since) {
+  $newer = { param($fs) @(foreach ($f in $fs) { if (Test-Path -LiteralPath $f) { Get-ChildItem -LiteralPath $f -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -gt $Since -or $_.CreationTimeUtc -gt $Since } | ForEach-Object { $_.FullName } } }) }
+  [pscustomobject]@{ own = (& $newer $Own); other = (& $newer $Other) }
+}
+
 # The no-provider guarantee (the coordinator's choice, 2026-12-25): the build's commit contains the commit that makes the provider guard refuse the releasecheck
 # identifier. The checked build therefore differs from the release in that one refusal.
-function Test-GateInBuild([string]$Repo, [string]$GateCommit, [string]$BuildCommit) {
+function Test-GateInBuild([string]$Repo, [string]$GateCommit, [string]$BuildCommit) { # called by Test-BuildRecord with the record's commit
   if (-not $GateCommit -or -not $BuildCommit) { return $false }
   & git -C $Repo merge-base --is-ancestor $GateCommit $BuildCommit 2>$null
   $LASTEXITCODE -eq 0
