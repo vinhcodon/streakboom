@@ -79,7 +79,7 @@ It runs on `release-standin.ps1` in scratch folders, with a scratch lock and a s
 - Its 10 ms connection is recorded as caught or missed, without a verdict.
 - The table reader is compared with `Get-NetTCPConnection`.
 - Seven refusals come before anything starts.
-- The first version (without the watch, the real data and the identity) ran 2026-12-25 with 20 ok, 0 FAIL. This version has not run yet: the desktop was C2's at the time.
+- The first version (without the watch, the real data and the identity) ran 2026-12-25 with 20 ok, 0 FAIL. This version ran 2026-12-25 on `ecf8351` plus its fixes with 30 ok, 0 FAIL (largest gap of a clean case 342 ms; the 10 ms connection was missed). Its first run found four faults of the suite and the watch, fixed before it: the watch thread's own start-up counted as a gap (it now starts and waits before the program), a one-line connection list flattened into its fields, a 3 s dry run too short for the stand-in's start, and a variable that overwrote the suite's counter.
 
 ## Not shown, and why
 - **The invitation step has never run.** Its path (which window holds Peak's input after a double click with the group chat on, and whether UI Automation reads the chat's text) is read from the code, not seen. Any surprise there gives VOID, not a pass.

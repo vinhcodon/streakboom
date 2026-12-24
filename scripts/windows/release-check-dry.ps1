@@ -2,7 +2,7 @@
 # folder; no Streakboom program, no window touched, nothing sent off this machine (the connecting stand-in connects to this machine's own address). The clean
 # stand-in must pass every check; each fault must give exactly its own FAIL or VOID; the refusals must refuse before anything starts. Prints "ok"/"FAIL" per
 # check and exits 1 on any FAIL. It starts console stand-ins: run it only when the desktop is free (the coordinator says when).
-param([double]$RunSec = 3, [switch]$KeepScratch, [string]$Scratch = (Join-Path $env:TEMP ("release-dry-" + (Get-Date -Format "yyyyMMdd-HHmmss"))))
+param([double]$RunSec = 6, [switch]$KeepScratch, [string]$Scratch = (Join-Path $env:TEMP ("release-dry-" + (Get-Date -Format "yyyyMMdd-HHmmss"))))
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here "live-lock.ps1")
@@ -71,9 +71,9 @@ $cf = Join-Path $Scratch "conn.txt"; "0,142.250.1.1,443,Established" | Set-Conte
 Check ((@(Get-RemoteConnections @(4242) $cf)).Count -eq 0 -and (@(Get-RemoteConnections @(0) $cf)).Count -eq 1) "the connection probe counts only the given processes"
 "0,127.0.0.1,443,Established`n0,::1,443,Established`n0,10.0.0.5,80,Listen`n0,10.0.0.6,443,SynSent" | Set-Content $cf
 Check (((@(Get-RemoteConnections @(0) $cf)) -join "|") -eq "10.0.0.6:443 SynSent") "loopback and listening sockets are not counted; an attempt (SynSent) is"
-$m = @([ReleaseProbe.Tcp]::Rows() | Where-Object { $_[3] -eq "Established" } | ForEach-Object { "$($_[0]),$($_[1]),$($_[2])" } | Sort-Object)
-$n = @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | ForEach-Object { "$($_.OwningProcess),$($_.RemoteAddress),$($_.RemotePort)" } | Sort-Object)
-Check (@(Compare-Object $m $n).Count -le 2) "the fast table reader agrees with Get-NetTCPConnection ($($m.Count) and $($n.Count) established rows; at most 2 may differ as connections come and go)"
+$tm = @([ReleaseProbe.Tcp]::Rows() | Where-Object { $_[3] -eq "Established" } | ForEach-Object { "$($_[0]),$($_[1]),$($_[2])" } | Sort-Object)
+$tn = @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | ForEach-Object { "$($_.OwningProcess),$($_.RemoteAddress),$($_.RemotePort)" } | Sort-Object)
+Check (@(Compare-Object $tm $tn).Count -le 2) "the fast table reader agrees with Get-NetTCPConnection ($($tm.Count) and $($tn.Count) established rows; at most 2 may differ as connections come and go)"
 
 # 4. refusals, before anything starts
 $r = Invoke-Check "hotkeytaken" @("-DryHotkeyTaken") @("plain")

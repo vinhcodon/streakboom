@@ -109,6 +109,8 @@ try {
     $isFault = $Dry -and $case -eq $FaultCase
     $f = if ($isFault) { $Fault } else { "none" }
     $dc = if ($isFault) { $DryConnections } else { "" }
+    $watch = Start-ConnWatch -DryFile $dc -EveryMs $sampleMs -StallMs $(if ($isFault -or $FaultCase -eq "") { $DryStallMs } else { 0 })
+    Start-Sleep -Milliseconds 300 # the watch's thread is up and waiting before the program starts
     $job = New-PerfJob
     $rootPid = if ($Dry) {
       Start-InPerfJob -Job $job -Exe (Get-Command powershell.exe).Source -Arguments "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $here 'release-standin.ps1')`" -Data `"$Data`" -Sec $RunSec -Fault $f -Real `"$($realList[0])`" -Local `"$OwnLocal`""
@@ -116,7 +118,7 @@ try {
     # the watch, on its own thread: from the program's start to the moment its tree is closed, every gap measured
     $proc = Get-Process -Id $rootPid -ErrorAction SilentlyContinue
     $startUtc = if ($proc) { $proc.StartTime.ToUniversalTime() } else { [DateTime]::UtcNow }
-    $watch = Start-ConnWatch -ProcessId $rootPid -StartUtc $startUtc -DryFile $dc -EveryMs $sampleMs -StallMs $(if ($isFault -or $FaultCase -eq "") { $DryStallMs } else { 0 })
+    Set-ConnWatchTarget $watch $rootPid $startUtc
     $hot = @(); $probed = $false; $inviteRows = @()
     $identity = ""; $idDetail = "" # "" until decided; then pass, FAIL or VOID
     $t0 = [DateTime]::UtcNow

@@ -76,24 +76,31 @@ namespace ReleaseProbe {
 }
 function Test-Loopback([string]$Address) { $Address -match '^(127\.|::1$|0\.0\.0\.0$|::$|::ffff:127\.)' }
 function Get-RemoteConnections([int[]]$Pids, [string]$DryFile = "") {
-  $rows = if ($DryFile) {
-    if (Test-Path -LiteralPath $DryFile) { @(Get-Content -LiteralPath $DryFile | Where-Object { $_ } | ForEach-Object { , ([string[]]($_ -split ',')) }) } else { @() }
-  } else { @([ReleaseProbe.Tcp]::Rows()) }
+  $rows = New-Object System.Collections.ArrayList # filled row by row: PowerShell would flatten a single row into its fields
+  if ($DryFile) { if (Test-Path -LiteralPath $DryFile) { foreach ($line in (Get-Content -LiteralPath $DryFile)) { if ($line) { [void]$rows.Add([string[]]($line -split ',')) } } } }
+  else { foreach ($x in [ReleaseProbe.Tcp]::Rows()) { [void]$rows.Add($x) } }
   @($rows | Where-Object { $Pids -contains [int]$_[0] -and $_[3] -notin @("Listen", "Closed", "") -and -not (Test-Loopback $_[1]) } | ForEach-Object { "{0}:{1} {2}" -f $_[1], $_[2], $_[3] })
 }
 
 # The watch runs on its own thread (a runspace), so the invitation step can type while it samples. It records every sample's time; Stop-ConnWatch returns
 # the connections seen, the number of samples and the largest gap, the gap from the program's start to the first sample and from the last sample to the stop
 # included. -StallMs (dry only) makes it miss a stretch once, to show that a missed stretch is VOID.
-function Start-ConnWatch([int]$ProcessId, [DateTime]$StartUtc, [string]$DryFile = "", [int]$EveryMs = 50, [int]$StallMs = 0) {
-  $st = [hashtable]::Synchronized(@{ stop = $false; conns = (New-Object System.Collections.ArrayList); samples = 0; maxGap = 0.0; last = $StartUtc; error = "" })
+# Start it before the program (no -ProcessId): the thread warms up and waits, and Set-ConnWatchTarget gives it the process and its start time, so the thread's
+# own start-up is not counted as a gap of the watch.
+function Start-ConnWatch([int]$ProcessId = 0, [DateTime]$StartUtc = [DateTime]::UtcNow, [string]$DryFile = "", [int]$EveryMs = 50, [int]$StallMs = 0) {
+  $st = [hashtable]::Synchronized(@{ stop = $false; pid = $ProcessId; conns = (New-Object System.Collections.ArrayList); samples = 0; maxGap = 0.0; last = $StartUtc; error = "" })
   $ps = [PowerShell]::Create()
   [void]$ps.AddScript({
     param($st, $procId, $dryFile, $every, $stall)
     try {
+      [void][ReleaseProbe.Tcp]::Rows() # warm up
+      while ($st.pid -eq 0 -and -not $st.stop) { Start-Sleep -Milliseconds 5 }
+      $procId = $st.pid
       $stalled = $false; $t0 = [DateTime]::UtcNow
       while (-not $st.stop) {
-        $rows = if ($dryFile) { if (Test-Path -LiteralPath $dryFile) { @(Get-Content -LiteralPath $dryFile | Where-Object { $_ } | ForEach-Object { , ([string[]]($_ -split ',')) }) } else { @() } } else { @([ReleaseProbe.Tcp]::Rows()) }
+        $rows = New-Object System.Collections.ArrayList
+        if ($dryFile) { if (Test-Path -LiteralPath $dryFile) { foreach ($line in (Get-Content -LiteralPath $dryFile)) { if ($line) { [void]$rows.Add([string[]]($line -split ',')) } } } }
+        else { foreach ($x in [ReleaseProbe.Tcp]::Rows()) { [void]$rows.Add($x) } }
         foreach ($r in $rows) {
           if ([int]$r[0] -eq $procId -and $r[3] -notin @("Listen", "Closed", "") -and $r[1] -notmatch '^(127\.|::1$|0\.0\.0\.0$|::$|::ffff:127\.)') { [void]$st.conns.Add(("{0}:{1} {2}" -f $r[1], $r[2], $r[3])) }
         }
@@ -105,6 +112,7 @@ function Start-ConnWatch([int]$ProcessId, [DateTime]$StartUtc, [string]$DryFile 
   }).AddArgument($st).AddArgument($ProcessId).AddArgument($DryFile).AddArgument($EveryMs).AddArgument($StallMs)
   [pscustomobject]@{ ps = $ps; handle = $ps.BeginInvoke(); st = $st }
 }
+function Set-ConnWatchTarget($W, [int]$ProcessId, [DateTime]$StartUtc) { $W.st.last = $StartUtc; $W.st.pid = $ProcessId }
 function Stop-ConnWatch($W) {
   $W.st.stop = $true; [void]$W.handle.AsyncWaitHandle.WaitOne(5000)
   $end = ([DateTime]::UtcNow - $W.st.last).TotalMilliseconds
