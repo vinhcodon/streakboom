@@ -359,6 +359,9 @@ test("destroy.csv ties the destroy to its window: hidden-to-destroy time, an ear
   assert.equal(nohide.built_window, "");
   const old = row(["1000 box hidden", "47000 box destroyed after 45 s hidden", "60000 box built"]);
   assert.deepEqual([old.destroyed_window, old.built_window, old.hidden_ms, old.hidden_to_destroy_ms, old.note], ["", "", "", "", ""], "no window numbers: empty, no flag");
+  const scaled = (log) => markDestroy(ivs, log, [], 0.1).rows[0];
+  assert.doesNotMatch(scaled(["1000 box hidden (window 2)", "5627 box destroyed after 45 s hidden (window 2)", "9000 box built (window 3)"]).note, /early destroy/, "a dry run at 0.1 destroys after 4.5 s: no flag");
+  assert.match(scaled(["1000 box hidden (window 2)", "4000 box destroyed after 45 s hidden (window 2)", "9000 box built (window 3)"]).note, /early destroy: 3000 ms/, "under 45 s times the scale is still early");
   assert.equal(windowOf("box built (window 12)"), 12);
   assert.equal(windowOf("box built"), null);
 });

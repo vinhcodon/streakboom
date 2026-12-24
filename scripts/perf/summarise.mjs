@@ -282,10 +282,10 @@ export const IDLE_DESTROY_MS = 45000;
 export function windowOf(text) { const m = /\(window (\d+)\)\s*$/.exec(text); return m ? Number(m[1]) : null; }
 /**
  * C1 on #9: the destroy tied to its window. The last "box hidden (window N)" of the destroyed window before the destroy gives hidden_ms and
- * hidden_to_destroy_ms (under 45 s is an early destroy); the rebuild's number must be greater than the destroyed one (a failed build may use one up,
+ * hidden_to_destroy_ms (under 45 s, times the run's time scale for a dry run, is an early destroy); the rebuild's number must be greater than the destroyed one (a failed build may use one up,
  * so only greater, with the difference). A log without window numbers gives empty figures and no flag.
  */
-function windowFigures(log, d, built) {
+function windowFigures(log, d, built, timeScale = 1) {
   const empty = { destroyed_window: "", built_window: "", window_step: "", hidden_ms: "", hidden_to_destroy_ms: "" };
   if (!d) return { ...empty, flags: [] };
   const dw = windowOf(d.text);
@@ -294,12 +294,12 @@ function windowFigures(log, d, built) {
   const bw = built ? windowOf(built.text) : null;
   const flags = [];
   const gap = hidden ? d.t - hidden.t : null;
-  if (gap !== null && gap < IDLE_DESTROY_MS) flags.push(`early destroy: ${gap} ms after the box was hidden`);
+  if (gap !== null && gap < IDLE_DESTROY_MS * timeScale) flags.push(`early destroy: ${gap} ms after the box was hidden`);
   if (!hidden) flags.push(`no "box hidden" line of window ${dw} before the destroy`);
   if (bw !== null && bw <= dw) flags.push(`the rebuild's window ${bw} is not greater than the destroyed ${dw}`);
   return { destroyed_window: dw, built_window: bw ?? "", window_step: bw !== null ? bw - dw : "", hidden_ms: hidden ? hidden.t : "", hidden_to_destroy_ms: gap ?? "", flags };
 }
-export function markDestroy(intervals, logLines, sampleRows = []) {
+export function markDestroy(intervals, logLines, sampleRows = [], timeScale = 1) {
   const log = parseLog(logLines);
   const rows = [];
   const flag = new Map(); // launch -> "yes" | "no"
@@ -327,7 +327,7 @@ export function markDestroy(intervals, logLines, sampleRows = []) {
       : endedR.length === 1
       ? { box_renderer_pid: endedR[0].pid, box_renderer_mb: mb(endedR[0]), box_renderer: "identified" }
       : { box_renderer_pid: "", box_renderer_mb: "", box_renderer: endedR.length ? "not identified: more than one renderer ended" : "no renderer ended in the gap" };
-    const { flags, ...wf } = windowFigures(log, d, built);
+    const { flags, ...wf } = windowFigures(log, d, built, timeScale);
     const base = !d ? "no destroy line: 5b is not after a destroy" : inGap ? "" : d.t < from ? "the destroy came before the gap (inside 5a): 5b is not called after-destroy" : "the destroy came after the gap (inside 5b): 5b is not called after-destroy";
     rows.push({ launch, gap_from_ms: from, gap_to_ms: to, destroyed_ms: d ? d.t : "", in_gap: inGap ? 1 : 0, built_ms: built ? built.t : "", ...wf,
       ...(sampleRows.length ? { ended_in_gap: list(ended), ...box } : {}),
@@ -416,7 +416,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (existsSync(join(dir, "events.csv"))) intervals = markTalk(intervals, parseCsv(read("events.csv")));
   if (existsSync(join(dir, "duo-log.txt"))) intervals = markReplies(intervals, read("duo-log.txt").split("\n"));
   let destroyRows = null;
-  if (existsSync(join(dir, "duo-log.txt"))) { const m = markDestroy(intervals, read("duo-log.txt").split("\n"), parseCsv(read("samples.csv"))); intervals = m.intervals; destroyRows = m.rows; }
+  if (existsSync(join(dir, "duo-log.txt"))) { const m = markDestroy(intervals, read("duo-log.txt").split("\n"), parseCsv(read("samples.csv")), meta.timeScale ?? 1); intervals = m.intervals; destroyRows = m.rows; }
   writeFileSync(join(dir, "intervals.csv"), toCsv(intervals));
   writeFileSync(join(dir, "phases.csv"), toCsv(summarisePhases(intervals)));
   writeFileSync(join(dir, "phases-no-remark.csv"), toCsv(summarisePhases(intervals.filter((x) => !x.remark)))); // the same, without the intervals with a remark
