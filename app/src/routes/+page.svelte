@@ -23,7 +23,7 @@
   import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { introducePawsOnce, pickLine as pickPaws } from "$lib/invite";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
-  import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, BoxMirror, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
+  import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, BoxMirror, boxEvents, boxSend, loseDraft, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
   import type { BoxAction, BoxView } from "$lib/chatbox";
   import type { PetId } from "$lib/duo";
   import { LEAVE_PACE_PX_S, RETRY_SECS, isLeaveCommand, leaveDeadlineMs, mayLeave, nearerEdge } from "$lib/farewell";
@@ -2520,8 +2520,10 @@
   const entries = new Entries();
   const focusWaiters = new Map<number, (ok: boolean) => void>(); // row 6: the native worker's report of the focus it did (or not), by entry g
   let soloReturns = $state<{ id: string; text: string }[]>([]); // T3b2: returns that go to Peak's bubble input instead of the box
-  const restorer = new Restorer((id, text) => emitTo("chatbox", "chatbox-restore", { id, text }), (list) => (soloReturns = list));
+  const restorer = new Restorer((id, text) => toBox(id, text), (list) => (soloReturns = list));
   const boxMirror = new BoxMirror();
+  const toBox = boxSend(boxMirror, (m) => emitTo("chatbox", "chatbox-restore", m));
+  const box = boxEvents(boxMirror, restorer, { lostVisit: (how) => boxLost(how), reloaded: (w) => void invoke("chatbox_lost", { w }).catch(() => {}), show: () => pushBox(true) });
   /** T3b2 (row 30a, ADR-0186 decision 3): the box was destroyed or reloaded. The entry in progress ends, and every unsent text goes to Peak's bubble input,
    *  shown the next time it opens; no focus is taken and nothing is sent. The native side ends the visit once. */
   function boxLost(how: "destroyed" | "reloaded") {
@@ -2529,8 +2531,7 @@
     cancelInvitation(); // as on an explicit close: an invitation that has not started its entry must not open a box again
     endEntry(`the box was ${how}`);
     const waiting = entries.busy() ? [] : sendQueue.takeAll(); // during an entry the entry gives its own text back
-    const lost = boxMirror.take();
-    restorer.loseBox([...waiting, lost.draft], lost.applied);
+    loseDraft(boxMirror, restorer, waiting);
     boxComposing = false;
     const w = compositionWaiters; compositionWaiters = []; for (const r of w) r();
     void invoke("duo_log", { line: `box ${how}: ${soloReturns.length} return(s) wait for Peak's bubble input` }).catch(() => {});
@@ -4135,25 +4136,27 @@
       }));
       cleanups.push(await win.listen("duo-touch", () => { if (duoOn) cancelTalk("touch"); })); // a touch on Paws ends the talk, as a touch on Peak does
       void initDuo();
-      cleanups.push(await win.listen<{ page: string }>("chatbox-ready", (e) => {
-        if (boxMirror.ready(e.payload.page)) { boxLost("reloaded"); void invoke("chatbox_lost").catch(() => {}); return; }
-        pushBox(true);
-        restorer.retry(); // a return not acknowledged yet goes again, with its id
+      cleanups.push(await win.listen<{ page: string; win: number; draft: string; applied: string[] }>("chatbox-ready", (e) => {
+        if (!box.ready(e.payload)) return;
         // a box made or reloaded has no composition: one that was active in the old page never ends there, so an entry waiting for it must not wait forever
         if (boxComposing) { boxComposing = false; const w = compositionWaiters; compositionWaiters = []; for (const r of w) r(); }
       }));
-      cleanups.push(await win.listen<{ page: string; draft: string; applied: string[] }>("chatbox-draft", (e) => boxMirror.draft(e.payload.page, e.payload.draft, e.payload.applied)));
-      cleanups.push(await win.listen("chatbox-lost", () => { boxMirror.destroyed(); boxLost("destroyed"); }));
-      cleanups.push(await win.listen("chatbox-retired", () => boxMirror.retired())); // ADR-0203: a closed box destroyed by the program is not a loss
+      cleanups.push(await win.listen<{ page: string; draft: string; applied: string[] }>("chatbox-draft", (e) => box.draft(e.payload)));
+      cleanups.push(await win.listen<{ win: number; late: boolean }>("chatbox-lost", (e) => box.lost(e.payload)));
+      // ADR-0203: a closed box destroyed by the program is not a loss; before the destroy the page is asked, and says yes only for an empty and idle box
+      cleanups.push(await win.listen<{ win: number }>("chatbox-retired", (e) => box.retired(e.payload)));
+      cleanups.push(await win.listen<{ ask: number; win: number }>("chatbox-idle-ask", (e) => {
+        const ok = box.idleAsk(e.payload, { pending: fadeHeld(fadePending()), inviting: invitation !== null });
+        void invoke("chatbox_idle_answer", { ask: e.payload.ask, win: e.payload.win, ok }).catch(() => {});
+      }));
+      cleanups.push(await win.listen<{ ask: number }>("chatbox-idle-kept", (e) => box.idleKept(e.payload)));
       cleanups.push(await win.listen<string>("bubble-restored", (e) => {
         if (!soloReturns.some((r) => r.id === e.payload)) return; // a repeat of one already acknowledged
         restorer.acked(e.payload, "solo");
         void invoke("duo_log", { line: `return ${e.payload} acknowledged by the bubble` }).catch(() => {});
       }));
       cleanups.push(await win.listen<{ page: string; id: string; draft: string; applied: string[] }>("chatbox-restored", (e) => {
-        if (!boxMirror.isCurrent(e.payload.page)) return; // a page that was lost or replaced
-        boxMirror.draft(e.payload.page, e.payload.draft, e.payload.applied); // the acknowledgement and the draft that holds the text arrive as one
-        restorer.acked(e.payload.id, "box");
+        if (!box.restored(e.payload)) return;
         void invoke("duo_log", { line: `return ${e.payload.id} acknowledged by the box` }).catch(() => {});
       }));
       cleanups.push(await win.listen<{ g: number; ok: boolean }>("duo-entry-focused", (e) => focusWaiters.get(e.payload.g)?.(e.payload.ok)));
@@ -4164,13 +4167,7 @@
       }));
       // T3a (rows 16 to 19): the page tells the native clock when its pending work changes, and answers a completed fade for that completion only: end it,
       // or (once the hold acts) hold it, the guards rechecked here in the same step as the answer
-      let boxBusy = false; // ADR-0203: whether the page has something for the box, told to the native side when it changes: then its closed window is not destroyed
-      const holdTimer = setInterval(() => {
-        if (!duoOn) return;
-        holdReporter.report(fadeHeld(fadePending()));
-        const busy = fadeHeld(fadePending()) || restorer.waitsForBox(); // a reply still on its way counts too
-        if (busy !== boxBusy) { boxBusy = busy; void invoke("chatbox_keep", { busy }).catch(() => {}); }
-      }, 200);
+      const holdTimer = setInterval(() => { if (duoOn) holdReporter.report(fadeHeld(fadePending())); }, 200);
       cleanups.push(() => clearInterval(holdTimer));
       cleanups.push(await win.listen<number>("chatbox-fade-done", (e) => {
         const pending = fadeHeld(fadePending());

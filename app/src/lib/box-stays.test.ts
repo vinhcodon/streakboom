@@ -6,6 +6,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { pickLine } from "./invite.ts";
 import { UI } from "./ui.ts";
 import { placeLine } from "./delivery.ts";
+import { loseDraft } from "./entry.ts";
 
 const PAGE = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const slice = PAGE.slice(PAGE.indexOf("  async function invitePaws("));
@@ -132,7 +133,7 @@ test("Codex on #29: a box lost during Peak's line cancels the invitation on the 
   const env: Record<string, unknown> = {
     pawsMode: "chat", pawsOutNow: false, peakOutNow: true, boxStays: true, quiet: false, away: false, pose: "idle", panel: null, bubbleDraft: "",
     entries: { busy: () => false, end: () => null, takeHeld: () => true }, deferred: { closed: () => {} }, sendGate: { end: () => {} },
-    sendQueue: { takeAll: () => ["waiting"] }, boxMirror: { take: () => ({ draft: "draft", applied: [] }) }, boxComposing: false, compositionWaiters: [], soloReturns: [],
+    sendQueue: { takeAll: () => ["waiting"] }, boxMirror: { take: () => ({ draft: "draft", applied: [] }) }, boxComposing: false, compositionWaiters: [], soloReturns: [], loseDraft,
     restorer: { give: () => {}, giveSolo: () => {}, loseBox: (t: string[]) => ev.push(`lost ${t.join()}`) },
     ui: UI.vi, sayOne: (l: string[]) => l[0], isDozing: () => false, shelveCard: () => {}, refreshPawsOut: async () => {}, closePanel: () => {}, pause: async () => {}, addNote: () => {},
     scripted: () => new Promise<void>((r) => { go = r; }), sayAs: async () => {}, enterChatVisit: async () => { ev.push("entry"); return { outcome: "committed", g: 1 }; },

@@ -390,6 +390,12 @@ export class Restorer {
     this.boxGone = gone;
     return id;
   }
+  /** ADR-0203: the unsent draft of a box window that ended while another one is (or will be) in use: it goes back once. A return the old page had put into that
+   *  draft travels with the draft, not a second time on its own. Nothing else of the current box or entry is touched. */
+  recover(draft: string, applied: readonly string[] = []) {
+    for (const id of applied) if (this.pending.get(id)?.solo === false) this.pending.delete(id);
+    this.give([draft]);
+  }
   /** A new entry or an action from a box: returns go to the box again (those already for the solo input stay there). */
   boxUsed() { this.boxGone = false; }
   /** The returns for Peak's solo input that it has not acknowledged, oldest first: they travel with its chat view until it has (row 30c). */
@@ -407,30 +413,149 @@ export class Restorer {
 /** T3b2 (row 30a): what the pet page keeps of the box so that a loss does not lose the unsent text: the draft each box page last reported, kept in memory only.
  *  A second page that says it is ready is a reload. A word being composed is not reported, so it cannot be saved (ADR-0167 decision 2). */
 export class BoxMirror {
-  private current: string | null = null;
-  private last = { draft: "", applied: [] as string[] };
+  // ADR-0203: everything is kept per window number. A window that has ended (retired or lost) is final: no later ready, draft or answer brings it back.
+  private windows = new Map<number, BoxWindow>();
+  private top = 0; // the newest window anything was said about; only it can be the current box
+  private fenced = 0; // the window the pet page agreed to let go: nothing more is sent to it
+  private fencedAsk = 0; // the question that agreement answered
+  private keptAsk = 0; // the newest question the program has said "kept" to
   private lost = { draft: "", applied: [] as string[] };
-  /** The draft of the page that is current, with the returns already applied into it. A page that is not current (not ready yet, or retired) is ignored,
-   *  so a late message cannot bring a lost page's text back. */
-  draft(page: string, text: string, applied: readonly string[] = []) { if (page === this.current) this.last = { draft: text, applied: [...applied] }; }
-  isCurrent(page: string): boolean { return page === this.current; }
-  /** True when this is a reload: another page was ready before and its window was not reported destroyed. */
-  ready(page: string): boolean {
-    const reloaded = this.current !== null && this.current !== page;
-    if (reloaded) this.keep();
-    this.current = page;
-    return reloaded;
+  /** The draft of a page, with the returns already applied into it. A page whose window has ended, or that is not the one of its window, is ignored. */
+  draft(page: string, text: string, applied: readonly string[] = []) {
+    for (const w of this.windows.values()) if (w.page === page && !w.ended) { w.draft = text; w.applied = [...applied]; w.reported = true; }
   }
-  destroyed() { this.keep(); this.current = null; }
-  /** ADR-0203: the program destroyed a closed box with an empty field: the page is forgotten, so the next one is not a reload, and nothing counts as lost. */
-  retired() { this.current = null; this.last = { draft: "", applied: [] }; }
-  /** The draft of the lost page, taken once. */
+  /** The page the pet page takes to be the box ("": none). */
+  page(): string { return this.live()?.page ?? ""; }
+  private live(): BoxWindow | null { const w = this.windows.get(this.top); return w && w.page !== null && !w.ended ? w : null; }
+  isCurrent(page: string): boolean { return this.live()?.page === page; }
+  /** Whether a return may be sent to the box now: there is a living page and it has not been agreed to let it go. */
+  takesReturns(): boolean { return this.live() !== null && this.fenced !== this.top; }
+  private record(win: number): BoxWindow {
+    let w = this.windows.get(win);
+    if (!w) { w = { page: null, draft: "", applied: [], reported: false, ended: false, dead: new Set() }; this.windows.set(win, w); }
+    return w;
+  }
+  /** A page of window `win` says it is ready. `new`: the first page of a newer window. `replaced`: the same, and the window before it had not been reported
+   *  ended: a new window proves it is gone, so it ends now and its draft is there to be taken. `reload`: another page of the same window (the old draft is there to
+   *  be taken). `same`: said again, nothing changes. `stale`: an ended, older or reloaded-away page, nothing changes. */
+  arrive(page: string, win: number): "new" | "replaced" | "reload" | "same" | "stale" {
+    if (win < this.top) return "stale";
+    const w = this.record(win);
+    if (w.ended || w.dead.has(page)) return "stale";
+    if (w.page === page) return "same";
+    if (w.page !== null) {
+      this.lost = { draft: w.draft, applied: w.applied };
+      w.dead.add(w.page);
+      Object.assign(w, { page, draft: "", applied: [], reported: false }); // a fence stays: the window agreed to may still be on its way out
+      return "reload";
+    }
+    const before = this.windows.get(this.top);
+    const replaced = win > this.top && before !== undefined && before.page !== null && !before.ended;
+    if (replaced) this.end(before);
+    w.page = page;
+    this.top = win;
+    return replaced ? "replaced" : "new";
+  }
+  private end(w: BoxWindow) { this.lost = { draft: w.draft, applied: w.applied }; Object.assign(w, { ended: true, draft: "", applied: [] }); }
+  /** The window `win` was destroyed without the program meaning it; `late`: the program had built a newer one by then. `visit`: it was the box in use, the loss
+   *  ends the visit. `words`: only its unsent words are to be taken back. `nothing`: that window had already ended. */
+  destroyed(win: number, late = false): "visit" | "words" | "nothing" {
+    const w = this.record(win);
+    if (w.ended) return "nothing";
+    const newer = late || win < this.top;
+    this.end(w);
+    this.top = Math.max(this.top, win);
+    return newer ? "words" : "visit";
+  }
+  /** ADR-0203: the program destroyed the closed box of window `win`, which had an empty field: it has ended and nothing counts as lost. */
+  retired(win: number) {
+    Object.assign(this.record(win), { ended: true, draft: "", applied: [] });
+    this.top = Math.max(this.top, win);
+  }
+  /** The program has already given its word on this question or a later one. */
+  over(ask: number): boolean { return ask <= this.keptAsk; }
+  /** The living page of window `win` has reported an empty field. */
+  emptyIn(win: number): boolean { const w = this.live(); return w !== null && win === this.top && w.reported && w.draft.trim() === ""; }
+  fence(win: number, ask: number) { this.fenced = win; this.fencedAsk = ask; }
+  /** The window stays: the program said "kept" to that question. True: send what waits. Nothing else lifts a fence but a newer window. */
+  lift(ask: number): boolean {
+    this.keptAsk = Math.max(this.keptAsk, ask); // also when it comes before the question itself: that question then fences nothing
+    if (this.fenced === 0 || this.fencedAsk !== ask) return false;
+    this.fenced = 0;
+    return true;
+  }
+  retiring(): boolean { return this.live() !== null && this.fenced === this.top; }
+  /** The draft of the page that ended last, taken once. */
   take(): { draft: string; applied: string[] } { const t = this.lost; this.lost = { draft: "", applied: [] }; return t; }
-  private keep() {
-    if (this.current === null) return;
-    this.lost = this.last;
-    this.last = { draft: "", applied: [] };
-  }
+}
+type BoxWindow = { page: string | null; draft: string; applied: string[]; reported: boolean; ended: boolean; dead: Set<string> };
+
+/** ADR-0203: the pet page's answer, at the moment of the destroy, to "is the box of window `win` empty and idle". Yes only with nothing pending, no invitation
+ *  (from its first moment, before any entry exists), no return to the box, and an empty field reported by that window's own page; a yes fences that window: no
+ *  return is sent to it any more, it waits for the next window. */
+export function answerIdle(box: BoxMirror, ask: number, win: number, work: { pending: boolean; inviting: boolean; returns: boolean }): boolean {
+  if (box.over(ask) || work.pending || work.inviting || work.returns || !box.emptyIn(win)) return false;
+  box.fence(win, ask);
+  return true;
+}
+
+// ---------------------------------------------------------------- the pet page's handlers of the box (ADR-0203): the page listens, these decide, the order test drives them
+
+/** How a return reaches the box: addressed to the page the pet page takes to be the box (a page loaded again, or another window's, leaves it alone), held while there is none or it has agreed to let it go. */
+export function boxSend(mirror: BoxMirror, emit: (m: { id: string; text: string; page: string }) => Promise<unknown>) {
+  return (id: string, text: string) => mirror.takesReturns() ? emit({ id, text, page: mirror.page() }) : Promise.reject(new Error("no box window takes returns now"));
+}
+
+/** A lost or reloaded box's unsent words, after `waiting` (what had not been sent): to Peak's bubble input. */
+export function loseDraft(mirror: BoxMirror, restorer: Restorer, waiting: readonly string[]) {
+  const lost = mirror.take();
+  restorer.loseBox([...waiting, lost.draft], lost.applied);
+}
+
+export type BoxCalls = {
+  /** The box in use was destroyed or its page loaded again: the visit ends and the words go to the bubble (the page's boxLost, which calls `loseDraft`). */
+  lostVisit: (how: "destroyed" | "reloaded") => void;
+  /** Tell the program the box's page of window `win` was loaded again. */
+  reloaded: (win: number) => void;
+  /** A new box page is in place: send it its view, before anything else. */
+  show: () => void;
+};
+
+export function boxEvents(mirror: BoxMirror, restorer: Restorer, calls: BoxCalls) {
+  /** The unsent words of a window that ended beside the box in use go back once; nothing else is touched. */
+  const takeBack = () => { const old = mirror.take(); restorer.recover(old.draft, old.applied); };
+  return {
+    /** True: a new page is in place. */
+    ready(p: { page: string; win: number; draft: string; applied: readonly string[] }): boolean {
+      const arrived = mirror.arrive(p.page, p.win);
+      if (arrived === "stale" || arrived === "same") return false; // an ended or older window, or said again
+      if (arrived === "reload") { calls.lostVisit("reloaded"); calls.reloaded(p.win); return false; }
+      if (arrived === "replaced") takeBack(); // before anything is sent to the new page
+      mirror.draft(p.page, p.draft, p.applied);
+      calls.show();
+      restorer.retry(); // a return not acknowledged yet goes again, with its id
+      return true;
+    },
+    draft(p: { page: string; draft: string; applied: readonly string[] }) { mirror.draft(p.page, p.draft, p.applied); },
+    /** The box acknowledged a return. False: from a page that was lost or replaced. */
+    restored(p: { page: string; id: string; draft: string; applied: readonly string[] }): boolean {
+      if (!mirror.isCurrent(p.page)) return false;
+      mirror.draft(p.page, p.draft, p.applied); // the acknowledgement and the draft that holds the text arrive as one
+      restorer.acked(p.id, "box");
+      return true;
+    },
+    lost(p: { win: number; late: boolean }) {
+      const what = mirror.destroyed(p.win, p.late);
+      if (what === "visit") calls.lostVisit("destroyed");
+      else if (what === "words") takeBack(); // the late end of an older window
+    },
+    retired(p: { win: number }) { mirror.retired(p.win); },
+    /** The program's question at the moment of a destroy; `work`: what only the page knows. */
+    idleAsk(p: { ask: number; win: number }, work: { pending: boolean; inviting: boolean }): boolean {
+      return answerIdle(mirror, p.ask, p.win, { ...work, returns: restorer.waitsForBox() });
+    },
+    idleKept(p: { ask: number }) { if (mirror.lift(p.ask)) restorer.retry(); },
+  };
 }
 
 /** A return that arrives while a word is being composed waits until the composition settles: applied then, once, and only then acknowledged, so the field that

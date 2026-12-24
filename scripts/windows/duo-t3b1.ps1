@@ -54,6 +54,7 @@ param([string]$Exe = "", [Parameter(Mandatory = $true)][string]$Out,
       [switch]$Dry, [string]$Fault = "", [string]$FakeProgram = "", [string]$StandIn = "",
       [string]$Lease = "", [string]$LockFile = "", [int]$NeedMinutes = 25, [int]$MinValid = 0, [int]$HideOutMs = 300,
       [int]$AsleepTimes = 1, # the asleep case, this many times in one program session, each with its own result line
+      [int]$BoxAgeMs = 45000, # reopen: the closed box is not destroyed before it has been seen hidden this long (the program's figure; a dry run gives the stand-in's)
       [int]$StartBoundSec = 20, [switch]$StartCheck) # -StartCheck: start the program, see Peak, end: no case, no input (the harmless check of the start path)
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path # $PSScriptRoot is empty in a default of PowerShell 5.1
@@ -897,13 +898,22 @@ try {
     Start-Sleep -Seconds 3
     foreach ($entry in @("pawsinvite", "type:call Paws")) {
       CloseVisit $entry
-      Check ([bool](WaitLine $script:closedAt '^box destroyed after 45 s hidden' 60000)) "reopen (${entry}): the closed box is destroyed"
+      $gone = WaitLine $script:closedAt '^box destroyed after 45 s hidden' 60000
+      Check ([bool]$gone) "reopen (${entry}): the closed box is destroyed"
+      $seenHidden = @(LinesAfter $script:closedAt '^box hidden ') | Select-Object -Last 1
+      $old = if ($gone -and $gone.t -match '\(window (\d+)\)') { [int]$Matches[1] } else { 0 }
+      $age = if ($gone -and $seenHidden) { $gone.ms - $seenHidden.ms } else { -1 }
+      Note "INFO" "reopen (${entry}): first seen hidden at $($seenHidden.ms), destroyed at $($gone.ms), ${age} ms later (window $old)"
+      Check ($age -ge $BoxAgeMs) "reopen (${entry}): not destroyed before it was hidden $BoxAgeMs ms"
       Check ((Win $BOX $false) -eq [IntPtr]::Zero) "reopen (${entry}): its window is gone"
       Check (@(LinesAfter $script:closedAt '^box lost').Count -eq 0) "reopen (${entry}): no lost path"
       Start-Sleep -Seconds 1
       $t = Cmd $entry
       Check (WaitShown $BOX $true 8000) "reopen (${entry}): the invitation builds and shows the box again"
-      Check ([bool](WaitLine $t '^box built' 2000)) "reopen (${entry}): it is a new window"
+      $built = WaitLine $t '^box built' 2000
+      $new = if ($built -and $built.t -match '\(window (\d+)\)') { [int]$Matches[1] } else { 0 }
+      Note "INFO" "reopen (${entry}): old window $old, new window $new"
+      Check ($old -gt 0 -and $new -gt $old) "reopen (${entry}): it is a new window"
       Check ([bool](WaitLine $t '^entry g=\d+: committed' 8000)) "reopen (${entry}): the entry commits"
       Start-Sleep -Seconds 3
     }

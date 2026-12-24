@@ -22,6 +22,7 @@
   let input = $state<HTMLTextAreaElement | null>(null);
   let recallIdx = -1; // arrow up and down: where in the messages sent before (-1: not browsing)
   let slashSel = $state(0);
+  const boxWindow = Number(new URLSearchParams(location.search).get("w") ?? 0); // ADR-0203: which window of the box this page is in
   const pageId = Math.random().toString(36).slice(2); // T3b2: tells the pet page a reload from the same page
   // T3b2 (row 30a): the unsent draft is kept by the pet page too (memory only, never logged), so that a lost or reloaded box does not lose it; not while a word is composed
   $effect(() => { const d = draft; if (!composing) void emitTo("main", "chatbox-draft", { page: pageId, draft: d, applied: restores.ids() }).catch(() => {}); });
@@ -41,7 +42,7 @@
   const items = $derived(groupTurns(view.turns));
   const typingWho = $derived(view.typing);
   // what the program needs to know to treat the pointer (ADR-0147): whether the field is empty (the pointer leaving gives the box back only then)
-  $effect(() => { void invoke("chatbox_state", { empty: draft.trim() === "", content: true }).catch(() => {}); });
+  $effect(() => { void invoke("chatbox_state", { empty: draft.trim() === "", content: true, w: boxWindow }).catch(() => {}); });
   const allItems = $derived(items.filter((i) => i.kind === "group"));
   const shown = $derived(allItems);
   const t = $derived(boxStrings(view.lang));
@@ -110,7 +111,7 @@
     input?.focus();
   }
   function reportComposition(active: boolean) {
-    if (pawsMode === "chat") void invoke("chatbox_composition", { active }).catch(() => {});
+    if (pawsMode === "chat") void invoke("chatbox_composition", { active, w: boxWindow }).catch(() => {});
     else void emitTo("main", "chatbox-composing", active).catch(() => {});
   }
   /** A real close or hide, not an ordinary blur: a composition the typing program never ended is dropped here (Codex on #29). Only the settled text stays; held
@@ -141,7 +142,7 @@
       if (e.key === "Escape") { e.preventDefault(); slashOff = true; return; }
     }
     if (chatEnterSends(e) && !e.shiftKey) { e.preventDefault(); send(); return; } // Shift+Enter breaks the line
-    if (e.key === "Escape") { e.preventDefault(); if (draft) { draft = ""; settledDraft = ""; recallIdx = -1; void tick().then(grow); } else void invoke("chatbox_hide"); return; }
+    if (e.key === "Escape") { e.preventDefault(); if (draft) { draft = ""; settledDraft = ""; recallIdx = -1; void tick().then(grow); } else void invoke("chatbox_hide", { w: boxWindow }); return; }
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && (draft === "" || recallIdx !== -1)) {
       const r = recallStep(sent, recallIdx, e.key === "ArrowUp" ? -1 : 1);
       if (r.text !== null) { e.preventDefault(); recallIdx = r.idx; draft = r.text; settledDraft = r.text; queueMicrotask(grow); }
@@ -150,7 +151,7 @@
   }
   function togglePin() {
     pinned = !pinned;
-    void invoke("chatbox_pin", { on: pinned });
+    void invoke("chatbox_pin", { on: pinned, w: boxWindow });
   }
   async function refreshPresence() {
     presence = await invoke<{ peak: boolean; paws: boolean }>("duo_presence").catch(() => presence);
@@ -175,7 +176,7 @@
   });
   /** A double click on a pet opened the box: the pet is waiting in Rust (the page may not have existed when it was clicked). */
   async function takePrefill() {
-    const pet = await invoke<string | null>("chatbox_take_prefill").catch(() => null);
+    const pet = await invoke<string | null>("chatbox_take_prefill", { w: boxWindow }).catch(() => null);
     if (!pet) return;
     await refreshPresence();
     draft = withMention(draft, pet === "paws" ? "paws" : "peak", presence);
@@ -194,7 +195,7 @@
     const h = Math.ceil(inner.offsetHeight) + 16 + FADE_HEAD;
     if (Math.abs(h - lastFit) < 2) return;
     lastFit = h;
-    void invoke("chatbox_fit", { h }).catch(() => {});
+    void invoke("chatbox_fit", { h, w: boxWindow }).catch(() => {});
   }
   $effect(() => { if (!inner) return; const ro = new ResizeObserver(() => fit()); ro.observe(inner); fit(); return () => ro.disconnect(); });
   async function toBottom() {
@@ -216,14 +217,14 @@
       offs.push(await listen<number>("chatbox-shown", (e) => { boxGen = e.payload; }));
       offs.push(await listen<number>("chatbox-reset", (e) => resetAtClose(e.payload)));
       offs.push(await listen("chatbox-members", () => void refreshPresence())); // #17: who is in the chat changed
-      offs.push(await listen<{ id: string; text: string }>("chatbox-restore", (e) => returnsHeld.arrive(composing, e.payload.id, e.payload.text))); // #19: waiting messages not sent (the visit was dismissed) come back to the field
+      offs.push(await listen<{ id: string; text: string; page: string }>("chatbox-restore", (e) => { if (e.payload.page === pageId) returnsHeld.arrive(composing, e.payload.id, e.payload.text); })); // #19: waiting messages not sent (the visit was dismissed) come back to the field
       pawsMode = await invoke<string>("duo_paws_mode").catch(() => "walk");
       offs.push(await listen<number>("chatbox-fade", (e) => { fade = e.payload; }));
       offs.push(await listen<string>("chatbox-dev-draft", (e) => { draft = e.payload; settledDraft = e.payload; })); // a test aid (T3a): a draft without a key
       engaged = await invoke<boolean>("chatbox_mode").catch(() => false);
-      void invoke("chatbox_pin", { on: pinned });
+      void invoke("chatbox_pin", { on: pinned, w: boxWindow });
       offs.push(await listen("chatbox-open", () => { void refreshPresence(); setTimeout(() => input?.focus(), 30); void takePrefill(); }));
-      await emitTo("main", "chatbox-ready", { page: pageId }).catch(() => {});
+      await emitTo("main", "chatbox-ready", { page: pageId, win: boxWindow, draft, applied: restores.ids() }).catch(() => {});
     })();
     // the box is shown before this page has loaded the first time, so the event of opening can be missed: take the focus when the page is ready and whenever the window gets it
     const focusInput = () => input?.focus();

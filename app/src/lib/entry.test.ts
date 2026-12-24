@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { DeferredPress, ENTRY_DEADLINE_MS, Entries, onDeferredEvent, Membership, Restorer, RestoreInbox, HeldReturns, BoxMirror, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
+import { DeferredPress, ENTRY_DEADLINE_MS, Entries, onDeferredEvent, Membership, Restorer, RestoreInbox, HeldReturns, BoxMirror, answerIdle, loseDraft, entryTurn, nativeEntryHost, tuckPaws, type EntryPage, type MemberAnswer } from "./entry.ts";
 import { SendQueue } from "./send-queue.ts";
 
 // T2a of ADR-0167 (issue 23), with the return of comment 7235779508. The page's whole continuation is entryTurn, its host is nativeEntryHost and its
@@ -468,8 +468,8 @@ test("the page and Rust: both invitation paths re-check the committed visit afte
   assert.ok(src.includes('await invoke<string>("duo_membership", { out })'));
   assert.ok(rust.includes("let done = ENTRY.guarded(g, false, || { reached = with_box(&app, |w| match w {"), "the show worker checks the generation under the gate's lock at the effect");
   assert.ok(rust.includes("if let Err(e) = persist(s) { s.pets.paws = before; return Err(e.to_string()); }"));
-  assert.ok(box.includes("returnsHeld.arrive(composing, e.payload.id, e.payload.text)") && box.includes("reportComposition(true)") && box.includes('invoke("chatbox_composition", { active })'));
-  assert.ok(/listen(?:<\{ page: string \}>)?\("chatbox-ready"[\s\S]{0,600}if \(boxComposing\) \{ boxComposing = false;/.test(src));
+  assert.ok(box.includes("returnsHeld.arrive(composing, e.payload.id, e.payload.text)") && box.includes("e.payload.page === pageId") && box.includes("reportComposition(true)") && box.includes('invoke("chatbox_composition", { active, w: boxWindow })'));
+  assert.ok(/listen(?:<\{ page: string[^>]*\}>)?\("chatbox-ready"[\s\S]{0,900}if \(boxComposing\) \{ boxComposing = false;/.test(src));
 });
 
 // ---------------------------------------------------------------- row 6 (ADR-0167; Vinh 2026-11-28): show AND focus at the commit
@@ -866,18 +866,18 @@ test("Codex 2026-12-23: a loss in any order of apply, mirror and the two acknowl
     const sent: [string, string][] = [];
     const r = new Restorer(async (id, text) => { sent.push([id, text]); }, (l) => (solo = l));
     const mirror = new BoxMirror(), box = new RestoreInbox();
-    mirror.ready("p1");
+    mirror.arrive("p1", 1);
     r.give(["alpha"]);
     let draft = "";
     if (order !== "not-applied") draft = box.apply(draft, "r1", "alpha").draft;
     if (order === "applied-mirrored") mirror.draft("p1", draft, box.ids());
     if (order === "acked-before-loss") { mirror.draft("p1", draft, box.ids()); r.acked("r1", "box"); }
-    mirror.destroyed();
+    mirror.destroyed(1);
     const lost = mirror.take();
     r.loseBox([lost.draft], lost.applied);
     if (order === "ack-after-loss") { r.acked("r1", "box"); assert.equal(mirror.isCurrent("p1"), false); }
     mirror.draft("p1", "late", ["r1"]); // a late draft of the retired page
-    mirror.destroyed();
+    mirror.destroyed(1);
     assert.equal(mirror.take().draft, "", order);
     const bubble = new RestoreInbox();
     let got = "";
@@ -898,24 +898,26 @@ test("a failed invitation from the bubble gives its text to the bubble only, and
 
 test("T3b2 row 30a: the mirror gives the lost page's draft once, on a destroy and on a reload", () => {
   const m = new BoxMirror();
-  assert.equal(m.ready("p1"), false);
+  assert.equal(m.arrive("p1", 1), "new");
   m.draft("p1", "half a sentence");
-  m.destroyed();
+  assert.equal(m.destroyed(1), "visit");
   assert.equal(m.take().draft, "half a sentence");
   assert.equal(m.take().draft, "");
-  assert.equal(m.ready("p2"), false, "a box made again is not a reload");
+  assert.equal(m.arrive("p2", 2), "new", "a box made again is not a reload");
   m.draft("p2", "typed before the reload");
   m.draft("p3", "", []); // the reloaded page reports its empty field before it says it is ready
-  assert.equal(m.ready("p3"), true);
+  assert.equal(m.arrive("p3", 2), "reload");
   assert.equal(m.take().draft, "typed before the reload");
-  assert.equal(m.ready("p3"), false, "the same page ready again is not a reload");
+  assert.equal(m.arrive("p3", 2), "same", "the same page ready again is not a reload");
 });
 
 test("T3b2: the pages are wired to it (the draft mirrored outside composition, the loss handled before anything is sent to the new page)", () => {
   const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const page = read("../routes/+page.svelte");
-  assert.match(page, /boxMirror\.ready\(e\.payload\.page\)\) \{ boxLost\("reloaded"\); void invoke\("chatbox_lost"\)[^\n]*return; \}\n\s+pushBox\(true\);/);
-  assert.match(page, /listen\("chatbox-lost", \(\) => \{ boxMirror\.destroyed\(\); boxLost\("destroyed"\); \}\)/);
+  assert.match(page, /lostVisit: \(how\) => boxLost\(how\), reloaded: \(w\) => void invoke\("chatbox_lost", \{ w \}\)/);
+  assert.match(page, /if \(!box\.ready\(e\.payload\)\) return;/);
+  assert.match(page, /box\.lost\(e\.payload\)/);
+  assert.match(page, /box\.idleAsk\(e\.payload, \{ pending: fadeHeld\(fadePending\(\)\), inviting: invitation !== null \}\)/);
   assert.match(page, /returned: soloReturns/);
   assert.match(read("../routes/chatbox/+page.svelte"), /if \(!composing\) void emitTo\("main", "chatbox-draft"/);
   const bubble = read("../routes/bubble/+page.svelte");
@@ -929,7 +931,7 @@ function pageLoss(env: Record<string, unknown>) {
   const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const fn = (name: string) => { const a = src.indexOf(`  function ${name}(`); assert.ok(a > 0, name); return src.slice(a, src.indexOf("\n  }\n", a) + 4); };
   const body = stripTypeScriptTypes("const cancelInvitation = () => {};\n" + fn("endEntry") + fn("boxLost"));
-  return new Function("env", `with (env) { ${body}; return boxLost; }`)(env) as (how: string) => void;
+  return new Function("env", `with (env) { ${body}; return boxLost; }`)({ loseDraft, ...env }) as (how: string) => void;
 }
 
 test("a box lost during a held entry, in every order of the earlier return's apply, mirror and acknowledgement: each text exactly once, in the bubble", async () => {
@@ -945,7 +947,7 @@ test("a box lost during a held entry, in every order of the earlier return's app
     const sent: string[] = [];
     const restorer = new Restorer(async (id) => { sent.push(id); }, (l) => (solo = l));
     const mirror = new BoxMirror(), boxInbox = new RestoreInbox();
-    mirror.ready("p1");
+    mirror.arrive("p1", 1);
     restorer.give(["alpha"]);
     let draft = typed;
     if (r1 !== "not applied") draft = boxInbox.apply(draft, "r1", "alpha").draft;
@@ -962,7 +964,7 @@ test("a box lost during a held entry, in every order of the earlier return's app
       entries, restorer, boxMirror: mirror, sendQueue: sq, deferred: { closed: () => {} }, sendGate: { end: () => {} }, invoke: async () => {},
       boxComposing: false, compositionWaiters: [], soloReturns: [],
     });
-    if (how === "destroyed") { mirror.destroyed(); boxLost(how); } else { assert.ok(mirror.ready("p2")); boxLost(how); }
+    if (how === "destroyed") { mirror.destroyed(1); boxLost(how); } else { assert.equal(mirror.arrive("p2", 1), "reload"); boxLost(how); }
     if (r1 === "ack after" && mirror.isCurrent("p1")) restorer.acked("r1", "box");
     if (stage === "join held") { prog.releaseMember(); await ticks(); while (prog.heldMemberCount()) { prog.releaseMember(); await ticks(); } }
     else while (prog.heldFocusCount()) { prog.releaseFocus(); await ticks(); }
@@ -984,7 +986,7 @@ test("Codex on #29: a return during a composition waits; after the composition i
     let solo: { id: string; text: string }[] = [];
     const r = new Restorer(async () => {}, (l) => (solo = l));
     const mirror = new BoxMirror(), inbox = new RestoreInbox();
-    mirror.ready("p1");
+    mirror.arrive("p1", 1);
     mirror.draft("p1", "typed ", []); // the last settled draft; the candidate "ti" is in the field and not reported
     let field = "typed ti", composing = true;
     const mirrored: string[] = ["typed "];
@@ -1005,7 +1007,7 @@ test("Codex on #29: a return during a composition waits; after the composition i
       assert.deepEqual(mirrored, ["typed ", "typed tí\nalpha"]);
       assert.equal(r.waiting().length, 0);
     } else {
-      if (end === "box destroyed") mirror.destroyed(); else assert.ok(mirror.ready("p2"));
+      if (end === "box destroyed") mirror.destroyed(1); else assert.equal(mirror.arrive("p2", 1), "reload");
       const lost = mirror.take();
       r.loseBox([lost.draft], lost.applied);
       const got = solo.map((x) => x.text);
@@ -1054,11 +1056,11 @@ test("Codex on #29: a box lost during the entry, the native effect held and rele
 
 test("ADR-0203: a box page destroyed by the program is forgotten, not lost", () => {
   const m = new BoxMirror();
-  m.ready("a");
+  m.arrive("a", 1);
   m.draft("a", "", []);
-  m.retired();
+  m.retired(1);
   assert.equal(m.isCurrent("a"), false);
-  assert.equal(m.ready("b"), false, "the next page is not a reload");
+  assert.equal(m.arrive("b", 2), "new", "the next page is not a reload");
   assert.deepEqual(m.take(), { draft: "", applied: [] });
 });
 
@@ -1071,4 +1073,75 @@ test("ADR-0203: a return to the box counts until it is acknowledged; one for the
   assert.equal(r.waitsForBox(), false);
   r.giveSolo(["hello again"]);
   assert.equal(r.waitsForBox(), false);
+});
+
+// ADR-0203 after Codex on #29: one number per box window; the destroy needs a fresh yes
+test("ADR-0203: the late end of an old window clears neither the new page nor its draft, in both orders", () => {
+  for (const end of ["retired", "destroyed"] as const) {
+    const late = new BoxMirror();
+    late.arrive("old", 1);
+    assert.equal(late.arrive("new", 2), "replaced", "a newer window is not a reload, though the old end has not arrived");
+    late.draft("new", "typed");
+    if (end === "retired") late.retired(1); else assert.equal(late.destroyed(1), "nothing");
+    assert.ok(late.isCurrent("new"));
+    assert.equal(late.emptyIn(2), false);
+    const inOrder = new BoxMirror();
+    inOrder.arrive("old", 1);
+    if (end === "retired") inOrder.retired(1); else assert.equal(inOrder.destroyed(1), "visit");
+    assert.equal(inOrder.arrive("new", 2), "new");
+    assert.ok(inOrder.isCurrent("new"));
+  }
+  const m = new BoxMirror();
+  m.arrive("new", 2);
+  assert.equal(m.arrive("old", 1), "stale");
+  assert.ok(m.isCurrent("new"));
+});
+
+test("ADR-0203: the box is let go only on a fresh empty and idle answer for its own window", () => {
+  const idle = { pending: false, inviting: false, returns: false };
+  const m = new BoxMirror();
+  assert.equal(answerIdle(m, 9, 1, idle), false, "no page yet");
+  m.arrive("a", 1);
+  assert.equal(answerIdle(m, 9, 1, idle), false, "no draft report yet");
+  m.draft("a", "");
+  assert.equal(answerIdle(m, 9, 2, idle), false, "another window is asked about");
+  assert.equal(answerIdle(m, 9, 1, { ...idle, inviting: true }), false, "an invitation before any entry exists");
+  assert.equal(answerIdle(m, 9, 1, { ...idle, returns: true }), false, "a return made since the last look");
+  assert.equal(answerIdle(m, 9, 1, { ...idle, pending: true }), false);
+  m.draft("a", "x");
+  assert.equal(answerIdle(m, 9, 1, idle), false);
+  m.draft("a", "");
+  assert.equal(m.retiring(), false);
+  assert.equal(answerIdle(m, 9, 1, idle), true);
+  assert.equal(m.retiring(), true, "nothing is sent to it any more");
+  assert.equal(m.lift(8), false, "an earlier question's word");
+  assert.equal(m.lift(9), true);
+  assert.equal(m.retiring(), false);
+  assert.equal(answerIdle(m, 9, 1, idle), false, "a question already said kept to");
+  m.lift(11); // the word comes before its question
+  assert.equal(answerIdle(m, 11, 1, idle), false);
+  assert.equal(m.retiring(), false, "no fence is left behind");
+  answerIdle(m, 12, 1, idle);
+  m.arrive("b", 2);
+  assert.equal(m.retiring(), false, "the next window takes the returns");
+  assert.equal(answerIdle(m, 13, 2, idle), false, "the old page's report does not count for the new one");
+});
+
+test("ADR-0203: after a yes the returned text reaches the living box when the window stays, and the new one when an invitation started after the yes", async () => {
+  const idle = { pending: false, inviting: false, returns: false };
+  for (const outcome of ["kept", "retired"] as const) {
+    const m = new BoxMirror();
+    const got: string[] = [];
+    const restorer = new Restorer((id, text) => { if (m.retiring()) return Promise.reject(new Error("retiring")); got.push(text); return Promise.resolve(); });
+    m.arrive("a", 1);
+    m.draft("a", "");
+    assert.equal(answerIdle(m, 4, 1, idle), true); // too late for the program, or followed by an invitation
+    restorer.give(["carried"]);
+    assert.deepEqual(got, [], "held back");
+    if (outcome === "kept") { assert.equal(m.lift(4), true); restorer.retry(); }
+    else { m.retired(1); m.arrive("b", 2); restorer.retry(); }
+    assert.deepEqual(got, ["carried"], outcome);
+  }
+  const reloaded = new BoxMirror(); // the pet page was loaded again: it knows no box page
+  assert.equal(answerIdle(reloaded, 5, 1, idle), false);
 });
