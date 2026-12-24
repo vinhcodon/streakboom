@@ -1304,13 +1304,39 @@ fn box_lost(app: &AppHandle) {
     end_box_session(app);
 }
 
-/// The pet page saw the box's page load again: the same end, and the box leaves the screen.
+/// ADR-0203: a box window has exactly one page in its life. The window number whose second load has been acted on (0: none).
+static BOX_RELOADED: AtomicU64 = AtomicU64::new(0);
+/// Window `serial`'s page was loaded again: the window is lost. Once per window, and never on the caller's thread: the caller is the main thread, and the
+/// box's lock may be held by a build or a destroy that waits for it.
+fn box_reloaded(app: &AppHandle, serial: u64) {
+    if BOX_RELOADED.swap(serial, Ordering::SeqCst) == serial { return; }
+    let app = app.clone();
+    std::thread::spawn(move || end_reloaded_box(&app, serial));
+}
+fn end_reloaded_box(app: &AppHandle, serial: u64) {
+    let _l = BOX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !crate::boxlife::still_that_window(serial, BOX_SERIAL.load(Ordering::SeqCst), BOX_RETIRED.load(Ordering::SeqCst)) { return; } // replaced or retired meanwhile
+    log(app, &format!("box page loaded again (window {serial})"));
+    let _ = app.emit_to("main", "chatbox-reloaded", serde_json::json!({ "win": serial, "entry": ENTRY.named() }));
+    box_lost(app); // before the window is marked: a retired window's session is not ended
+    let Some(win) = app.get_webview_window(BOX_LABEL) else { return };
+    BOX_RETIRED.store(serial, Ordering::SeqCst); // its end is not a second loss, and a showing waits for it and builds the next
+    if win.destroy().is_err() {
+        BOX_RETIRED.store(0, Ordering::SeqCst);
+        log(app, "box page loaded again: the destroy was refused");
+        hide_box(&win, next_close_gen());
+        return;
+    }
+    drop(win);
+    let end = Instant::now() + BOX_GONE_BOUND;
+    while app.get_webview_window(BOX_LABEL).is_some() && Instant::now() < end { std::thread::sleep(Duration::from_millis(20)); }
+}
+
+/// The pet page heard two pages for window `w`: the same end, should the program not have seen the second load.
 #[tauri::command]
 pub fn chatbox_lost(app: AppHandle, w: u64) {
-    let serial = BOX_SERIAL.load(Ordering::SeqCst);
-    if !enabled() || !crate::boxlife::still_that_window(w, serial, BOX_RETIRED.load(Ordering::SeqCst)) { return; } // about the window whose page was loaded again, no other
-    box_lost(&app);
-    if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box(&w, next_close_gen()); emit_fade(&app, 1000); }
+    if !enabled() || !crate::boxlife::still_that_window(w, BOX_SERIAL.load(Ordering::SeqCst), BOX_RETIRED.load(Ordering::SeqCst)) { return; }
+    box_reloaded(&app, w);
 }
 
 /// The box as the ambient log: transparent to the mouse, no focus, shown without taking the keyboard from the program that has it.
@@ -1758,19 +1784,15 @@ pub fn chatbox_fit(app: AppHandle, h: f64, w: u64) {
 }
 
 /// The stamp of the last report taken from the box's page.
-static BOX_STATE_STAMP: Mutex<(u64, u64, u64)> = Mutex::new((0, 0, 0));
-/// Which load of a box page this is: a page asks once as it starts. A counter of the program, so two loads of one window are ordered whatever the clock does.
-static BOX_LOADS: AtomicU64 = AtomicU64::new(0);
-#[tauri::command]
-pub fn chatbox_load() -> u64 { BOX_LOADS.fetch_add(1, Ordering::SeqCst) + 1 }
+static BOX_STATE_STAMP: Mutex<(u64, u64)> = Mutex::new((0, 0));
 /// What the page knows that the pointer watcher needs: whether the field is empty and whether anything is showing.
 #[tauri::command]
-pub fn chatbox_state(empty: bool, content: bool, w: u64, born: u64, seq: u64) {
+pub fn chatbox_state(empty: bool, content: bool, w: u64, seq: u64) {
     if w != BOX_SERIAL.load(Ordering::SeqCst) { return; } // the late word of an older window's page (ADR-0203)
     // the order in which two of a page's commands reach the program is not promised: an older report does not undo a newer one
     let mut last = BOX_STATE_STAMP.lock().unwrap();
-    if !crate::boxlife::newer(*last, (w, born, seq)) { return; }
-    *last = (w, born, seq);
+    if !crate::boxlife::newer(*last, (w, seq)) { return; }
+    *last = (w, seq);
     BOX_DRAFT_EMPTY.store(empty, Ordering::SeqCst);
     BOX_HAS_CONTENT.store(content, Ordering::SeqCst);
 }
@@ -2580,7 +2602,14 @@ fn make_box(app: &AppHandle, engaged: bool) {
     let serial = BOX_SERIAL.load(Ordering::SeqCst) + 1;
     BOX_SERIAL.store(serial, Ordering::SeqCst);
     forget_box_page(); // also when the old window's end has not arrived yet
+    let app_load = app.clone();
+    let loads = AtomicU64::new(0);
     let built = WebviewWindowBuilder::new(app, BOX_LABEL, WebviewUrl::App(format!("chatbox?w={serial}").into()))
+        .on_page_load(move |_, p| {
+            // only the box's own address counts (not a blank page before the first navigation)
+            if !matches!(p.event(), tauri::webview::PageLoadEvent::Started) || !crate::boxlife::is_box_page(p.url().path()) { return; }
+            if loads.fetch_add(1, Ordering::SeqCst) == 0 { log(&app_load, &format!("box page loaded (window {serial})")); } else { box_reloaded(&app_load, serial); }
+        })
         .title("Streakboom chat")
         .inner_size(BOX_W, BOX_H)
         .decorations(false).transparent(true).always_on_top(true).skip_taskbar(true).resizable(false).shadow(false)

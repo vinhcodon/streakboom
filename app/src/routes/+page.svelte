@@ -4137,13 +4137,14 @@
       }));
       cleanups.push(await win.listen("duo-touch", () => { if (duoOn) cancelTalk("touch"); })); // a touch on Paws ends the talk, as a touch on Peak does
       void initDuo();
-      cleanups.push(await win.listen<{ page: string; born: number; seq: number; win: number; draft: string; applied: string[] }>("chatbox-ready", (e) => {
+      cleanups.push(await win.listen<{ page: string; seq: number; win: number; draft: string; applied: string[] }>("chatbox-ready", (e) => {
         if (!box.ready(e.payload)) return;
         // a box made or reloaded has no composition: one that was active in the old page never ends there, so an entry waiting for it must not wait forever
         if (boxComposing) { boxComposing = false; const w = compositionWaiters; compositionWaiters = []; for (const r of w) r(); }
       }));
       cleanups.push(await win.listen<{ page: string; seq: number; draft: string; applied: string[] }>("chatbox-draft", (e) => box.draft(e.payload)));
       cleanups.push(await win.listen<{ win: number; late: boolean; entry: number }>("chatbox-lost", (e) => box.lost(e.payload)));
+      cleanups.push(await win.listen<{ win: number; entry: number }>("chatbox-reloaded", (e) => box.loadedAgain(e.payload)));
       // ADR-0203: a closed box destroyed by the program is not a loss; before the destroy the page is asked, and says yes only for an empty and idle box
       cleanups.push(await win.listen<{ win: number }>("chatbox-retired", (e) => box.retired(e.payload)));
       cleanups.push(await win.listen<{ ask: number; win: number }>("chatbox-idle-ask", (e) => {

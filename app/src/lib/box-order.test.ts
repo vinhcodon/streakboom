@@ -18,10 +18,9 @@ class BoxPage {
   queue: Msg[] = [];
   id: string;
   win: number;
-  born: number;
   seq = 0;
   field: string;
-  constructor(id: string, win: number, field = "", born = win * 10) { this.id = id; this.win = win; this.field = field; this.born = born; }
+  constructor(id: string, win: number, field = "") { this.id = id; this.win = win; this.field = field; }
 }
 
 function world() {
@@ -41,7 +40,7 @@ function world() {
   const pet = {
     ready(p: BoxPage) {
       know(p);
-      const m = { ...said(p), born: p.born, win: p.win };
+      const m = { ...said(p), win: p.win };
       return msg(`ready ${JSON.stringify(m)}`, () => { if (box.ready(m)) goneBelow(p.win); });
     },
     draft(p: BoxPage) { const m = said(p); return msg(`draft ${JSON.stringify(m)}`, () => box.draft(m)); },
@@ -55,6 +54,11 @@ function world() {
         assert.ok(entry.visits === before || entry.newest === published, "a loss ended an entry begun after it was published");
         gone(win);
       });
+    },
+    /** The program's own word that the window's page was loaded again. */
+    loadedAgain(win: number) {
+      const published = entry.newest;
+      return msg(`loaded again ${win} ${published}`, () => { box.loadedAgain({ win, entry: published }); gone(win); });
     },
     retired(win: number) { return msg(`retired ${win}`, () => { box.retired({ win }); gone(win); }); },
     kept(ask: number) { return msg(`kept ${ask}`, () => box.idleKept({ ask })); },
@@ -175,24 +179,24 @@ test("a box asked, then kept, retired or nothing heard, with a return made meanw
         if (asked && !decided && !(yes && outcome === "silent")) s.push(() => { decided = true; retiring = yes && outcome === "retired"; native.push(retiring ? w.pet.retired(1) : w.pet.kept(7)); });
         if (!given) s.push(() => { given = true; w.restorer.give(["carried"]); });
         next(s, again);
-        // window 1's page is loaded again at any moment, and an entry may then take returns for the box again
-        if (reloads && !reloaded && !(built && retiring)) s.push(() => { reloaded = true; again1.queue.push(w.pet.ready(again1)); });
+        // window 1's page is loaded again at any moment: the window ends (the program says so too), and an entry may then take returns for a box again
+        if (reloads && !reloaded && !built) s.push(() => { reloaded = true; again1.queue.push(w.pet.ready(again1)); native.push(w.pet.loadedAgain(1)); });
         any(s, again1.queue);
         if (reloaded && !entered) s.push(() => { entered = true; w.newEntry(); });
-        if (retiring && !built) s.push(() => { built = true; two.queue.push(w.pet.ready(two)); });
+        if (!built && (retiring || (reloaded && !native.length))) s.push(() => { built = true; two.queue.push(w.pet.ready(two)); });
         next(s, native);
         any(s, two.queue);
         any(s, one.queue);
-        const living = retiring ? two : reloaded ? again1 : one;
+        const living = built ? two : reloaded ? again1 : one;
         const at = w.toPage.findIndex((m) => m.page === living.id);
         if (at >= 0 && (!retiring || built)) s.push(() => w.take(living, at));
         return s;
       };
       const key = () => JSON.stringify([w.state(), one.field, one.inbox.ids(), two.field, two.inbox.ids(), asked, decided, given, built, yes, retiring, reloaded, entered, one.seq, two.seq, again1.seq, again1.field, again1.inbox.ids(), again.length, tags(one.queue, two.queue, again1.queue, native)]);
       return { steps, key, check: (name) => w.check(["carried"], name), end: (name) => {
-        const living = retiring ? two : reloaded && !again1.queue.length ? again1 : one;
+        const living = retiring || reloaded ? two : one;
         assert.ok(w.mirror.isCurrent(living.id), `${outcome} ${name}`);
-        if (yes && outcome === "silent") { // the fence stays, the return waits, and nothing was sent to the window
+        if (yes && outcome === "silent" && !reloaded) { // the fence stays, the return waits, and nothing was sent to the window
           assert.equal(w.mirror.retiring(), true, name);
           assert.equal(one.field + again1.field, "", name);
           assert.equal(w.toPage.length, 0, name);
@@ -207,32 +211,54 @@ test("a box asked, then kept, retired or nothing heard, with a return made meanw
   assert.ok(refused > 0, "the order with the return before the question was walked");
 });
 
-test("S7: the box's page is loaded again in its window: in every order the typed text is in one place and the old page never comes back", () => {
+test("S7: the box's page is loaded again in its window: in every order the window ends, the typed text is in one place and neither page comes back", () => {
   let orders = 0;
   for (const late of [false, true]) orders += every(() => {
     const w = world();
     // a page whose first word is still on its way has had nothing typed in it
     const texts = late ? ["returned"] : ["typed", "returned"];
-    const one = new BoxPage("p1", 1, late ? "" : "typed", 10), again = new BoxPage("p1b", 1, "", 11);
+    const one = new BoxPage("p1", 1, late ? "" : "typed"), again = new BoxPage("p1b", 1), two = new BoxPage("p2", 2);
     if (late) one.queue.push(w.pet.ready(one)); else w.pet.ready(one)();
     w.restorer.give(["returned"]);
-    let dead = false;
+    let dead = false, built = false;
+    const native: Msg[] = [];
     const steps = () => {
       const s: (() => void)[] = [];
       // whatever is on its way is heard by the page that is there then
-      if (w.toPage.length) s.push(() => w.take(dead ? again : one, 0));
+      const at = w.toPage.findIndex((m) => built ? m.page === "p2" : true);
+      if (at >= 0) s.push(() => w.take(built ? two : dead ? again : one, at));
       any(s, one.queue);
-      if (!dead) s.push(() => { dead = true; again.queue.push(w.pet.ready(again)); one.queue.push(w.pet.ready(one), w.pet.draft(one)); });
+      if (!dead) s.push(() => { dead = true; again.queue.push(w.pet.ready(again)); one.queue.push(w.pet.ready(one), w.pet.draft(one)); native.push(w.pet.loadedAgain(1)); });
       any(s, again.queue);
+      next(s, native);
+      // the next showing builds a new window, after the program ended the old one
+      if (dead && !built && !native.length) s.push(() => { built = true; two.queue.push(w.pet.ready(two)); });
+      any(s, two.queue);
       return s;
     };
-    const key = () => JSON.stringify([w.state(), one.field, again.field, dead, one.seq, again.seq, tags(one.queue, again.queue)]);
+    const key = () => JSON.stringify([w.state(), one.field, again.field, two.field, two.inbox.ids(), dead, built, one.seq, again.seq, two.seq, tags(one.queue, again.queue, two.queue, native)]);
     return { steps, key, check: (name) => w.check(texts, name), end: (name) => {
       assert.equal(w.mirror.isCurrent("p1"), false, name);
-      w.exactlyOnce(again.field, texts, name);
+      assert.equal(w.mirror.isCurrent("p1b"), false, name);
+      w.exactlyOnce(two.field, texts, name);
     } };
   });
   assert.ok(orders > 0, `${orders}`);
+});
+
+test("the second page of a window is heard first: neither is the box, and the first page's words come back once", () => {
+  const w = world();
+  const one = new BoxPage("p1", 1, "typed"), again = new BoxPage("p1b", 1), two = new BoxPage("p2", 2);
+  const first = w.pet.ready(one), second = w.pet.ready(again);
+  second();
+  first();
+  assert.equal(w.mirror.isCurrent("p1"), false);
+  assert.equal(w.mirror.isCurrent("p1b"), false);
+  w.pet.loadedAgain(1)();
+  w.pet.ready(two)();
+  while (w.toPage.length) w.take(two, 0);
+  while (two.queue.length) two.queue.shift()!();
+  w.exactlyOnce(two.field, ["typed"], "reverse ready order");
 });
 
 test("S8: a pet page that knows nothing yet (loaded again): it says no, holds a return until a box page is ready, and takes an early loss", () => {
@@ -313,14 +339,6 @@ test("Codex 4: an old loss heard after a newer entry has begun does not end it, 
   w.exactlyOnce(two.field, ["typed"], "Codex 4");
 });
 
-test("Codex 5: the replacing page is heard first, then the first word of the page it replaced: the old one stays gone", () => {
-  const m = new BoxMirror();
-  assert.equal(m.arrive("p1b", 1, 11), "new");
-  m.draft("p1b", "live", [], 2);
-  assert.equal(m.arrive("p1", 1, 10), "stale");
-  assert.equal(m.isCurrent("p1b"), true);
-});
-
 test("Codex 6: an older empty draft heard after the acknowledgement does not erase what a loss must recover", () => {
   const w = world();
   const one = new BoxPage("p1", 1);
@@ -358,11 +376,11 @@ test("a page types after its ready was sent: in either order of hearing the two,
   assert.ok(orders > 0, `${orders}`);
 });
 
-test("a page loaded again that was heard before its ready counts as reported, with its words", () => {
+test("a second page heard only by its draft before its ready: its words are taken with the window", () => {
   const m = new BoxMirror();
-  m.arrive("p1", 1, 10);
+  m.arrive("p1", 1);
   m.draft("p1b", "typed early", [], 2);
-  assert.equal(m.arrive("p1b", 1, 11), "reload");
-  assert.equal(m.destroyed(1), "visit");
+  assert.equal(m.arrive("p1b", 1), "reload");
+  assert.equal(m.destroyed(1), "nothing", "the program's word after it changes nothing");
   assert.equal(m.take().draft, "typed early");
 });
