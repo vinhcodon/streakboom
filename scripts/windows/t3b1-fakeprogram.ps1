@@ -56,7 +56,7 @@ function BubbleHide {
   $g = ++$script:bubbleGen
   if ($Fault -ne "nodestroy") { Later ($DestroySec * 1000) { param($g) if ($script:bubbleGen -eq $g -and $script:bubble -and -not $script:bubble.IsVisible) { $script:bubble.Close(); $script:bubble = $null } } $g }
 }
-function OpenInput { $b = BubbleWin; $given = $script:returned; $script:returned = ""; $script:bubbleGen++; $script:bubbleField.Text = ""; $script:bubbleField.IsEnabled = $true; $script:hold = $false; $script:reveal = $null; $script:bubbleLine.Text = ""; $b.Show(); $S.panel = "chat"; if ($given -and $Fault -ne "lostdraft") { $script:bubbleField.Text = $given }; SetFront (Hwnd $b) }
+function OpenInput { $b = BubbleWin; $given = $script:returned; $script:returned = ""; $script:bubbleGen++; $script:bubbleField.Text = ""; $script:bubbleField.IsEnabled = ($Fault -ne "deaf"); $script:hold = $false; $script:reveal = $null; $script:bubbleLine.Text = ""; $b.Show(); $S.panel = "chat"; if ($given -and $Fault -ne "lostdraft") { $script:bubbleField.Text = $given }; SetFront (Hwnd $b) }
 function PeakShow([bool]$on) { if ($on) { $peak.Show() } else { $peak.Hide(); BubbleHide } }
 
 function Press([string]$p) {

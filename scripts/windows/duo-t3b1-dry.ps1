@@ -102,6 +102,9 @@ Case "earlycard" 1 @("FAIL\s+firstcards: no card opens during the box session", 
 Case "reopened" 2 @("firstcards: the box session ended before the close") @("-IdleFile", $idle, "-Fault", "reopened", "-Cases", "firstcards")
 Case "firstcards" 0 @("PASS\s+firstcards: no card opens during the box session", "PASS\s+firstcards: a deferred card opens after the close") @("-IdleFile", $idle, "-Cases", "firstcards")
 Case "quick" 0 @("PASS\s+quick: both refused texts are back in the field, in order, once", "PASS\s+quick: only the later refused text comes back", "PASS\s+quick: two sends in all, no duplicate") @("-IdleFile", $idle, "-Cases", "quick")
+# Codex on #29 (V-252): the input that never becomes editable is VOID, with the evidence that tells a refused keyboard from a field without focus
+Case "deafquick" 2 @("VOID\s+quick: the bubble input did not take the keyboard", "evidence \(quick\): field enabled: False; shown: True", "evidence \(quick\): in front: ") @("-IdleFile", $idle, "-Fault", "deaf", "-Cases", "quick")
+Case "deaftyping" 2 @("VOID\s+typing: the bubble input did not take the keyboard", "evidence \(typing\): field enabled: False; shown: True", "evidence \(typing\): in front: ") @("-IdleFile", $idle, "-Fault", "deaf", "-Cases", "typing", "-Trials", "1")
 Case "lostgive" 1 @("FAIL\s+quick: both refused texts are back in the field") @("-IdleFile", $idle, "-Fault", "lostgive", "-Cases", "quick")
 # R2: no stimulus, a stimulus after the typing: inconclusive, never a pass (before: exit 0)
 # R2: row 28b: a press outside the box's hide-out did not test it; the ending needs an open visit (before: a pass)
