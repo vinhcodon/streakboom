@@ -93,8 +93,20 @@ impl Idle {
 /// close since it was said (`said` and `now`: the box's composition generation, which every showing and close moves).
 pub fn still_stands(same_window: bool, visible: bool, closing: bool, said: u64, now: u64) -> bool { same_window && visible && !closing && said == now }
 
+/// Whether a box page's report stamped `(born, seq)` (when the page was loaded, its own growing number) is newer than the last one taken.
+pub fn newer(last: (f64, u64), born: f64, seq: u64) -> bool { born > last.0 || (born == last.0 && seq > last.1) }
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_report_heard_late_is_not_taken() {
+        assert!(super::newer((0.0, 0), 10.0, 1), "the first");
+        assert!(super::newer((10.0, 1), 10.0, 2));
+        assert!(!super::newer((10.0, 3), 10.0, 2), "swapped: the older empty field does not undo the newer text");
+        assert!(super::newer((10.0, 9), 11.0, 1), "a page loaded again starts its numbers again");
+        assert!(!super::newer((11.0, 1), 10.0, 9), "a word of the page before it");
+    }
+
     #[test]
     fn a_blur_that_waited_does_not_bring_a_closed_box_back() {
         assert!(super::still_stands(true, true, false, 4, 4));

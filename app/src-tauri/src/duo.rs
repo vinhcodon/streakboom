@@ -1757,10 +1757,16 @@ pub fn chatbox_fit(app: AppHandle, h: f64, w: u64) {
     if portrait() { if let Some(pw) = app.get_webview_window(PAWS_LABEL) { let (x, y) = portrait_place(&app); let _ = pw.set_position(PhysicalPosition::new(x, y)); } } // the portrait follows the top of the box
 }
 
+/// The stamp of the last report taken from the box's page.
+static BOX_STATE_STAMP: Mutex<(f64, u64)> = Mutex::new((0.0, 0));
 /// What the page knows that the pointer watcher needs: whether the field is empty and whether anything is showing.
 #[tauri::command]
-pub fn chatbox_state(empty: bool, content: bool, w: u64) {
+pub fn chatbox_state(empty: bool, content: bool, w: u64, born: f64, seq: u64) {
     if w != BOX_SERIAL.load(Ordering::SeqCst) { return; } // the late word of an older window's page (ADR-0203)
+    // the order in which two of a page's commands reach the program is not promised: an older report does not undo a newer one
+    let mut last = BOX_STATE_STAMP.lock().unwrap();
+    if !crate::boxlife::newer(*last, born, seq) { return; }
+    *last = (born, seq);
     BOX_DRAFT_EMPTY.store(empty, Ordering::SeqCst);
     BOX_HAS_CONTENT.store(content, Ordering::SeqCst);
 }
@@ -2514,7 +2520,8 @@ fn destroy_idle_box(app: &AppHandle, seen: u64, hidden_ms: u64, before: impl FnO
         let serial = BOX_SERIAL.load(Ordering::SeqCst);
         let ask = IDLE_ASK.fetch_add(1, Ordering::SeqCst) + 1; // never starts again in a process, also when the pet page is loaded again
         let answer = ask_idle(app, ask, serial);
-        // the outcome the page is waiting for after a yes: "kept" lifts its fence, the window's end ("chatbox-retired") is the other
+        // the outcome the page is waiting for after a yes: "kept" lifts its fence, the window's end ("chatbox-retired") is the other. The question and "kept"
+        // leave from this one thread (the watcher; the developer command `boxgap` is the one other caller), so the pet page hears them in this order
         let kept = |why: &'static str| { let _ = app.emit_to("main", "chatbox-idle-kept", serde_json::json!({ "ask": ask, "win": serial })); Err(why) };
         match answer {
             None => return kept(NO_ANSWER),
@@ -2593,6 +2600,7 @@ fn make_box(app: &AppHandle, engaged: bool) {
                 BOX_RETIRE_TOLD.store(serial, Ordering::SeqCst);
                 return;
             }
+            // "lost" and "retired" both leave from here, the window's own callback on the main thread, so the pet page hears them in this order
             let _ = app2.emit_to("main", "chatbox-lost", serde_json::json!({ "win": serial, "late": !end.clear, "entry": ENTRY.named() }));
             if end.clear { box_lost(&app2); } else { log(&app2, &format!("box lost: the late end of window {serial}, nothing cleared")); }
             return;

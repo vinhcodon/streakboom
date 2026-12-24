@@ -45,7 +45,7 @@
   const items = $derived(groupTurns(view.turns));
   const typingWho = $derived(view.typing);
   // what the program needs to know to treat the pointer (ADR-0147): whether the field is empty (the pointer leaving gives the box back only then)
-  $effect(() => { void invoke("chatbox_state", { empty: draft.trim() === "", content: true, w: boxWindow }).catch(() => {}); });
+  $effect(() => { void invoke("chatbox_state", { ...stamp(), empty: draft.trim() === "", content: true, w: boxWindow }).catch(() => {}); });
   const allItems = $derived(items.filter((i) => i.kind === "group"));
   const shown = $derived(allItems);
   const t = $derived(boxStrings(view.lang));
