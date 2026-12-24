@@ -40,7 +40,7 @@
   - It stops only its own program: the job's processes, then any process whose path is one of the run's builds. A pid is matched with its creation time.
   - It releases the lease only after a matching restore, and only if the lease id still matches. Otherwise the lock stays and is reported.
   - A command not taken within 3 s, or a missing `expect` line, makes the segment VOID (exit 2). So does a gap between two samples more than 60 s beyond the planned waits since the last one ("the machine slept or stalled for N s", event `stall`): on 2026-12-24 a dry run went on 29 min after the laptop slept. It writes `samples.csv`, `events.csv`, `duo-log.txt` (the program's lines of the run), `meta.json` and `runner.txt`.
-- `scripts/windows/perf-run-dry.ps1` is the dry suite: 62 checks on the stand-in program (30 on 2026-12-23, 44 on `ebcb2e1`, 53 on `ffc3b85`; the power checks after segment 1 added the rest) `t3b1-fakeprogram.ps1`, in a scratch folder with a scratch lock. It covers:
+- `scripts/windows/perf-run-dry.ps1` is the dry suite: 62 checks on the stand-in program (30 on 2026-12-23, 44 on `ebcb2e1`, 53 on `ffc3b85`; the power checks after segment 1 added the rest) `t3b1-fakeprogram.ps1`, in a scratch folder with a scratch lock (deleted after a pass unless `-KeepScratch` is given, which keeps its `destroy.csv` and logs). It covers:
   - a full pass;
   - two VOIDs: a tray press outside a visit, and a program that never reads its command file;
   - seven refusals before anything is created: another lease, an expired lease, too few minutes left, a segment over 85 minutes, a dry run on the test data, a dry run on the live lock, and a live run on scratch data.

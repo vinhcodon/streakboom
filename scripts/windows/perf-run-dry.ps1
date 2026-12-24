@@ -1,8 +1,8 @@
 # The dry suite of perf-run.ps1 (T5): offline, no Streakboom program, no live lock, no app data. Each check runs the real perf-run.ps1 with -Dry on
 # t3b1-fakeprogram.ps1 (a PowerShell stand-in that reads the same command file and writes the same log lines) in a scratch folder with a scratch lock.
 # live-lock: not-live it drives perf-run.ps1 -Dry only: scratch data, scratch lock, the fake program; the live refusals it checks stop before anything starts
-# Run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\perf-run-dry.ps1 [-TimeScale 0.1] [-Full]   (-Full: segment 1 at the given scale)
-param([double]$TimeScale = 0.1, [switch]$Full, [string]$Scratch = (Join-Path $env:TEMP ("perf-dry-" + (Get-Date -Format "yyyyMMdd-HHmmss"))))
+# Run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\perf-run-dry.ps1 [-TimeScale 0.1] [-Full] [-KeepScratch]   (-Full: segment 1 at the given scale; -KeepScratch: the scratch folder stays after a pass too, for its destroy.csv and logs)
+param([double]$TimeScale = 0.1, [switch]$Full, [switch]$KeepScratch, [string]$Scratch = (Join-Path $env:TEMP ("perf-dry-" + (Get-Date -Format "yyyyMMdd-HHmmss"))))
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent (Split-Path -Parent $here)
@@ -214,4 +214,4 @@ Check (@($rowsOf | Where-Object { $_.power -eq "battery" }).Count -eq 1 -and @($
 $pr = if (Test-Path (Join-Path (Join-Path $Scratch "pass") "run\runner.txt")) { Get-Content (Join-Path (Join-Path $Scratch "pass") "run\runner.txt") -Raw } else { "" }
 Check ($pr -match "provider: 0 attempts admitted past the guard, \d+ refused") "pass: runner.txt states the provider count"
 ""
-if ($fails) { "$fails check(s) FAILED (scratch: $Scratch)"; exit 1 } else { "all checks passed (scratch: $Scratch)"; Remove-Item $Scratch -Recurse -Force -ErrorAction SilentlyContinue; exit 0 }
+if ($fails) { "$fails check(s) FAILED (scratch: $Scratch)"; exit 1 } else { "all checks passed (scratch: $Scratch$(if ($KeepScratch) { ", kept" }))"; if (-not $KeepScratch) { Remove-Item $Scratch -Recurse -Force -ErrorAction SilentlyContinue }; exit 0 }
