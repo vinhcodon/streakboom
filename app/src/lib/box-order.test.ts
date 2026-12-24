@@ -312,6 +312,17 @@ test("a send against a loss of its window, in every order with the emptied field
   assert.ok(orders > 0 && sent > 0 && back > 0, `${orders} ${sent} ${back}`);
 });
 
+test("C3: the last keystroke's report still on its way at the loss: the whole text comes back, not the part beside it; a later send is its own message", () => {
+  const w = world();
+  const one = new BoxPage("p1", 1, "hell");
+  w.pet.ready(one)();
+  w.pet.lost(1, false)();
+  assert.equal(w.box.action(action(one, "send", "hello")), false);
+  assert.deepEqual(w.restorer.waiting().map((x) => x.text), ["hello"]);
+  assert.equal(w.box.action(action(one, "send", "hello again")), false);
+  assert.deepEqual(w.restorer.waiting().map((x) => x.text), ["hello", "hello again"]);
+});
+
 test("Codex's control: a text removed on purpose stays removed when an older report with it is heard later, then a loss", () => {
   const w = world();
   const one = new BoxPage("p1", 1, "unwanted");

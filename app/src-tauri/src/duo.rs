@@ -1231,7 +1231,8 @@ pub fn paws_in(app: &AppHandle) -> bool { chat_member() && app.try_state::<Duo>(
 /// An invitation that failed leaves no box behind (the page asks only when the box was not open before it).
 #[tauri::command]
 pub fn duo_box_drop(app: AppHandle) {
-    // ADR-0203: no window number: it ends its own invitation within seconds, and a window is replaced only after 45 s hidden; a retiring window is left alone
+    // ADR-0203: no window number: the page asks within seconds of its own invitation, and a retiring window is left alone. A reload can replace a window that soon:
+    // a box the person then opens could be hidden by this, and they open it again
     if !chat_member() || paws_in(&app) || BOX_RETIRED.load(Ordering::SeqCst) == BOX_SERIAL.load(Ordering::SeqCst) { return; }
     box_session(&app, false);
     if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box(&w, next_close_gen()); }
@@ -2328,7 +2329,7 @@ fn finish_box_composition(app: &AppHandle, win: &tauri::WebviewWindow) -> bool {
 
 #[tauri::command]
 pub fn chatbox_composition(app: AppHandle, window: tauri::WebviewWindow, active: bool, w: u64) {
-    if window.label() != BOX_LABEL || !chat_member() || w != BOX_SERIAL.load(Ordering::SeqCst) { return; }
+    if window.label() != BOX_LABEL || !chat_member() || !crate::boxlife::still_that_window(w, BOX_SERIAL.load(Ordering::SeqCst), BOX_RETIRED.load(Ordering::SeqCst)) { return; }
     if !active {
         finish_box_composition(&app, &window);
         return;
@@ -2604,6 +2605,7 @@ fn make_box(app: &AppHandle, engaged: bool) {
     let serial = BOX_SERIAL.load(Ordering::SeqCst) + 1;
     BOX_SERIAL.store(serial, Ordering::SeqCst);
     forget_box_page(); // also when the old window's end has not arrived yet
+    if chat_member() { reset_box_composition(); } // a word the old window's page began composing, heard as it was ending, does not hold the new one
     let app_load = app.clone();
     let loads = AtomicU64::new(0);
     let built = WebviewWindowBuilder::new(app, BOX_LABEL, WebviewUrl::App(format!("chatbox?w={serial}").into()))

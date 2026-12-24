@@ -1077,7 +1077,7 @@ test("ADR-0203: a box page destroyed by the program is forgotten, not lost", () 
   m.retired(1);
   assert.equal(m.isCurrent("a"), false);
   assert.equal(m.arrive("b", 2), "new", "the next page is not a reload");
-  assert.deepEqual(m.take(), { draft: "", applied: [] });
+  assert.deepEqual(m.take(), { draft: "", applied: [], back: [] });
 });
 
 test("ADR-0203: a return to the box counts until it is acknowledged; one for the bubble does not", () => {
