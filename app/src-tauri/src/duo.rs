@@ -267,7 +267,7 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
                 "hotbox" => if chat_member() { press(&app, crate::press::Press::Shortcut) } else { chatbox_toggle(&app) }, // what the global shortcut does, without the keys
                 // T3b1: a press without the mouse or the keys (`press:double click`, `press:shortcut`, `press:second-start`, `press:tray`), routed as the real one
                 l if l.starts_with("press:") => { if let Some(p) = crate::press::Press::parse(&l[6..]) { press(&app, p); } }
-                "boxclose" => chatbox_hide(app.clone()), // an explicit close of the box (its Esc), without the key (T2a: a close during an entry)
+                "boxclose" => chatbox_hide(app.clone(), BOX_SERIAL.load(Ordering::SeqCst)), // an explicit close of the box (its Esc), without the key (T2a: a close during an entry)
                 "hotall" => tray(&app),
                 // T3a test aids: the box gives the keyboard back as on a blur (the native path), and a draft in the box's own field, without a key
                 "boxleave" => { if app.get_webview_window(BOX_LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) { on_live_box(&app, BOX_SERIAL.load(Ordering::SeqCst), leave_engaged); } }
@@ -275,8 +275,8 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
                 // the box gives the foreground to the test's own stand-in window, and the native blur path runs as when a person goes to another program
                 l if l.starts_with("boxleave:") => leave_to_standin(&app, &l[9..]),
                 l if l.starts_with("draft:") => { let _ = app.emit_to(BOX_LABEL, "chatbox-dev-draft", l[6..].to_string()); }
-                "pinbox" => chatbox_pin(true), // the pin without a click: the person's own windows may take the focus while a script runs
-                "unpinbox" => chatbox_pin(false),
+                "pinbox" => chatbox_pin(true, BOX_SERIAL.load(Ordering::SeqCst)), // the pin without a click: the person's own windows may take the focus while a script runs
+                "unpinbox" => chatbox_pin(false, BOX_SERIAL.load(Ordering::SeqCst)),
                 "traysingle" => tray_single(&app), // the tray clicks without the mouse (the real tray is for the person to try)
                 "traydouble" => tray_double(&app),
                 "cancel" => scene_cleanup(&app),
@@ -2577,7 +2577,7 @@ fn make_box(app: &AppHandle, engaged: bool) {
                 BOX_RETIRE_TOLD.store(serial, Ordering::SeqCst);
                 return;
             }
-            let _ = app2.emit_to("main", "chatbox-lost", serde_json::json!({ "win": serial }));
+            let _ = app2.emit_to("main", "chatbox-lost", serde_json::json!({ "win": serial, "late": !end.clear }));
             if end.clear { box_lost(&app2); } else { log(&app2, &format!("box lost: the late end of window {serial}, nothing cleared")); }
             return;
         }
@@ -2642,7 +2642,7 @@ pub fn chatbox_mode() -> bool { BOX_ENGAGED.load(Ordering::SeqCst) }
 
 /// The page of the box takes the pet that was double clicked (once).
 #[tauri::command]
-pub fn chatbox_take_prefill() -> Option<String> { BOX_PREFILL.lock().unwrap().take() }
+pub fn chatbox_take_prefill(w: u64) -> Option<String> { if w != BOX_SERIAL.load(Ordering::SeqCst) { return None; } BOX_PREFILL.lock().unwrap().take() }
 
 static BOX_PREFILL: Mutex<Option<String>> = Mutex::new(None);
 static PREFILL_PRESS: AtomicU64 = AtomicU64::new(0); // which press set it, changed under its lock
@@ -2659,13 +2659,14 @@ fn drop_prefill(press: u64) {
 
 /// The box asks to hide (Esc, or its own button).
 #[tauri::command]
-pub fn chatbox_hide(app: AppHandle) {
+pub fn chatbox_hide(app: AppHandle, w: u64) {
+    if !crate::boxlife::still_that_window(w, BOX_SERIAL.load(Ordering::SeqCst), BOX_RETIRED.load(Ordering::SeqCst)) { return; }
     if let Some(w) = app.get_webview_window(BOX_LABEL) { hide_box_soft(&app, &w); }
 }
 
 /// The pin of the box: pinned, it stays when it loses focus.
 #[tauri::command]
-pub fn chatbox_pin(on: bool) { BOX_PINNED.store(on, Ordering::SeqCst); fade_reset(); }
+pub fn chatbox_pin(on: bool, w: u64) { if w != BOX_SERIAL.load(Ordering::SeqCst) { return; } BOX_PINNED.store(on, Ordering::SeqCst); fade_reset(); }
 
 /// T3a: the pet page's report of pending work (P of ADR-0167), numbered; it holds the fade once the hold acts (`fade::HOLD_ACTS_ON_FADE`).
 #[tauri::command]

@@ -468,7 +468,7 @@ test("the page and Rust: both invitation paths re-check the committed visit afte
   assert.ok(src.includes('await invoke<string>("duo_membership", { out })'));
   assert.ok(rust.includes("let done = ENTRY.guarded(g, false, || { reached = with_box(&app, |w| match w {"), "the show worker checks the generation under the gate's lock at the effect");
   assert.ok(rust.includes("if let Err(e) = persist(s) { s.pets.paws = before; return Err(e.to_string()); }"));
-  assert.ok(box.includes("returnsHeld.arrive(composing, e.payload.id, e.payload.text)") && box.includes("reportComposition(true)") && box.includes('invoke("chatbox_composition", { active, w: boxWindow })'));
+  assert.ok(box.includes("returnsHeld.arrive(composing, e.payload.id, e.payload.text)") && box.includes("e.payload.win === boxWindow") && box.includes("reportComposition(true)") && box.includes('invoke("chatbox_composition", { active, w: boxWindow })'));
   assert.ok(/listen(?:<\{ page: string[^>]*\}>)?\("chatbox-ready"[\s\S]{0,900}if \(boxComposing\) \{ boxComposing = false;/.test(src));
 });
 
@@ -866,18 +866,18 @@ test("Codex 2026-12-23: a loss in any order of apply, mirror and the two acknowl
     const sent: [string, string][] = [];
     const r = new Restorer(async (id, text) => { sent.push([id, text]); }, (l) => (solo = l));
     const mirror = new BoxMirror(), box = new RestoreInbox();
-    mirror.ready("p1");
+    mirror.arrive("p1", 1);
     r.give(["alpha"]);
     let draft = "";
     if (order !== "not-applied") draft = box.apply(draft, "r1", "alpha").draft;
     if (order === "applied-mirrored") mirror.draft("p1", draft, box.ids());
     if (order === "acked-before-loss") { mirror.draft("p1", draft, box.ids()); r.acked("r1", "box"); }
-    mirror.destroyed();
+    mirror.destroyed(1);
     const lost = mirror.take();
     r.loseBox([lost.draft], lost.applied);
     if (order === "ack-after-loss") { r.acked("r1", "box"); assert.equal(mirror.isCurrent("p1"), false); }
     mirror.draft("p1", "late", ["r1"]); // a late draft of the retired page
-    mirror.destroyed();
+    mirror.destroyed(1);
     assert.equal(mirror.take().draft, "", order);
     const bubble = new RestoreInbox();
     let got = "";
@@ -898,24 +898,24 @@ test("a failed invitation from the bubble gives its text to the bubble only, and
 
 test("T3b2 row 30a: the mirror gives the lost page's draft once, on a destroy and on a reload", () => {
   const m = new BoxMirror();
-  assert.equal(m.ready("p1"), false);
+  assert.equal(m.arrive("p1", 1), "new");
   m.draft("p1", "half a sentence");
-  m.destroyed();
+  assert.equal(m.destroyed(1), "visit");
   assert.equal(m.take().draft, "half a sentence");
   assert.equal(m.take().draft, "");
-  assert.equal(m.ready("p2"), false, "a box made again is not a reload");
+  assert.equal(m.arrive("p2", 2), "new", "a box made again is not a reload");
   m.draft("p2", "typed before the reload");
   m.draft("p3", "", []); // the reloaded page reports its empty field before it says it is ready
-  assert.equal(m.ready("p3"), true);
+  assert.equal(m.arrive("p3", 2), "reload");
   assert.equal(m.take().draft, "typed before the reload");
-  assert.equal(m.ready("p3"), false, "the same page ready again is not a reload");
+  assert.equal(m.arrive("p3", 2), "same", "the same page ready again is not a reload");
 });
 
 test("T3b2: the pages are wired to it (the draft mirrored outside composition, the loss handled before anything is sent to the new page)", () => {
   const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const page = read("../routes/+page.svelte");
-  assert.match(page, /arrived === "reload"\) \{ boxLost\("reloaded"\); void invoke\("chatbox_lost", [^\n]*return; \}\n[^\n]*\n\s+pushBox\(true\);/);
-  assert.match(page, /if \(boxMirror\.destroyed\(e\.payload\.win\)\) \{ boxLost\("destroyed"\); return; \}/);
+  assert.match(page, /arrived === "reload"\) \{ boxLost\("reloaded"\); void invoke\("chatbox_lost", [^\n]*return; \}(\n[^\n]*){2}\n\s+pushBox\(true\);/);
+  assert.match(page, /if \(what === "visit"\) \{ boxLost\("destroyed"\); return; \}/);
   assert.match(page, /pending: fadeHeld\(fadePending\(\)\), inviting: invitation !== null, returns: restorer\.waitsForBox\(\)/);
   assert.match(page, /returned: soloReturns/);
   assert.match(read("../routes/chatbox/+page.svelte"), /if \(!composing\) void emitTo\("main", "chatbox-draft"/);
@@ -946,7 +946,7 @@ test("a box lost during a held entry, in every order of the earlier return's app
     const sent: string[] = [];
     const restorer = new Restorer(async (id) => { sent.push(id); }, (l) => (solo = l));
     const mirror = new BoxMirror(), boxInbox = new RestoreInbox();
-    mirror.ready("p1");
+    mirror.arrive("p1", 1);
     restorer.give(["alpha"]);
     let draft = typed;
     if (r1 !== "not applied") draft = boxInbox.apply(draft, "r1", "alpha").draft;
@@ -963,7 +963,7 @@ test("a box lost during a held entry, in every order of the earlier return's app
       entries, restorer, boxMirror: mirror, sendQueue: sq, deferred: { closed: () => {} }, sendGate: { end: () => {} }, invoke: async () => {},
       boxComposing: false, compositionWaiters: [], soloReturns: [],
     });
-    if (how === "destroyed") { mirror.destroyed(); boxLost(how); } else { assert.ok(mirror.ready("p2")); boxLost(how); }
+    if (how === "destroyed") { mirror.destroyed(1); boxLost(how); } else { assert.equal(mirror.arrive("p2", 1), "reload"); boxLost(how); }
     if (r1 === "ack after" && mirror.isCurrent("p1")) restorer.acked("r1", "box");
     if (stage === "join held") { prog.releaseMember(); await ticks(); while (prog.heldMemberCount()) { prog.releaseMember(); await ticks(); } }
     else while (prog.heldFocusCount()) { prog.releaseFocus(); await ticks(); }
@@ -985,7 +985,7 @@ test("Codex on #29: a return during a composition waits; after the composition i
     let solo: { id: string; text: string }[] = [];
     const r = new Restorer(async () => {}, (l) => (solo = l));
     const mirror = new BoxMirror(), inbox = new RestoreInbox();
-    mirror.ready("p1");
+    mirror.arrive("p1", 1);
     mirror.draft("p1", "typed ", []); // the last settled draft; the candidate "ti" is in the field and not reported
     let field = "typed ti", composing = true;
     const mirrored: string[] = ["typed "];
@@ -1006,7 +1006,7 @@ test("Codex on #29: a return during a composition waits; after the composition i
       assert.deepEqual(mirrored, ["typed ", "typed tí\nalpha"]);
       assert.equal(r.waiting().length, 0);
     } else {
-      if (end === "box destroyed") mirror.destroyed(); else assert.ok(mirror.ready("p2"));
+      if (end === "box destroyed") mirror.destroyed(1); else assert.equal(mirror.arrive("p2", 1), "reload");
       const lost = mirror.take();
       r.loseBox([lost.draft], lost.applied);
       const got = solo.map((x) => x.text);
@@ -1055,11 +1055,11 @@ test("Codex on #29: a box lost during the entry, the native effect held and rele
 
 test("ADR-0203: a box page destroyed by the program is forgotten, not lost", () => {
   const m = new BoxMirror();
-  m.ready("a");
+  m.arrive("a", 1);
   m.draft("a", "", []);
-  m.retired();
+  m.retired(1);
   assert.equal(m.isCurrent("a"), false);
-  assert.equal(m.ready("b"), false, "the next page is not a reload");
+  assert.equal(m.arrive("b", 2), "new", "the next page is not a reload");
   assert.deepEqual(m.take(), { draft: "", applied: [] });
 });
 
@@ -1079,14 +1079,14 @@ test("ADR-0203: the late end of an old window clears neither the new page nor it
   for (const end of ["retired", "destroyed"] as const) {
     const late = new BoxMirror();
     late.arrive("old", 1);
-    assert.equal(late.arrive("new", 2), "new", "a newer window is not a reload, though the old end has not arrived");
+    assert.equal(late.arrive("new", 2), "replaced", "a newer window is not a reload, though the old end has not arrived");
     late.draft("new", "typed");
-    if (end === "retired") late.retired(1); else assert.equal(late.destroyed(1), false);
+    if (end === "retired") late.retired(1); else assert.equal(late.destroyed(1), "nothing");
     assert.ok(late.isCurrent("new"));
     assert.equal(late.emptyIn(2), false);
     const inOrder = new BoxMirror();
     inOrder.arrive("old", 1);
-    if (end === "retired") inOrder.retired(1); else assert.equal(inOrder.destroyed(1), true);
+    if (end === "retired") inOrder.retired(1); else assert.equal(inOrder.destroyed(1), "visit");
     assert.equal(inOrder.arrive("new", 2), "new");
     assert.ok(inOrder.isCurrent("new"));
   }

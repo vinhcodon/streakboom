@@ -142,7 +142,7 @@
       if (e.key === "Escape") { e.preventDefault(); slashOff = true; return; }
     }
     if (chatEnterSends(e) && !e.shiftKey) { e.preventDefault(); send(); return; } // Shift+Enter breaks the line
-    if (e.key === "Escape") { e.preventDefault(); if (draft) { draft = ""; settledDraft = ""; recallIdx = -1; void tick().then(grow); } else void invoke("chatbox_hide"); return; }
+    if (e.key === "Escape") { e.preventDefault(); if (draft) { draft = ""; settledDraft = ""; recallIdx = -1; void tick().then(grow); } else void invoke("chatbox_hide", { w: boxWindow }); return; }
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && (draft === "" || recallIdx !== -1)) {
       const r = recallStep(sent, recallIdx, e.key === "ArrowUp" ? -1 : 1);
       if (r.text !== null) { e.preventDefault(); recallIdx = r.idx; draft = r.text; settledDraft = r.text; queueMicrotask(grow); }
@@ -151,7 +151,7 @@
   }
   function togglePin() {
     pinned = !pinned;
-    void invoke("chatbox_pin", { on: pinned });
+    void invoke("chatbox_pin", { on: pinned, w: boxWindow });
   }
   async function refreshPresence() {
     presence = await invoke<{ peak: boolean; paws: boolean }>("duo_presence").catch(() => presence);
@@ -176,7 +176,7 @@
   });
   /** A double click on a pet opened the box: the pet is waiting in Rust (the page may not have existed when it was clicked). */
   async function takePrefill() {
-    const pet = await invoke<string | null>("chatbox_take_prefill").catch(() => null);
+    const pet = await invoke<string | null>("chatbox_take_prefill", { w: boxWindow }).catch(() => null);
     if (!pet) return;
     await refreshPresence();
     draft = withMention(draft, pet === "paws" ? "paws" : "peak", presence);
@@ -217,12 +217,12 @@
       offs.push(await listen<number>("chatbox-shown", (e) => { boxGen = e.payload; }));
       offs.push(await listen<number>("chatbox-reset", (e) => resetAtClose(e.payload)));
       offs.push(await listen("chatbox-members", () => void refreshPresence())); // #17: who is in the chat changed
-      offs.push(await listen<{ id: string; text: string }>("chatbox-restore", (e) => returnsHeld.arrive(composing, e.payload.id, e.payload.text))); // #19: waiting messages not sent (the visit was dismissed) come back to the field
+      offs.push(await listen<{ id: string; text: string; win: number }>("chatbox-restore", (e) => { if (e.payload.win === boxWindow) returnsHeld.arrive(composing, e.payload.id, e.payload.text); })); // #19: waiting messages not sent (the visit was dismissed) come back to the field
       pawsMode = await invoke<string>("duo_paws_mode").catch(() => "walk");
       offs.push(await listen<number>("chatbox-fade", (e) => { fade = e.payload; }));
       offs.push(await listen<string>("chatbox-dev-draft", (e) => { draft = e.payload; settledDraft = e.payload; })); // a test aid (T3a): a draft without a key
       engaged = await invoke<boolean>("chatbox_mode").catch(() => false);
-      void invoke("chatbox_pin", { on: pinned });
+      void invoke("chatbox_pin", { on: pinned, w: boxWindow });
       offs.push(await listen("chatbox-open", () => { void refreshPresence(); setTimeout(() => input?.focus(), 30); void takePrefill(); }));
       await emitTo("main", "chatbox-ready", { page: pageId, win: boxWindow, draft, applied: restores.ids() }).catch(() => {});
     })();

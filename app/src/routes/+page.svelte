@@ -2520,7 +2520,7 @@
   const entries = new Entries();
   const focusWaiters = new Map<number, (ok: boolean) => void>(); // row 6: the native worker's report of the focus it did (or not), by entry g
   let soloReturns = $state<{ id: string; text: string }[]>([]); // T3b2: returns that go to Peak's bubble input instead of the box
-  const restorer = new Restorer((id, text) => boxMirror.retiring() ? Promise.reject(new Error("the box window is being retired")) : emitTo("chatbox", "chatbox-restore", { id, text }), (list) => (soloReturns = list));
+  const restorer = new Restorer((id, text) => !boxMirror.takesReturns() ? Promise.reject(new Error("no box window takes returns now")) : emitTo("chatbox", "chatbox-restore", { id, text, win: boxMirror.window() }), (list) => (soloReturns = list));
   const boxMirror = new BoxMirror();
   /** T3b2 (row 30a, ADR-0186 decision 3): the box was destroyed or reloaded. The entry in progress ends, and every unsent text goes to Peak's bubble input,
    *  shown the next time it opens; no focus is taken and nothing is sent. The native side ends the visit once. */
@@ -4137,8 +4137,9 @@
       void initDuo();
       cleanups.push(await win.listen<{ page: string; win: number; draft: string; applied: string[] }>("chatbox-ready", (e) => {
         const arrived = boxMirror.arrive(e.payload.page, e.payload.win);
-        if (arrived === "stale") return; // a page of an older window (ADR-0203)
+        if (arrived === "stale" || arrived === "same") return; // an ended or older window, or said again (ADR-0203)
         if (arrived === "reload") { boxLost("reloaded"); void invoke("chatbox_lost", { w: e.payload.win }).catch(() => {}); return; }
+        if (arrived === "replaced") { const old = boxMirror.take(); restorer.recover(old.draft, old.applied); } // before anything is sent to the new page
         boxMirror.draft(e.payload.page, e.payload.draft, e.payload.applied);
         pushBox(true);
         restorer.retry(); // a return not acknowledged yet goes again, with its id
@@ -4146,18 +4147,16 @@
         if (boxComposing) { boxComposing = false; const w = compositionWaiters; compositionWaiters = []; for (const r of w) r(); }
       }));
       cleanups.push(await win.listen<{ page: string; draft: string; applied: string[] }>("chatbox-draft", (e) => boxMirror.draft(e.payload.page, e.payload.draft, e.payload.applied)));
-      cleanups.push(await win.listen<{ win: number }>("chatbox-lost", (e) => {
-        if (boxMirror.destroyed(e.payload.win)) { boxLost("destroyed"); return; }
-        const old = boxMirror.take(); // the late end of an older window (ADR-0203): only its unsent words come back, nothing of the new box is touched
-        restorer.give([old.draft]);
+      cleanups.push(await win.listen<{ win: number; late: boolean }>("chatbox-lost", (e) => {
+        const what = boxMirror.destroyed(e.payload.win, e.payload.late);
+        if (what === "visit") { boxLost("destroyed"); return; }
+        if (what === "words") { const old = boxMirror.take(); restorer.recover(old.draft, old.applied); } // the late end of an older window (ADR-0203)
       }));
       // ADR-0203: a closed box destroyed by the program is not a loss; before the destroy the page is asked, and says yes only for an empty and idle box
       cleanups.push(await win.listen<{ win: number }>("chatbox-retired", (e) => boxMirror.retired(e.payload.win)));
       cleanups.push(await win.listen<{ ask: number; win: number }>("chatbox-idle-ask", (e) => {
         const { ask, win: w } = e.payload;
         const ok = answerIdle(boxMirror, ask, w, { pending: fadeHeld(fadePending()), inviting: invitation !== null, returns: restorer.waitsForBox() });
-        // after a yes the program says "retired" or "kept"; with neither word by then (longer than its own waits) the box is taken to be there
-        if (ok) setTimeout(() => { if (boxMirror.lift(ask)) restorer.retry(); }, 8000);
         void invoke("chatbox_idle_answer", { ask, win: w, ok }).catch(() => {});
       }));
       cleanups.push(await win.listen<{ ask: number }>("chatbox-idle-kept", (e) => { if (boxMirror.lift(e.payload.ask)) restorer.retry(); }));
