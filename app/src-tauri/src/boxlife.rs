@@ -93,6 +93,10 @@ impl Idle {
 /// close since it was said (`said` and `now`: the box's composition generation, which every showing and close moves).
 pub fn still_stands(same_window: bool, visible: bool, closing: bool, said: u64, now: u64) -> bool { same_window && visible && !closing && said == now }
 
+/// Whether a failed entry `g` may still drop the box: `shown` is the newest entry that showed it and the window it showed. Not when that entry's window has been
+/// replaced since. An entry that showed none (the box was there already) drops what there is.
+pub fn drop_stands(shown: (u64, u64), g: u64, serial: u64) -> bool { shown.0 != g || shown.1 == serial }
+
 /// Whether a box page's report stamped `(window, seq)` is newer than the last one taken: the window's number first (a newer window's report always counts),
 /// then the page's own growing number. A window has one page in its life (ADR-0203), so this is the whole identity.
 pub fn newer(last: (u64, u64), now: (u64, u64)) -> bool { now > last }
@@ -109,6 +113,13 @@ mod tests {
         assert!(!super::newer((1, 3), (1, 2)), "swapped: the older empty field does not undo the newer text");
         assert!(super::newer((1, 9), (2, 1)), "a new window counts whatever the old one had reached");
         assert!(!super::newer((2, 1), (1, 9)));
+    }
+
+    #[test]
+    fn a_failed_invitation_drops_only_the_window_it_showed() {
+        assert!(super::drop_stands((3, 5), 3, 5), "its own window, still there");
+        assert!(!super::drop_stands((3, 5), 3, 6), "reloaded since, and the person opened a box");
+        assert!(super::drop_stands((2, 4), 3, 6), "this entry showed none");
     }
 
     #[test]

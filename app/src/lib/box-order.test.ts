@@ -261,6 +261,69 @@ test("the second page of a window is heard first: neither is the box, and the fi
   w.exactlyOnce(two.field, ["typed"], "reverse ready order");
 });
 
+// Codex on b7a83ac: what the person did in a box page carries its page and window.
+const action = (p: BoxPage, type: string, text?: string) => ({ type, text, page: p.id, win: p.win, seq: ++p.seq, applied: p.inbox.ids() });
+
+test("a clear from a reloaded window, heard after its replacement is there, is not done; the replacement's own is", () => {
+  const w = world();
+  const one = new BoxPage("p1", 1), two = new BoxPage("p2", 2);
+  w.pet.ready(one)();
+  const clear = action(one, "clear");
+  assert.equal(w.box.composing({ page: "p1", win: 1 }), true);
+  w.pet.loadedAgain(1)();
+  w.pet.ready(two)();
+  assert.equal(w.box.action(clear), false);
+  assert.equal(w.box.composing({ page: "p1", win: 1 }), false);
+  assert.equal(w.box.action(action(two, "clear")), true);
+});
+
+test("an action before the ready of its window is heard counts; one from a second page of a known window does not", () => {
+  const w = world();
+  const one = new BoxPage("p1", 1), other = new BoxPage("p1b", 1);
+  assert.equal(w.box.action(action(one, "clear")), true);
+  w.pet.ready(one)();
+  assert.equal(w.box.action(action(other, "command")), false);
+});
+
+test("a send against a loss of its window, in every order with the emptied field: the text is there once, sent or given back", () => {
+  let orders = 0, sent = 0, back = 0;
+  orders += every(() => {
+    const w = world();
+    const one = new BoxPage("p1", 1, "hello"), two = new BoxPage("p2", 2);
+    w.pet.ready(one)();
+    const talk: string[] = [];
+    const m = action(one, "send", "hello");
+    one.field = "";
+    one.queue.push(msg("send", () => { if (w.box.action(m)) { talk.push(m.text!); sent++; } else back++; }), w.pet.draft(one));
+    let lost = false, built = false;
+    const steps = () => {
+      const s: (() => void)[] = [];
+      any(s, one.queue);
+      if (!lost) s.push(() => { lost = true; w.pet.lost(1, false)(); });
+      if (lost && !built) s.push(() => { built = true; two.queue.push(w.pet.ready(two)); });
+      any(s, two.queue);
+      const at = w.toPage.findIndex((x) => x.page === "p2");
+      if (built && at >= 0) s.push(() => w.take(two, at));
+      return s;
+    };
+    const key = () => JSON.stringify([w.state(), talk, two.field, two.inbox.ids(), lost, built, two.seq, tags(one.queue, two.queue)]);
+    return { steps, key, check: (name) => w.check(["hello"], name), end: (name) => w.exactlyOnce([two.field, ...talk].join("|"), ["hello"], name) };
+  });
+  assert.ok(orders > 0 && sent > 0 && back > 0, `${orders} ${sent} ${back}`);
+});
+
+test("Codex's control: a text removed on purpose stays removed when an older report with it is heard later, then a loss", () => {
+  const w = world();
+  const one = new BoxPage("p1", 1, "unwanted");
+  w.pet.ready(one)();
+  const older = w.pet.draft(one);
+  one.field = "";
+  w.pet.draft(one)();
+  older();
+  w.pet.lost(1, false)();
+  assert.equal(w.restorer.waiting().length, 0, "nothing comes back");
+});
+
 test("S8: a pet page that knows nothing yet (loaded again): it says no, holds a return until a box page is ready, and takes an early loss", () => {
   const w = world();
   const one = new BoxPage("p1", 1);

@@ -2590,7 +2590,7 @@
     giveCarried(entry.outcome === "committed" || entry.outcome === "committed-quiet");
     if (entry.outcome === "committed-quiet") { addNote(ui.pawsRowIn); await introducePaws(); return "entered"; }
     if (entry.outcome !== "committed" || !entries.takeHeld(entry.g)) {
-      if (!wasOpen && entry.outcome !== "committed") void invoke("duo_box_drop").catch(() => {}); // a failed invitation leaves no box behind
+      if (!wasOpen && entry.outcome !== "committed") void invoke("duo_box_drop", { g: entry.g }).catch(() => {}); // a failed invitation leaves no box behind
       return "failed";
     }
     addNote(ui.pawsRowIn);
@@ -4162,8 +4162,10 @@
         void invoke("duo_log", { line: `return ${e.payload.id} acknowledged by the box` }).catch(() => {});
       }));
       cleanups.push(await win.listen<{ g: number; ok: boolean }>("duo-entry-focused", (e) => focusWaiters.get(e.payload.g)?.(e.payload.ok)));
-      cleanups.push(await win.listen<boolean>("chatbox-composing", (e) => {
-        boxComposing = e.payload;
+      cleanups.push(await win.listen<boolean | { active: boolean; page: string; win: number }>("chatbox-composing", (e) => {
+        const said = e.payload; // the program's own word, or a box page's with its page and window
+        if (typeof said !== "boolean" && !box.composing(said)) return;
+        boxComposing = typeof said === "boolean" ? said : said.active;
         if (boxComposing) void invoke("duo_entry_disarm").catch(() => {}); // no focus while a word is being composed
         if (!boxComposing) { const w = compositionWaiters; compositionWaiters = []; for (const r of w) r(); }
       }));
@@ -4197,7 +4199,10 @@
         press: (press) => void invoke("duo_press", { press, settled: true }).catch(() => {}), // T3b1: that entry has its outcome (not a close) here
         legacy: (press) => { if (press === "second-start") void invoke("duo_second_start_resume").catch(() => {}); else void invoke("duo_focus_box").catch(() => {}); },
       })));
-      cleanups.push(await win.listen<BoxAction>("chatbox-action", (e) => onBoxAction(e.payload)));
+      cleanups.push(await win.listen<BoxAction & { page: string; win: number; seq: number; applied: string[] }>("chatbox-action", (e) => {
+        if (box.action(e.payload)) onBoxAction(e.payload);
+        else void invoke("duo_log", { line: `box action not run: ${e.payload.type} from window ${e.payload.win}` }).catch(() => {});
+      }));
       cleanups.push(await win.listen("duo-paws-invite", () => void invitePaws("tray", null))); // ADR-0200: the tray's item
       cleanups.push(await win.listen("duo-paws-leave", () => void sendPawsHome("tray")));
       cleanups.push(await win.listen<boolean>("duo-box-session", (e) => { boxStays = e.payload; if (boxStays) notices.boxOpened(); else notices.boxDropped(); }));

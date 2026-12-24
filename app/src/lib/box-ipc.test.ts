@@ -22,18 +22,18 @@ const BOX_PAGE: Record<string, string> = {
   "emit chatbox-ready": NUMBERED,
   "emit chatbox-draft": NUMBERED,
   "emit chatbox-restored": NUMBERED,
-  "emit chatbox-action": "what the person did in a window they could see; a window is retired only after 45 s hidden",
-  "emit chatbox-composing": "solo only, where the box window is never retired",
+  "emit chatbox-action": NUMBERED,
+  "emit chatbox-composing": NUMBERED,
   // events taken
   "listen chatbox-restore": NUMBERED,
-  "listen chatbox-view": "the current view, the same for any window",
-  "listen chatbox-mode": "the current mode, the same for any window",
+  "listen chatbox-view": "replaces what is shown with the current view; a late one is replaced by the next",
+  "listen chatbox-mode": "how the box shows now; a new page asks for it as it starts",
   "listen chatbox-shown": "the showing's own number",
-  "listen chatbox-reset": "the close's own number",
+  "listen chatbox-reset": "the close's own number; a new page is composing nothing, so it does nothing there",
   "listen chatbox-members": "asks the page to read saved state again",
-  "listen chatbox-fade": "the current opacity, the same for any window",
-  "listen chatbox-dev-draft": "test aid",
-  "listen chatbox-open": "takes the prefill, which carries the window number",
+  "listen chatbox-fade": "the opacity now; the program sets it again at every showing",
+  "listen chatbox-dev-draft": "test aid, sent to the window there is now",
+  "listen chatbox-open": "takes the prefill, which the program gives only to the last built window not ended",
 };
 
 const calls = [...page.matchAll(/\b(invoke|emitTo|listen)(?:<[^()]*?>)?\(\s*(?:"main",\s*)?"([^"]+)"/g)].map((m) => ({ key: `${m[1] === "emitTo" ? "emit" : m[1]} ${m[2]}`, from: m.index! }));
@@ -52,4 +52,26 @@ test("each one marked as numbered does carry the window's number at every place 
     const here = page.slice(c.from, page.indexOf("\n", c.from));
     assert.match(here, /w: boxWindow|win: boxWindow|page: pageId|e\.payload\.page === pageId|\.\.\.stamp\(\)/, `${c.key}: ${here}`);
   }
+});
+
+// The program's side, read in its source (no window is built here): a command from an ended window acts on nothing, and no window starts with a composition.
+const program = readFileSync(new URL("../../src-tauri/src/duo.rs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const body = (head: string) => { const a = program.indexOf(head); assert.ok(a >= 0, head); return program.slice(a, program.indexOf("\n}\n", a)); };
+const pin = program.split("\n").find((l) => l.startsWith("pub fn chatbox_pin("))!;
+
+test("every command of the box page that acts refuses an ended window, not only an older one", () => {
+  for (const [name, code] of [["composition", body("pub fn chatbox_composition(")], ["fit", body("pub fn chatbox_fit(")], ["state", body("pub fn chatbox_state(")], ["pin", pin], ["hide", body("pub fn chatbox_hide(")], ["take_prefill", program.split("\n").find((l) => l.startsWith("pub fn chatbox_take_prefill("))!]])
+    assert.ok(code.includes("still_that_window(w"), name);
+});
+
+test("a composition start heard as a window ends is dropped, with a word to the pet page: after the window is marked ended, and again before the next is built", () => {
+  const ended = body("fn end_reloaded_box(");
+  assert.ok(ended.indexOf("BOX_RETIRED.store(serial") < ended.indexOf("drop_composition(app)"));
+  assert.ok(body("\nfn make_box(").includes("drop_composition(app)"));
+  assert.match(body("fn drop_composition("), /if was \{ let _ = app\.emit_to\("main", "chatbox-composing", false\); \}/);
+});
+
+test("a failed invitation says which entry's window it means to drop", () => {
+  assert.ok(body("pub fn duo_box_drop(").includes("drop_stands(*ENTRY_SHOWN.lock().unwrap(), g,"));
+  assert.ok(readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").includes('invoke("duo_box_drop", { g: entry.g })'));
 });
