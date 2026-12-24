@@ -5,7 +5,8 @@ import { stripTypeScriptTypes } from "node:module";
 import { ChargeNotSaved, NotIssued, PetWriter, SendGate, SoloWork, chargeSolo, chargedRequest, quota, routeBoxSend, soloTurn } from "./dispatch.ts";
 import { Conversation, type Deps, type Line } from "./conversation.ts";
 import { SendQueue } from "./send-queue.ts";
-import { AI_CHAT_DAILY_CAP, AI_CHAT_DAILY_CAP_PAWS, AI_COOLDOWN_MS, dayKey, defaultData, parse, type PetData } from "./state.ts";
+import { Entries, entryTurn } from "./entry.ts";
+import { AI_CHAT_DAILY_CAP, AI_CHAT_DAILY_CAP_PAWS, AI_COOLDOWN_MS, dayKey, markPawsJoined, defaultData, parse, type PetData } from "./state.ts";
 import type { PetId } from "./duo.ts";
 
 // T2d of ADR-0167 (issue 22): the fixtures frozen on the ticket, and the return of comment 7234025168 (R1: a late or replayed send; R2: the charge is an
@@ -537,4 +538,73 @@ test("a visit that runs past midnight: at 60 of the new day the person gets the 
   assert.deepEqual(said, ["peak:cap line"]);
   assert.deepEqual(rows, ["cap line"], "and it stands in the box");
   assert.deepEqual(p.requests, []);
+});
+
+/** The page's own enterChatVisit, run as written over the real entryTurn, Entries, SendQueue, quota and PetWriter; only the native side of the entry is played. */
+function pageEntry(opts: { quiet?: boolean; save?: "ok" | "hold" | "fail"; member?: "saved" | "refused" } = {}) {
+  const p = page({ chat: AI_CHAT_DAILY_CAP, paws: false });
+  p.disk.mode = opts.save ?? "ok";
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const from = src.indexOf("  function enterChatVisit("), to = src.indexOf("\n  const soloWork = new SoloWork()", from);
+  assert.ok(from > 0 && to > from);
+  const given: string[] = [];
+  const entries = new Entries();
+  const sendQueue = new SendQueue(async (t) => { if (t === "call Paws") await env.enterChatVisit(t); else gates.push(`${t}: ${p.q.gate()}`); }, async () => {});
+  const gates: string[] = [];
+  const env: Record<string, any> = {
+    Date: { now: () => at(12) }, entryTurn, entries, sendQueue, markPawsJoined, addTurn: (room: unknown) => ({ room }), withoutTurn: (room: unknown) => room,
+    get data() { return p.data(); }, set data(v: PetData) { p.setData(v); },
+    petWriter: p.writer, quiet: opts.quiet ?? false, pawsMode: "chat", ui: { callBusy: ["busy"] }, talk: { room: { turns: [] } },
+    entryWaitingIds: new Set(), syncLog: () => {}, restorer: { give: (t: string[]) => given.push(...t), giveSolo: () => {}, boxUsed: () => {} },
+    sayAs: async () => {}, invoke: async () => {}, refreshPawsOut: async () => {}, notices: { settle: () => {} },
+    deferred: { take: () => null, settled: () => {} },
+    entryHost: () => ({
+      composing: () => false, compositionEnded: () => new Promise<void>(() => {}), saveMembership: async () => opts.member ?? "saved", showBox: async () => true,
+      undoMembership: async () => true, focusBox: async () => "focused", sleep: () => new Promise<void>(() => {}), quiet: () => opts.quiet ?? false, log: () => {},
+    }),
+  };
+  env.entryHost = env.entryHost.bind(env);
+  env.enterChatVisit = new Function("env", `with (env) { ${stripTypeScriptTypes(src.slice(from, to))}; return enterChatVisit; }`)(env);
+  return { p, env, gates, given, sendQueue };
+}
+
+for (const [name, opts] of [["the save is slow", { save: "hold" }], ["the save fails", { save: "fail" }], ["the commit is quiet", { quiet: true }]] as const) {
+  test(`at 60 used, the join has raised the cap by the time the caller has the outcome, also when ${name} (ADR-0205)`, async () => {
+    const w = pageEntry(opts);
+    assert.equal(w.p.q.gate(), "cap");
+    const r = await w.env.enterChatVisit("call Paws");
+    assert.equal(r.outcome, "quiet" in opts ? "committed-quiet" : "committed");
+    assert.equal(w.p.q.gate(), "ok", "the first gate after the invitation");
+  });
+}
+
+test("a message waiting behind a typed invitation is gated after the join; a failed invitation is not a join", async () => {
+  const w = pageEntry({ save: "hold" });
+  w.sendQueue.send("call Paws", 1);
+  w.sendQueue.send("how are you", 2);
+  for (let i = 0; i < 20; i++) await tick();
+  assert.deepEqual(w.gates, ["how are you: ok"]);
+  const no = pageEntry({ member: "refused" });
+  assert.equal((await no.env.enterChatVisit("call Paws")).outcome, "failed");
+  assert.equal(no.p.q.gate(), "cap");
+  assert.equal(no.p.data().ai.pawsDay, "");
+});
+
+test("a join whose save failed: the next charge writes it; a restart from a file without it shows the ordinary cap, and nothing is charged", async () => {
+  const w = pageEntry({ save: "fail" });
+  await w.env.enterChatVisit("call Paws");
+  for (let i = 0; i < 5; i++) await tick();
+  assert.equal(parse(w.p.disk.stored(), at(12)).ai.pawsDay, "", "the join is not on disk");
+  await assert.rejects(w.p.q.charge(), ChargeNotSaved); // while the disk refuses there is no request, so the count cannot pass 60 unsaved
+  w.p.disk.mode = "ok";
+  await w.p.q.charge();
+  assert.equal(parse(w.p.disk.stored(), at(12)).ai.pawsDay, dayKey(at(12)), "every later write carries the day");
+  // a file that holds more than 60 and no day (an older build saved it)
+  const old = page({ chat: 75, paws: false });
+  old.restart();
+  assert.equal(old.data().ai.chat, 75);
+  assert.equal(old.q.gate(), "cap");
+  await old.talk.person("hello", ["peak", "paws"], ["peak", "paws"]);
+  assert.deepEqual(old.requests, []);
+  assert.equal(old.data().ai.chat, 75);
 });
