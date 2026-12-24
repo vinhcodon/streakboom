@@ -1,7 +1,7 @@
 // node --test "scripts/perf/*.test.mjs"   (CI runs it). Made-up samples only; see summarise.mjs for the method.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { KINDS, windowOf, cardSpans, groupIntervals, latency, launchTotals, markCards, markDestroy, markRemarks, markReplies, markTalk, parseCsv, sessionPower, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
+import { KINDS, windowOf, cardSpans, groupIntervals, latency, launchTotals, markCards, markDestroy, markNoLog, markRemarks, markReplies, markTalk, parseCsv, sessionPower, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
 
 const MB = 1048576;
 /** Builds raw rows: procs is { "pid@start": [cpu_s at each sample] } (null where the process is absent). */
@@ -283,26 +283,38 @@ test("power: a source or plan that could not be read leaves the interval out of 
   assert.match(some.note, /power source was unknown in 1 of 4 samples/, "the unknown reason is given before the mixed one");
 });
 
-test("power: the session is continuous AC only when every sample, every launch check and the System log agree (Codex on #9, 00146c3)", () => {
-  const smp = (src, plan = "g1") => ({ power: src, plan });
+test("power: the session is continuous AC only on complete evidence; each missing input alone makes it unverified, evidence against it stays not continuous (Codex on #9, 00146c3 and 814bc2b)", () => {
+  const smp = (launch, src = "AC", plan = "g1") => ({ launch, power: src, plan });
   const ev = (launch, v) => ({ launch, kind: "power", cmd: v });
-  const read = { status: "read" };
-  const ok = sessionPower([smp("AC"), smp("AC")], [ev("b1.1", "AC|g1"), ev("b2.1", "AC|g1")], read, []);
-  assert.equal(ok.verdict, "continuous AC");
-  assert.equal(ok.reasons, "");
-  const logged = sessionPower([smp("AC")], [ev("b1.1", "AC|g1")], read, [{ t_ms: "5", provider: "Microsoft-Windows-Kernel-Power", id: "105", detail: "AcOnline=false" }]);
-  assert.equal(logged.verdict, "not continuous AC", "a change between samples is caught by the log");
-  assert.match(logged.reasons, /1 power event\(s\) in the System log: 5 Microsoft-Windows-Kernel-Power 105 AcOnline=false/);
-  assert.equal(sessionPower([smp("AC")], [ev("b1.1", "battery|g1")], read, []).verdict, "not continuous AC", "a launch started on battery");
-  assert.equal(sessionPower([smp("AC"), smp("battery")], [ev("b1.1", "AC|g1")], read, []).verdict, "not continuous AC");
-  assert.equal(sessionPower([smp("AC", "g1"), smp("AC", "g2")], [ev("b1.1", "AC|g1")], read, []).verdict, "not continuous AC", "the plan changed");
-  const unread = sessionPower([smp("AC")], [ev("b1.1", "AC|g1")], { status: "unreadable", reason: "access denied" }, []);
-  assert.deepEqual([unread.verdict, unread.reasons], ["unverified", "the System log could not be read: access denied"]);
-  assert.equal(sessionPower([smp("AC")], [ev("b1.1", "AC|g1")], null, []).verdict, "unverified", "no power-log.json");
-  assert.equal(sessionPower([smp("AC")], [ev("b1.1", "AC|g1")], { status: "dry" }, []).verdict, "unverified", "a dry run without an events file");
-  assert.equal(sessionPower([smp("AC")], [], read, []).verdict, "unverified", "no launch check recorded");
-  assert.equal(sessionPower([smp("unknown")], [ev("b1.1", "AC|g1")], read, []).verdict, "unverified", "an unknown sample");
-  assert.equal(sessionPower([{}], [ev("b1.1", "AC|g1")], read, []).verdict, "unverified", "an older run without the columns");
+  const S = [smp("A"), smp("A"), smp("B"), smp("B")], E = [ev("A", "AC|g1"), ev("B", "AC|g1")], L = { status: "read", events: 0 };
+  const ok = sessionPower(S, E, L, []);
+  assert.deepEqual([ok.verdict, ok.reasons], ["continuous AC", ""], "complete evidence: 0 events, an empty file");
+  const v = (...a) => sessionPower(...a).verdict;
+  // one missing input at a time -> unverified
+  assert.equal(v(S, [ev("A", "AC|g1")], L, []), "unverified", "launch B has samples and no check of its own (his probe)");
+  assert.match(sessionPower(S, [ev("A", "AC|g1")], L, []).reasons, /launch B has no power check/);
+  assert.equal(v(S, [ev("A", "AC|g1"), ev("B", "AC")], L, []), "unverified", "a malformed check");
+  assert.equal(v(S, [ev("A", "AC|g1"), ev("B", "unknown|g1")], L, []), "unverified", "an unreadable check");
+  assert.equal(v(S, E, null, []), "unverified", "no power-log.json");
+  assert.equal(v(S, E, { status: "read" }, []), "unverified", "power-log.json without its count");
+  assert.equal(v(S, E, { status: "bogus" }, []), "unverified", "a malformed status");
+  assert.equal(v(S, E, { status: "malformed", reason: "power-log.json could not be parsed" }, []), "unverified", "an unparsable file");
+  assert.equal(v(S, E, L, null), "unverified", "power-events.csv missing (absent is not \"no events\")");
+  assert.equal(v(S, E, { status: "read", events: 1 }, []), "unverified", "the log counted one event and the file has none (his probe)");
+  assert.match(sessionPower(S, E, { status: "read", events: 1 }, []).reasons, /power-events.csv has 0 rows, power-log.json counted 1/);
+  assert.equal(v(S, E, { status: "unreadable", reason: "access denied" }, []), "unverified");
+  assert.equal(v(S, E, { status: "dry" }, []), "unverified");
+  assert.equal(v([...S, { launch: "B", power: "", plan: "g1" }], E, L, []), "unverified", "an empty power cell");
+  assert.equal(v([...S, { launch: "B" }], E, L, []), "unverified", "a row without the columns");
+  assert.equal(v([], E, L, []), "unverified", "no samples");
+  // evidence against -> not continuous AC, also with other parts missing
+  const evt = [{ t_ms: "5", provider: "Microsoft-Windows-Kernel-Power", id: "105", detail: "AcOnline=false" }];
+  assert.equal(v(S, E, { status: "read", events: 1 }, evt), "not continuous AC", "one event, counted");
+  assert.match(sessionPower(S, E, { status: "read", events: 1 }, evt).reasons, /1 power event\(s\) in the System log: 5 Microsoft-Windows-Kernel-Power 105 AcOnline=false/);
+  assert.equal(v(S, [ev("A", "AC|g1")], { status: "read", events: 0 }, evt), "not continuous AC", "an event row while the count and a check are wrong");
+  assert.equal(v(S, [ev("A", "battery|g1"), ev("B", "AC|g1")], null, null), "not continuous AC", "a launch on battery, the log missing");
+  assert.equal(v([smp("A"), smp("B", "battery")], E, null, null), "not continuous AC");
+  assert.equal(v([smp("A", "AC", "g1"), smp("B", "AC", "g2")], E, L, []), "not continuous AC", "the plan changed");
 });
 
 test("power: phases.csv never pools intervals of different power; each state, and the changed intervals, get their own row", () => {
@@ -329,12 +341,16 @@ test("ADR-0203: 5b is called after the destroy only when the build's destroy lin
     iv("b2.4", "b2/5a_closed_kept", "1", 305000, 320000), iv("b2.4", "b2/5b_after_destroy", "1", 357000, 372000),
     iv("b1.1", "b1/0_baseline_idle", "1", 0, 15000),
   ];
-  const log = ["45000 box destroyed after 45 s hidden", "70000 box built", "125000 box destroyed after 45 s hidden", "360000 box destroyed after 45 s hidden", "x"];
+  const log = ["0 box hidden (window 1)", "45000 box destroyed after 45 s hidden (window 1)", "70000 box built (window 2)", "80000 box hidden (window 2)", "125000 box destroyed after 45 s hidden (window 2)",
+    "315000 box hidden (window 3)", "360000 box destroyed after 45 s hidden (window 3)", "x"];
   const m = markDestroy(ivs, log);
   assert.deepEqual(m.rows.map((r) => [r.launch, r.destroyed_ms, r.in_gap, r.built_ms]), [["b2.1", 45000, 1, 70000], ["b2.2", 125000, 0, ""], ["b2.3", "", 0, ""], ["b2.4", 360000, 0, ""]]);
   assert.match(m.rows[1].note, /before the gap/); assert.match(m.rows[2].note, /no destroy line/); assert.match(m.rows[3].note, /after the gap/);
   assert.deepEqual(m.intervals.filter((x) => x.phase.endsWith("5b_after_destroy")).map((x) => [x.launch, x.after_destroy]), [["b2.1", "yes"], ["b2.1", "yes"], ["b2.2", "no"], ["b2.3", "no"], ["b2.4", "no"]]);
   assert.equal(m.intervals.find((x) => x.phase.startsWith("b1")).after_destroy, undefined, "other phases are left as they are");
+  assert.deepEqual(m.intervals.filter((x) => x.phase.endsWith("5a_closed_kept")).map((x) => [x.launch, x.interval, x.kept_box, x.valid]),
+    [["b2.1", "1", "yes", true], ["b2.1", "2", "yes", true], ["b2.2", "1", "yes", true], ["b2.2", "2", "no", false], ["b2.3", "1", "yes", true], ["b2.4", "1", "yes", true]],
+    "a 5a interval that ends after the destroy is not a kept box (Codex on #9, 814bc2b)");
   const ph = summarisePhases(m.intervals).filter((r) => r.phase.endsWith("5b_after_destroy"));
   assert.deepEqual(ph.map((r) => [r.after_destroy, r.launches, r.intervals]), [["yes", 1, 2], ["no", 3, 3]]);
 });
@@ -360,14 +376,14 @@ test("destroy.csv names the processes that ended in the gap and the box's render
   const iv = (launch, phase, interval, t0, t1) => ({ launch, phase, interval, t0_ms: t0, t1_ms: t1, valid: true });
   const ivs = [iv("L", "b2/5a_closed_kept", "1", 5000, 36000), iv("L", "b2/5b_after_destroy", "1", 57000, 88000)];
   const r = (pid, kind, t, mb) => ({ launch: "L", t_ms: String(t), pid: String(pid), start: String(pid * 7), kind, private_b: String(mb * 1048576) });
-  const log = ["45000 box destroyed after 45 s hidden"];
+  const log = ["0 box hidden (window 1)", "45000 box destroyed after 45 s hidden (window 1)"];
   const one = [r(1, "main", 36000, 20), r(2, "renderer", 36000, 90), r(3, "renderer", 36000, 32.6), r(4, "gpu", 36000, 15),
     r(1, "main", 57000, 20), r(2, "renderer", 57000, 80), r(4, "gpu", 57000, 15)];
   const a = markDestroy(ivs, log, one).rows[0];
-  assert.deepEqual([a.box_renderer, a.box_renderer_pid, a.box_renderer_mb, a.ended_in_gap], ["identified", "3", 32.6, "3:renderer:32.6"]);
+  assert.deepEqual([a.box_renderer, a.box_renderer_pid, a.box_renderer_mb, a.ended_in_gap], ["candidate: the one renderer that ended in the gap (not linked to the window)", "3", 32.6, "3:renderer:32.6"]);
   const two = [...one.filter((x) => !(x.pid === "2" && x.t_ms === "57000")), r(5, "utility", 36000, 4)];
   const b = markDestroy(ivs, log, two).rows[0];
-  assert.deepEqual([b.box_renderer, b.box_renderer_pid, b.box_renderer_mb], ["not identified: more than one renderer ended", "", ""]);
+  assert.deepEqual([b.box_renderer, b.box_renderer_pid, b.box_renderer_mb], ["none named: more than one renderer ended", "", ""]);
   assert.equal(b.ended_in_gap, "2:renderer:90;3:renderer:32.6;5:utility:4", "all are named, the larger is not chosen");
   const none = markDestroy(ivs, log, one.filter((x) => x.pid !== "3")).rows[0];
   assert.equal(none.box_renderer, "no renderer ended in the gap");
@@ -375,7 +391,7 @@ test("destroy.csv names the processes that ended in the gap and the box's render
   for (const other of [[], ["30000 box destroyed after 45 s hidden"], ["90000 box destroyed after 45 s hidden"]]) {
     const c = markDestroy(ivs, other, one).rows[0];
     assert.deepEqual([c.in_gap, c.box_renderer, c.box_renderer_pid, c.box_renderer_mb, c.ended_in_gap],
-      [0, "not identified: no box destroy in the gap", "", "", "3:renderer:32.6"], `one renderer ended but no box destroy in the gap (${other[0] ?? "no line"}): not the box's`);
+      [0, "none named: no box destroy in the gap", "", "", "3:renderer:32.6"], `one renderer ended but no box destroy in the gap (${other[0] ?? "no line"}): not the box's`);
   }
 });
 
@@ -395,10 +411,85 @@ test("destroy.csv ties the destroy to its window: hidden-to-destroy time, an ear
   assert.match(nohide.note, /no "box hidden" line of window 2/);
   assert.equal(nohide.built_window, "");
   const old = row(["1000 box hidden", "47000 box destroyed after 45 s hidden", "60000 box built"]);
-  assert.deepEqual([old.destroyed_window, old.built_window, old.hidden_ms, old.hidden_to_destroy_ms, old.note], ["", "", "", "", ""], "no window numbers: empty, no flag");
+  assert.deepEqual([old.destroyed_window, old.built_window, old.hidden_ms, old.hidden_to_destroy_ms], ["", "", "", ""], "no window numbers: empty figures");
+  assert.match(old.note, /the destroy line has no window number/, "and nothing is claimed from it (C3's pass on #9)");
+  assert.equal(markDestroy(ivs, ["1000 box hidden", "47000 box destroyed after 45 s hidden", "60000 box built"]).intervals[1].after_destroy, "unverified");
   const scaled = (log) => markDestroy(ivs, log, [], 0.1).rows[0];
   assert.doesNotMatch(scaled(["1000 box hidden (window 2)", "5627 box destroyed after 45 s hidden (window 2)", "9000 box built (window 3)"]).note, /early destroy/, "a dry run at 0.1 destroys after 4.5 s: no flag");
   assert.match(scaled(["1000 box hidden (window 2)", "4000 box destroyed after 45 s hidden (window 2)", "9000 box built (window 3)"]).note, /early destroy: 3000 ms/, "under 45 s times the scale is still early");
   assert.equal(windowOf("box built (window 12)"), 12);
   assert.equal(windowOf("box built"), null);
+});
+
+test("destroy flags act on the comparison: early, late, a wrong window step and a destroy inside 5a are out; the rebuild is looked for in its own launch only (Codex on #9, 814bc2b)", () => {
+  const iv = (launch, phase, t0, t1) => ({ launch, phase, interval: "1", t0_ms: t0, t1_ms: t1, valid: true, private_mb_mean: 100 });
+  const pair = (launch, o) => [iv(launch, "b2/5a_closed_kept", o + 5000, o + 36000), iv(launch, "b2/5b_after_destroy", o + 57000, o + 88000)];
+  const ivs = [...pair("good", 0), ...pair("early", 100000), ...pair("late", 200000), ...pair("in5a", 300000), ...pair("next", 400000), iv("next2", "b1/0_baseline_idle", 500000, 520000)];
+  const log = [
+    "0 box hidden (window 1)", "45200 box destroyed after 45 s hidden (window 1)", "60000 box built (window 2)",                 // the valid pair
+    "105000 box hidden (window 5)", "144000 box destroyed after 45 s hidden (window 5)", "160000 box built (window 4)",          // his: 39 s, a lower window number
+    "200000 box hidden (window 6)", "251000 box destroyed after 45 s hidden (window 6)", "270000 box built (window 7)",          // 51 s: held, late
+    "300000 box hidden (window 8)", "330000 box destroyed after 45 s hidden (window 8)", "380000 box built (window 9)",          // inside 5a
+    "403000 box hidden (window 10)", "448000 box destroyed after 45 s hidden (window 10)", "505000 box built (window 1)",        // the "rebuild" is the next launch's
+  ];
+  const bounds = { good: { from: 0, to: 99000 }, early: { from: 100000, to: 199000 }, late: { from: 200000, to: 299000 }, in5a: { from: 300000, to: 399000 }, next: { from: 400000, to: 499000 }, next2: { from: 500000, to: 599000 } };
+  const m = markDestroy(ivs, log, [], 1, bounds);
+  const r = Object.fromEntries(m.rows.map((x) => [x.launch, x]));
+  const b5 = Object.fromEntries(m.intervals.filter((x) => x.phase.endsWith("5b_after_destroy")).map((x) => [x.launch, x]));
+  const a5 = Object.fromEntries(m.intervals.filter((x) => x.phase.endsWith("5a_closed_kept")).map((x) => [x.launch, x]));
+  assert.deepEqual([b5.good.after_destroy, b5.good.valid, a5.good.kept_box, a5.good.valid, r.good.note], ["yes", true, "yes", true, ""], "the valid pair");
+  assert.deepEqual([b5.early.after_destroy, b5.early.valid], ["unverified", false]);
+  assert.match(r.early.note, /early destroy: 39000 ms/); assert.match(r.early.note, /the rebuild's window 4 is not greater than the destroyed 5/);
+  assert.match(b5.early.note, /out of the after-destroy comparison/);
+  assert.deepEqual([b5.late.after_destroy, b5.late.valid], ["unverified", false]); assert.match(r.late.note, /late destroy: 51000 ms/);
+  assert.deepEqual([a5.in5a.kept_box, a5.in5a.valid, b5.in5a.after_destroy], ["no", false, "no"]); assert.match(a5.in5a.note, /not a kept box/);
+  assert.deepEqual([r.next.built_ms, r.next.built_window, b5.next.after_destroy], ["", "", "yes"], "a window of the next launch is no rebuild; a destroy without a rebuild in its launch is still clean");
+  const ph = summarisePhases(m.intervals).filter((x) => x.phase.endsWith("5b_after_destroy"));
+  assert.deepEqual(ph.map((x) => [x.after_destroy, x.intervals, x.valid]), [["yes", 2, 2], ["unverified", 2, 0], ["no", 1, 1]], "only clean pairs are on the after-destroy side");
+  const pa = summarisePhases(m.intervals).filter((x) => x.phase.endsWith("5a_closed_kept"));
+  assert.deepEqual(pa.map((x) => [x.intervals, x.valid]), [[5, 4]], "the 5a with the destroy inside is out of the kept-box side, its row kept");
+  // a dry run at 0.1: 4.6 s is neither early nor late
+  assert.equal(markDestroy(pair("d", 0), ["0 box hidden (window 1)", "4603 box destroyed after 45 s hidden (window 1)"].map((l, i) => i ? l.replace("4603", "40000") : l), [], 0.1).rows[0].note.includes("late"), true, "36 s at 0.1 is late");
+  const dry = markDestroy([iv("d", "b2/5a_closed_kept", 500, 3600), iv("d", "b2/5b_after_destroy", 5700, 8800)], ["0 box hidden (window 1)", "4603 box destroyed after 45 s hidden (window 1)"], [], 0.1);
+  assert.deepEqual([dry.rows[0].in_gap, dry.rows[0].note, dry.intervals[1].after_destroy], [1, "", "yes"]);
+});
+
+test("destroy.csv: missing sample rows at an end of the gap give no renderer claim (C3's pass on #9)", () => {
+  const iv = (phase, t0, t1) => ({ launch: "L", phase, interval: "1", t0_ms: t0, t1_ms: t1, valid: true });
+  const ivs = [iv("b2/5a_closed_kept", 5000, 36000), iv("b2/5b_after_destroy", 57000, 88000)];
+  const rows = [{ launch: "L", t_ms: "36000", pid: "3", start: "21", kind: "renderer", private_b: "1048576" }, { launch: "M", t_ms: "57000", pid: "9", start: "1", kind: "main", private_b: "1" }];
+  const x = markDestroy(ivs, ["0 box hidden (window 1)", "45000 box destroyed after 45 s hidden (window 1)"], rows).rows[0];
+  assert.deepEqual([x.box_renderer, x.box_renderer_pid, x.ended_in_gap], ["unknown: no sample rows at an end of the gap", "", ""], "the after-side rows are another launch's");
+});
+
+test("an interval is not valid on a cut-off input: a missing or repeated sample time, a process row without CPU or memory, an empty power cell (C3's pass on #9)", () => {
+  const p = { "10@1": [0, 1, 2] };
+  const base = groupIntervals(rows({ procs: p, power: [["AC", "g"], ["AC", "g"], ["AC", "g"]] }))[0];
+  assert.equal(summariseInterval(base).valid, true, "the control");
+  const t = structuredClone(base); t.samples[1].t = NaN;
+  assert.match(summariseInterval(t).note, /sample time is missing or not increasing/);
+  const rep = structuredClone(base); rep.samples[2].t = rep.samples[1].t;
+  assert.equal(summariseInterval(rep).valid, false);
+  const cut = structuredClone(base); [...cut.samples[2].procs.values()][0].cpu = NaN;
+  const c = summariseInterval(cut); assert.equal(c.valid, false); assert.match(c.note, /1 process row\(s\) cut off/);
+  const mem = structuredClone(base); [...mem.samples[0].procs.values()][0].priv = NaN;
+  assert.equal(summariseInterval(mem).valid, false);
+  const pw = structuredClone(base); pw.samples[1].power = "";
+  const e = summariseInterval(pw); assert.equal(e.valid, false); assert.match(e.note, /power source was unknown in 1 of 3 samples/);
+});
+
+test("no claim from an absent input: without the program's log every interval is rejected; no span gives no line count; no talk events give no message count (C3's pass on #9)", () => {
+  const ivs = [{ launch: "L", phase: "b1/0_baseline_idle", interval: "1", t0_ms: 0, t1_ms: 10, valid: true, note: "" }];
+  const n = markNoLog(ivs)[0];
+  assert.deepEqual([n.valid, n.card, n.remark], [false, "unknown", "unknown"]);
+  assert.match(n.note, /the program's log is missing/);
+  assert.deepEqual(markReplies([{ launch: "L", t0_ms: NaN, t1_ms: NaN }], ["5 line x"]).map((x) => [x.lines_total, x.calls_total]), [["", ""]]);
+  const t = launchTotals([{ launch: "L", intended_msgs: "", issued_msgs: "" }], [{ launch: "L", kind: "launched", t_ms: "0" }, { launch: "L", kind: "stopped", t_ms: "10" }], []);
+  assert.deepEqual([t[0].msgs_intended, t[0].msgs_issued, t[0].lines_total], ["", "", 0]);
+});
+
+test("toCsv writes every column any row has: a short first row drops nothing (C3's pass on #9)", () => {
+  const csv = toCsv([{ a: 1, note: "fewer than two samples" }, { a: 2, b: 3, after_destroy: "yes" }]);
+  assert.equal(csv.split("\n")[0], "a,note,b,after_destroy");
+  assert.deepEqual(parseCsv(csv).map((r) => [r.a, r.b, r.after_destroy]), [["1", "", ""], ["2", "3", "yes"]]);
 });

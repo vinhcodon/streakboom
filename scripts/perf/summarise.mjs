@@ -42,7 +42,9 @@ export function parseCsv(text) {
 
 export function toCsv(rows) {
   if (!rows.length) return "";
-  const head = Object.keys(rows[0]);
+  // every column any row has, in the order first seen (C3's pass on #9): a first row with fewer fields (a rejected interval, a phase without a destroy) must
+  // not drop a column from the whole file
+  const head = [...new Set(rows.flatMap((r) => Object.keys(r)))];
   const cell = (v) => { const t = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   return [head.join(","), ...rows.map((r) => head.map((h) => cell(r[h])).join(","))].join("\n") + "\n";
 }
@@ -77,9 +79,15 @@ export function summariseInterval(iv, { cores = 1, periodS = 1 } = {}) {
   // Codex on #9 (00146c3): an older samples.csv has no power columns: readable, its power is "unverified", nothing else changes
   if (out.power === "" && out.power_plan === "") { out.power = "unverified"; out.power_plan = "unverified"; }
   // a source or plan that could not be read in any sample leaves the interval out of the controlled comparison; its raw rows stay
-  const srcUnknown = s.filter((x) => x.power === "unknown").length, planUnknown = s.filter((x) => x.plan === "unknown").length;
+  // a sample whose power cell is empty in a file that has the columns (a row cut off) counts as unknown too (C3's pass on #9)
+  const newFormat = out.power !== "unverified";
+  const srcUnknown = s.filter((x) => x.power === "unknown" || (newFormat && x.power === "")).length, planUnknown = s.filter((x) => x.plan === "unknown" || (newFormat && x.plan === "")).length;
   if (s.length < 2) return { ...out, valid: false, note: "fewer than two samples" };
   const first = s[0], last = s[s.length - 1];
+  // C3's pass on #9: a figure is never called valid on a cut-off input: every sample needs its time (increasing), every process row its CPU and memory
+  const badTime = s.some((x, i) => !Number.isFinite(x.t) || (i > 0 && !(x.t > s[i - 1].t)));
+  const cutRows = s.reduce((n, x) => n + [...x.procs.values()].filter((p) => !Number.isFinite(p.cpu) || !Number.isFinite(p.priv) || !Number.isFinite(p.ws)).length, 0);
+  if (badTime) return { ...out, valid: false, note: "a sample time is missing or not increasing: interval rejected" };
   const wallS = (last.t - first.t) / 1000;
   out.wall_s = round(wallS, 2);
   out.t0_ms = first.t; out.t1_ms = last.t;
@@ -139,9 +147,10 @@ export function summariseInterval(iv, { cores = 1, periodS = 1 } = {}) {
   Object.assign(out, kindMemory(s));
   const negative = stable < -1e-9 || lastSeen < -1e-9;
   const powerChanged = out.power === "mixed" || out.power_plan === "mixed";
+  const cutNote = cutRows ? `${cutRows} process row(s) cut off (CPU or memory missing): interval rejected, the raw rows are kept` : "";
   const unknownNote = [srcUnknown ? `the power source was unknown in ${srcUnknown} of ${s.length} samples` : "", planUnknown ? `the power plan was unknown in ${planUnknown} of ${s.length} samples` : ""].filter(Boolean).join("; ");
-  out.valid = !negative && !powerChanged && !unknownNote;
-  out.note = negative ? "negative CPU delta: a counter went backwards; interval rejected" : unknownNote ? `${unknownNote}: not usable for a controlled comparison, the raw rows are kept` : powerChanged ? "the power source or plan changed inside the interval; interval rejected" : out.churn ? "churn: the stable figure is not given" : "";
+  out.valid = !negative && !powerChanged && !unknownNote && !cutNote;
+  out.note = cutNote ? cutNote : negative ? "negative CPU delta: a counter went backwards; interval rejected" : unknownNote ? `${unknownNote}: not usable for a controlled comparison, the raw rows are kept` : powerChanged ? "the power source or plan changed inside the interval; interval rejected" : out.churn ? "churn: the stable figure is not given" : "";
   return out;
 }
 
@@ -185,7 +194,7 @@ export function summarisePhases(intervals) {
     row.talk_intended = talked.length ? sum(talked.map((x) => x.intended_msgs)) : "";
     row.talk_issued = talked.length ? sum(talked.map((x) => x.issued_msgs)) : "";
     // beside them, the "line " and "call " rows logged in the phase's intervals: totals, not replies to a given message (Codex on #9)
-    const counted = all.filter((x) => x.lines_total !== undefined);
+    const counted = all.filter((x) => x.lines_total !== undefined && x.lines_total !== "");
     row.lines_total = counted.length ? sum(counted.map((x) => x.lines_total)) : "";
     row.calls_total = counted.length ? sum(counted.map((x) => x.calls_total)) : "";
     // coverage of the valid intervals: the denominators of the job figures (each figure's own _n says how many intervals it rests on)
@@ -252,7 +261,8 @@ export function markReplies(intervals, logLines) {
   const log = parseLog(logLines);
   return intervals.map((iv) => {
     const t0 = num(iv.t0_ms), t1 = num(iv.t1_ms);
-    const inIv = Number.isFinite(t0) && Number.isFinite(t1) ? log.filter((l) => l.t >= t0 && l.t < t1) : [];
+    if (!Number.isFinite(t0) || !Number.isFinite(t1)) return { ...iv, lines_total: "", calls_total: "" }; // no span, no count (not 0)
+    const inIv = log.filter((l) => l.t >= t0 && l.t < t1);
     return { ...iv, lines_total: inIv.filter((l) => l.text.startsWith("line ")).length, calls_total: inIv.filter((l) => l.text.startsWith("call ")).length };
   });
 }
@@ -269,7 +279,7 @@ export function launchTotals(intervals, events, logLines) {
     const to = num(events.find((e) => e.launch === launch && e.kind === "stopped")?.t_ms);
     const inL = Number.isFinite(from) && Number.isFinite(to) ? log.filter((l) => l.t >= from && l.t < to) : [];
     const ivs = intervals.filter((x) => x.launch === launch && x.intended_msgs !== "" && x.intended_msgs !== undefined);
-    return { launch, msgs_intended: sum(ivs.map((x) => x.intended_msgs)), msgs_issued: sum(ivs.map((x) => x.issued_msgs)),
+    return { launch, msgs_intended: ivs.length ? sum(ivs.map((x) => x.intended_msgs)) : "", msgs_issued: ivs.length ? sum(ivs.map((x) => x.issued_msgs)) : "", // no talk events: no count
       lines_total: Number.isFinite(to) ? inL.filter((l) => l.text.startsWith("line ")).length : "", calls_total: Number.isFinite(to) ? inL.filter((l) => l.text.startsWith("call ")).length : "" };
   });
 }
@@ -287,58 +297,94 @@ export const IDLE_DESTROY_MS = 45000;
 export function windowOf(text) { const m = /\(window (\d+)\)\s*$/.exec(text); return m ? Number(m[1]) : null; }
 /**
  * C1 on #9: the destroy tied to its window. The last "box hidden (window N)" of the destroyed window before the destroy gives hidden_ms and
- * hidden_to_destroy_ms (under 45 s, times the run's time scale for a dry run, is an early destroy); the rebuild's number must be greater than the destroyed one (a failed build may use one up,
- * so only greater, with the difference). A log without window numbers gives empty figures and no flag.
+ * hidden_to_destroy_ms. Under 45 s (times the run's time scale for a dry run) is an early destroy; past 45 s plus the first retry after an unanswered ask
+ * (LATE_SLACK_MS, at least 500 ms at a small time scale) a late one: the box was held, so 5a and 5b are not the two sides of a plain idle destroy (Codex on
+ * #9, 814bc2b). The rebuild is the first "box built" after the destroy within the same launch, and its number must be greater than the destroyed one (a
+ * failed build may use one up, so only greater, with the difference). A destroy line without a window number, or without its "box hidden" line, cannot be
+ * checked: that is a flag too, so nothing is claimed from it.
  */
+export const LATE_SLACK_MS = 2000;
 function windowFigures(log, d, built, timeScale = 1) {
   const empty = { destroyed_window: "", built_window: "", window_step: "", hidden_ms: "", hidden_to_destroy_ms: "" };
   if (!d) return { ...empty, flags: [] };
   const dw = windowOf(d.text);
-  if (dw === null) return { ...empty, flags: [] };
+  if (dw === null) return { ...empty, flags: ["the destroy line has no window number: early, late and the rebuild cannot be checked"] };
   const hidden = log.filter((l) => l.text.startsWith("box hidden") && windowOf(l.text) === dw && l.t <= d.t).at(-1);
   const bw = built ? windowOf(built.text) : null;
   const flags = [];
   const gap = hidden ? d.t - hidden.t : null;
+  const late = IDLE_DESTROY_MS * timeScale + Math.max(LATE_SLACK_MS * timeScale, 500);
   if (gap !== null && gap < IDLE_DESTROY_MS * timeScale) flags.push(`early destroy: ${gap} ms after the box was hidden`);
+  if (gap !== null && gap > late) flags.push(`late destroy: ${gap} ms after the box was hidden (more than ${late} ms)`);
   if (!hidden) flags.push(`no "box hidden" line of window ${dw} before the destroy`);
+  if (built && bw === null) flags.push("the rebuild's line has no window number");
   if (bw !== null && bw <= dw) flags.push(`the rebuild's window ${bw} is not greater than the destroyed ${dw}`);
   return { destroyed_window: dw, built_window: bw ?? "", window_step: bw !== null ? bw - dw : "", hidden_ms: hidden ? hidden.t : "", hidden_to_destroy_ms: gap ?? "", flags };
 }
-export function markDestroy(intervals, logLines, sampleRows = [], timeScale = 1) {
+/**
+ * `bounds`: launch -> { from, to } (ms of its "launched" and "stopped" events), so that neither the destroy nor the rebuild is looked for in another launch;
+ * without them (the CLI always gives them), the rebuild is looked for up to the launch's last sampled time. The comparison (Codex on #9, 814bc2b): a 5a interval that ends after the destroy is not a kept
+ * box and is rejected; the 5b intervals get after_destroy "yes" only with a clean destroy in the gap, "no" when the destroy is missing or outside the gap,
+ * and "unverified" (and are rejected) when it is in the gap but flagged. Raw rows and notes stay.
+ */
+export function markDestroy(intervals, logLines, sampleRows = [], timeScale = 1, bounds = {}) {
   const log = parseLog(logLines);
   const rows = [];
-  const flag = new Map(); // launch -> "yes" | "no"
+  const after = new Map(); // launch -> { mark, why }
+  const destroyAt = new Map(); // launch -> ms of its destroy
   for (const launch of [...new Set(intervals.map((x) => x.launch))]) {
-    const of = (name) => intervals.filter((x) => x.launch === launch && String(x.phase).endsWith("/" + name) && Number.isFinite(num(x.t0_ms)) && Number.isFinite(num(x.t1_ms)));
+    const mine = intervals.filter((x) => x.launch === launch && Number.isFinite(num(x.t0_ms)) && Number.isFinite(num(x.t1_ms)));
+    const of = (name) => mine.filter((x) => String(x.phase).endsWith("/" + name));
     const a = of("5a_closed_kept"), b = of("5b_after_destroy");
     if (!a.length || !b.length) continue;
+    const lFrom = Number.isFinite(num(bounds[launch]?.from)) ? num(bounds[launch].from) : -Infinity;
+    const lTo = Number.isFinite(num(bounds[launch]?.to)) ? num(bounds[launch].to) : Math.max(...mine.map((x) => num(x.t1_ms)));
     const from = Math.max(...a.map((x) => num(x.t1_ms))), to = Math.min(...b.map((x) => num(x.t0_ms)));
-    const lo = Math.min(...a.map((x) => num(x.t0_ms))) - 10000, hi = Math.max(...b.map((x) => num(x.t1_ms)));
+    const lo = Math.max(lFrom, Math.min(...a.map((x) => num(x.t0_ms))) - 10000), hi = Math.max(...b.map((x) => num(x.t1_ms)));
     const d = log.find((l) => l.text.startsWith(DESTROY_LINE) && l.t >= lo && l.t <= hi);
-    const built = d ? log.find((l) => l.text.startsWith("box built") && l.t > d.t) : undefined;
+    const built = d ? log.find((l) => l.text.startsWith("box built") && l.t > d.t && l.t <= lTo) : undefined;
     const inGap = Boolean(d) && d.t >= from && d.t < to;
-    flag.set(launch, inGap ? "yes" : "no");
-    // the processes that ended in the gap: seen at the last 5a sample, absent from the first 5b sample (C1 on #9). One renderer among them is the box's;
-    // more than one: all are named and the box's is not identified (never chosen by size)
+    const { flags, ...wf } = windowFigures(log, d, built, timeScale);
+    const clean = inGap && !flags.length;
+    if (d) destroyAt.set(launch, d.t);
+    after.set(launch, { mark: !inGap ? "no" : clean ? "yes" : "unverified", why: flags.join("; ") });
+    // the processes that ended in the gap: seen at the last 5a sample, absent from the first 5b sample (C1 on #9). The sampler reads kinds and lifetimes, not
+    // which window a renderer drew, so one renderer that ended there is a candidate for the box's, never identified (Codex on #9, 814bc2b); more than one:
+    // all are named and none is chosen (never by size). The whole tree's figures before and after stay the result.
     const at = (t) => sampleRows.filter((r) => r.launch === launch && num(r.t_ms) === t);
-    const before = at(from), after = new Set(at(to).map((r) => `${r.pid}@${r.start}`));
-    const ended = before.filter((r) => !after.has(`${r.pid}@${r.start}`));
+    const beforeRows = at(from), afterRows = at(to);
+    const afterKeys = new Set(afterRows.map((r) => `${r.pid}@${r.start}`));
+    const ended = beforeRows.filter((r) => !afterKeys.has(`${r.pid}@${r.start}`));
     const endedR = ended.filter((r) => r.kind === "renderer");
     const mb = (r) => round(num(r.private_b) / 1048576, 1);
     const list = (a) => a.map((r) => `${r.pid}:${r.kind || "unknown"}:${mb(r)}`).join(";");
-    // only with the box's destroy line in the gap: else a renderer that ended there (the bubble's own idle destroy) would be named as the box's
-    const box = !sampleRows.length ? {} : !inGap
-      ? { box_renderer_pid: "", box_renderer_mb: "", box_renderer: "not identified: no box destroy in the gap" }
-      : endedR.length === 1
-      ? { box_renderer_pid: endedR[0].pid, box_renderer_mb: mb(endedR[0]), box_renderer: "identified" }
-      : { box_renderer_pid: "", box_renderer_mb: "", box_renderer: endedR.length ? "not identified: more than one renderer ended" : "no renderer ended in the gap" };
-    const { flags, ...wf } = windowFigures(log, d, built, timeScale);
-    const base = !d ? "no destroy line: 5b is not after a destroy" : inGap ? "" : d.t < from ? "the destroy came before the gap (inside 5a): 5b is not called after-destroy" : "the destroy came after the gap (inside 5b): 5b is not called after-destroy";
+    // only with a clean destroy in the gap: else a renderer that ended there (the bubble's own idle destroy) would be named as the box's
+    const none = { box_renderer_pid: "", box_renderer_mb: "" };
+    const box = !sampleRows.length ? {}
+      : !beforeRows.length || !afterRows.length ? { ...none, box_renderer: "unknown: no sample rows at an end of the gap" }
+      : !clean ? { ...none, box_renderer: inGap ? "none named: the destroy in the gap is flagged" : "none named: no box destroy in the gap" }
+      : endedR.length === 1 ? { box_renderer_pid: endedR[0].pid, box_renderer_mb: mb(endedR[0]), box_renderer: "candidate: the one renderer that ended in the gap (not linked to the window)" }
+      : { ...none, box_renderer: endedR.length ? "none named: more than one renderer ended" : "no renderer ended in the gap" };
+    const base = !d ? "no destroy line: 5b is not after a destroy" : inGap ? (clean ? "" : "the destroy in the gap is flagged: 5b is out of the after-destroy comparison") : d.t < from ? "the destroy came before the gap (inside 5a): 5b is not called after-destroy, and the 5a intervals after it are rejected" : "the destroy came after the gap (inside 5b): 5b is not called after-destroy";
     rows.push({ launch, gap_from_ms: from, gap_to_ms: to, destroyed_ms: d ? d.t : "", in_gap: inGap ? 1 : 0, built_ms: built ? built.t : "", ...wf,
-      ...(sampleRows.length ? { ended_in_gap: list(ended), ...box } : {}),
+      ...(sampleRows.length ? { ended_in_gap: beforeRows.length && afterRows.length ? list(ended) : "", ...box } : {}),
       note: [base, ...flags].filter(Boolean).join("; ") });
   }
-  return { intervals: intervals.map((iv) => String(iv.phase).endsWith("/5b_after_destroy") && flag.has(iv.launch) ? { ...iv, after_destroy: flag.get(iv.launch) } : iv), rows };
+  const addNote = (iv, n) => ({ ...iv, valid: false, note: iv.note ? `${iv.note}; ${n}` : n });
+  return { intervals: intervals.map((iv) => {
+    const ph = String(iv.phase);
+    if (ph.endsWith("/5b_after_destroy") && after.has(iv.launch)) {
+      const { mark, why } = after.get(iv.launch);
+      const out = { ...iv, after_destroy: mark };
+      return mark === "unverified" ? addNote(out, `the destroy in the gap is flagged (${why}): out of the after-destroy comparison`) : out;
+    }
+    if (ph.endsWith("/5a_closed_kept") && after.has(iv.launch)) {
+      const dt = destroyAt.get(iv.launch);
+      const gone = dt !== undefined && Number.isFinite(num(iv.t1_ms)) && dt <= num(iv.t1_ms);
+      return gone ? addNote({ ...iv, kept_box: "no" }, `the box was destroyed at ${dt}, before this interval ended: not a kept box`) : { ...iv, kept_box: "yes" };
+    }
+    return iv;
+  }), rows };
 }
 
 /**
@@ -406,33 +452,59 @@ function median(a) { const s = [...a].sort((x, y) => x - y); const m = s.length 
 function round(v, d) { if (!Number.isFinite(v)) return ""; const f = 10 ** d; return Math.round(v * f) / f; }
 
 /**
- * Codex on #9 (00146c3): the power of the session as a whole. "continuous AC" only when every sample, every check at a launch and the System log's power
- * events over the session (read once at its end by perf-run.ps1: Kernel-Power 105, 42, 107, 131, Power-Troubleshooter 1) agree; a definite change or a
- * source other than AC is "not continuous AC"; anything that could not be read is "unverified". `powerLog`: { status: "read" | "unreadable" | "dry", reason }
- * or null when the run wrote none; `powerEvents`: the rows of power-events.csv.
+ * Codex on #9 (00146c3, 814bc2b): the power of the session as a whole. "continuous AC" only on complete evidence: every launch that has samples has its own
+ * readable check at its start (an events.csv row "power", "<source>|<plan>"), every sample says AC with one plan, power-log.json says the System log was
+ * read, and power-events.csv exists with exactly as many rows as the log counted, none of them (0 rows and a header is the valid case). Evidence against it
+ * (a source other than AC in a sample or a check, two plans, or any event row) gives "not continuous AC", also when other parts are missing; anything
+ * missing, unreadable or malformed gives "unverified". `powerLog`: the parsed power-log.json, or null when absent; `powerEvents`: the rows of
+ * power-events.csv, or null when the file is absent.
  */
-export function sessionPower(sampleRows, events, powerLog, powerEvents = []) {
+export function sessionPower(sampleRows, events, powerLog, powerEvents = null) {
   const not = [], unv = [];
   const withCols = sampleRows.filter((r) => r.power !== undefined);
   if (!sampleRows.length) unv.push("no samples");
-  else if (!withCols.length) unv.push("the samples have no power columns (an older run)");
-  const srcs = [...new Set(withCols.map((r) => r.power))], plans = new Set(withCols.map((r) => r.plan).filter((p) => p !== "unknown"));
-  if (srcs.some((x) => x !== "AC" && x !== "unknown")) not.push(`samples on ${srcs.join(", ")}`);
-  if (srcs.includes("unknown")) unv.push(`the source was unknown in ${withCols.filter((r) => r.power === "unknown").length} samples`);
-  if (withCols.some((r) => r.plan === "unknown")) unv.push(`the plan was unknown in ${withCols.filter((r) => r.plan === "unknown").length} samples`);
-  const checks = events.filter((e) => e.kind === "power").map((e) => { const [src, plan] = String(e.cmd).split("|"); return { launch: e.launch, src, plan }; });
-  if (!checks.length) unv.push("no power check at a launch was recorded");
+  else if (withCols.length < sampleRows.length) unv.push(withCols.length ? `${sampleRows.length - withCols.length} sample rows have no power columns` : "the samples have no power columns (an older run)");
+  const srcs = [...new Set(withCols.map((r) => r.power))], plans = new Set(withCols.map((r) => r.plan).filter((p) => p && p !== "unknown"));
+  const bad = (v) => v === "unknown" || v === "" || v === undefined;
+  if (srcs.some((x) => !bad(x) && x !== "AC")) not.push(`samples on ${srcs.filter((x) => !bad(x)).join(", ")}`);
+  const srcBad = withCols.filter((r) => bad(r.power)).length, planBad = withCols.filter((r) => bad(r.plan)).length;
+  if (srcBad) unv.push(`the source was unknown or empty in ${srcBad} samples`);
+  if (planBad) unv.push(`the plan was unknown or empty in ${planBad} samples`);
+  const checks = events.filter((e) => e.kind === "power").map((e) => { const parts = String(e.cmd ?? "").split("|"); return { launch: e.launch, src: parts[0] ?? "", plan: parts[1] ?? "", ok: parts.length === 2 }; });
   for (const c of checks) {
-    if (c.src !== "AC" && c.src !== "unknown") not.push(`launch ${c.launch} started on ${c.src}`);
-    if (c.src === "unknown" || c.plan === "unknown") unv.push(`launch ${c.launch}: the power could not be read`);
-    if (c.plan && c.plan !== "unknown") plans.add(c.plan);
+    if (c.src && !bad(c.src) && c.src !== "AC") not.push(`launch ${c.launch} started on ${c.src}`);
+    if (c.plan && !bad(c.plan)) plans.add(c.plan);
+  }
+  // every launch with samples needs its own readable check (one somewhere is not enough)
+  for (const launch of [...new Set(sampleRows.map((r) => r.launch))]) {
+    const mine = checks.filter((c) => c.launch === launch);
+    if (!mine.length) unv.push(`launch ${launch} has no power check`);
+    else if (mine.some((c) => !c.ok || bad(c.src) || bad(c.plan))) unv.push(`launch ${launch}: its power check could not be read`);
   }
   if (plans.size > 1) not.push(`the plan changed: ${[...plans].join(", ")}`);
-  if (!powerLog) unv.push("the run wrote no power-log.json");
-  else if (powerLog.status === "read") { if (powerEvents.length) not.push(`${powerEvents.length} power event(s) in the System log: ${powerEvents.map((e) => `${e.t_ms} ${e.provider} ${e.id}${e.detail ? ` ${e.detail}` : ""}`).join("; ")}`); }
-  else unv.push(powerLog.status === "dry" ? "a dry run without a power events file: the System log was not read" : `the System log could not be read: ${powerLog.reason ?? "no reason given"}`);
+  // the System log's power events: the file must exist and agree with the log's own count; any row is an event
+  const rowsOk = (r) => Number.isFinite(num(r.t_ms)) && r.provider && r.id !== undefined && r.id !== "";
+  if (powerEvents && powerEvents.length) not.push(`${powerEvents.length} power event(s) in the System log: ${powerEvents.map((e) => `${e.t_ms} ${e.provider} ${e.id}${e.detail ? ` ${e.detail}` : ""}`).join("; ")}`);
+  if (!powerLog || typeof powerLog !== "object") unv.push(powerLog === null || powerLog === undefined ? "the run wrote no power-log.json" : "power-log.json is malformed");
+  else if (powerLog.status === "read") {
+    if (!Number.isInteger(powerLog.events) || powerLog.events < 0) unv.push("power-log.json gives no event count");
+    if (powerEvents === null || powerEvents === undefined) unv.push("power-events.csv is missing");
+    else {
+      if (Number.isInteger(powerLog.events) && powerEvents.length !== powerLog.events) unv.push(`power-events.csv has ${powerEvents.length} rows, power-log.json counted ${powerLog.events}`);
+      if (powerEvents.some((r) => !rowsOk(r))) unv.push("power-events.csv has a malformed row");
+    }
+  } else if (powerLog.status === "dry") unv.push("a dry run without a power events file: the System log was not read");
+  else if (powerLog.status === "unreadable") unv.push(`the System log could not be read: ${powerLog.reason || "no reason given"}`);
+  else unv.push(`power-log.json is malformed: ${powerLog.reason || `status ${JSON.stringify(powerLog.status)}`}`);
   const verdict = not.length ? "not continuous AC" : unv.length ? "unverified" : "continuous AC";
-  return { verdict, sources: srcs.join(" "), plans: [...plans].join(" "), launch_checks: checks.map((c) => `${c.launch}:${c.src}`).join(" "), log: powerLog?.status ?? "none", log_events: powerLog?.status === "read" ? powerEvents.length : "", reasons: [...not, ...unv].join("; ") };
+  const status = powerLog && typeof powerLog === "object" ? String(powerLog.status ?? "") : "none";
+  return { verdict, sources: srcs.join(" "), plans: [...plans].join(" "), launch_checks: checks.map((c) => `${c.launch}:${c.src}`).join(" "), log: status, log_events: Array.isArray(powerEvents) ? powerEvents.length : "", reasons: [...not, ...unv].join("; ") };
+}
+
+/** C3's pass on #9: without the program's log, no interval can be shown free of an open card, and no 5b of a destroy: they are rejected, not passed as good. */
+export function markNoLog(intervals) {
+  const n = "the program's log is missing: an open card cannot be ruled out; interval rejected";
+  return intervals.map((iv) => ({ ...iv, card: "unknown", remark: "unknown", valid: false, note: iv.note ? `${iv.note}; ${n}` : n }));
 }
 
 // CLI: node scripts/perf/summarise.mjs <run folder>  (reads samples.csv, events.csv, duo-log.txt, meta.json; writes intervals.csv, phases.csv, trend.csv, latency.csv, launches.csv, destroy.csv)
@@ -443,6 +515,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const meta = existsSync(join(dir, "meta.json")) ? JSON.parse(read("meta.json")) : {};
   const opts = { cores: meta.logicalCores ?? 1, periodS: meta.sampleSec ?? 1 };
   let intervals = groupIntervals(parseCsv(read("samples.csv"))).map((iv) => summariseInterval(iv, opts));
+  if (!existsSync(join(dir, "duo-log.txt"))) intervals = markNoLog(intervals);
   if (existsSync(join(dir, "duo-log.txt"))) {
     const starts = existsSync(join(dir, "events.csv")) ? parseCsv(read("events.csv")).filter((e) => e.kind === "launched").map((e) => num(e.t_ms)) : [];
     const log = read("duo-log.txt").split("\n");
@@ -451,15 +524,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (existsSync(join(dir, "events.csv"))) intervals = markTalk(intervals, parseCsv(read("events.csv")));
   if (existsSync(join(dir, "duo-log.txt"))) intervals = markReplies(intervals, read("duo-log.txt").split("\n"));
   let destroyRows = null;
-  if (existsSync(join(dir, "duo-log.txt"))) { const m = markDestroy(intervals, read("duo-log.txt").split("\n"), parseCsv(read("samples.csv")), meta.timeScale ?? 1); intervals = m.intervals; destroyRows = m.rows; }
+  if (existsSync(join(dir, "duo-log.txt"))) {
+    // each launch's own span, from its events, so that no destroy or rebuild of another launch is taken (Codex on #9, 814bc2b)
+    const ev = existsSync(join(dir, "events.csv")) ? parseCsv(read("events.csv")) : [];
+    const bounds = {};
+    for (const e of ev) if (e.kind === "launched" || e.kind === "stopped") { bounds[e.launch] ??= {}; bounds[e.launch][e.kind === "launched" ? "from" : "to"] = num(e.t_ms); }
+    const m = markDestroy(intervals, read("duo-log.txt").split("\n"), parseCsv(read("samples.csv")), meta.timeScale ?? 1, bounds); intervals = m.intervals; destroyRows = m.rows;
+  }
   writeFileSync(join(dir, "intervals.csv"), toCsv(intervals));
   writeFileSync(join(dir, "phases.csv"), toCsv(summarisePhases(intervals)));
   writeFileSync(join(dir, "phases-no-remark.csv"), toCsv(summarisePhases(intervals.filter((x) => !x.remark)))); // the same, without the intervals with a remark
   writeFileSync(join(dir, "trend.csv"), toCsv(trend(intervals)));
   if (destroyRows && destroyRows.length) writeFileSync(join(dir, "destroy.csv"), toCsv(destroyRows));
   { // Codex on #9: the session's power as a whole, from the samples, the checks at each launch and the System log's power events
-    const powerLog = existsSync(join(dir, "power-log.json")) ? JSON.parse(read("power-log.json")) : null;
-    const powerEvents = existsSync(join(dir, "power-events.csv")) ? parseCsv(read("power-events.csv")) : [];
+    let powerLog = null;
+    if (existsSync(join(dir, "power-log.json"))) { try { powerLog = JSON.parse(read("power-log.json")); } catch { powerLog = { status: "malformed", reason: "power-log.json could not be parsed" }; } }
+    const powerEvents = existsSync(join(dir, "power-events.csv")) ? parseCsv(read("power-events.csv")) : null; // absent is not "no events"
     const ev = existsSync(join(dir, "events.csv")) ? parseCsv(read("events.csv")) : [];
     writeFileSync(join(dir, "session-power.csv"), toCsv([sessionPower(parseCsv(read("samples.csv")), ev, powerLog, powerEvents)]));
   } // ADR-0203: whether 5b is after the destroy, per launch
