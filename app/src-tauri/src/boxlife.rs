@@ -93,21 +93,30 @@ impl Idle {
 /// close since it was said (`said` and `now`: the box's composition generation, which every showing and close moves).
 pub fn still_stands(same_window: bool, visible: bool, closing: bool, said: u64, now: u64) -> bool { same_window && visible && !closing && said == now }
 
-/// Whether a box page's report stamped `(window, load, seq)` is newer than the last one taken: the window's number first (a newer window's report always
-/// counts), then which load of its page, then the page's own growing number. All three are counters: no clock is read.
-pub fn newer(last: (u64, u64, u64), now: (u64, u64, u64)) -> bool { now > last }
+/// Whether a box page's report stamped `(window, seq)` is newer than the last one taken: the window's number first (a newer window's report always counts),
+/// then the page's own growing number. A window has one page in its life (ADR-0203), so this is the whole identity.
+pub fn newer(last: (u64, u64), now: (u64, u64)) -> bool { now > last }
+
+/// Whether `path` is the address of the box's own page.
+pub fn is_box_page(path: &str) -> bool { path.trim_end_matches('/') == "/chatbox" }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn a_report_heard_late_is_not_taken() {
-        assert!(super::newer((0, 0, 0), (1, 1, 1)), "the first");
-        assert!(super::newer((1, 1, 1), (1, 1, 2)));
-        assert!(!super::newer((1, 1, 3), (1, 1, 2)), "swapped: the older empty field does not undo the newer text");
-        assert!(super::newer((1, 1, 9), (1, 2, 1)), "a page loaded again starts its numbers again");
-        assert!(!super::newer((1, 2, 1), (1, 1, 9)), "a word of the page before it");
-        assert!(super::newer((1, 9, 9), (2, 1, 1)), "a new window counts whatever the old one had reached");
-        assert!(!super::newer((2, 1, 1), (1, 9, 9)));
+        assert!(super::newer((0, 0), (1, 1)), "the first");
+        assert!(super::newer((1, 1), (1, 2)));
+        assert!(!super::newer((1, 3), (1, 2)), "swapped: the older empty field does not undo the newer text");
+        assert!(super::newer((1, 9), (2, 1)), "a new window counts whatever the old one had reached");
+        assert!(!super::newer((2, 1), (1, 9)));
+    }
+
+    #[test]
+    fn only_the_box_s_own_address_counts_as_a_load() {
+        assert!(super::is_box_page("/chatbox"));
+        assert!(super::is_box_page("/chatbox/"));
+        assert!(!super::is_box_page("blank"), "about:blank");
+        assert!(!super::is_box_page("/"));
     }
 
     #[test]

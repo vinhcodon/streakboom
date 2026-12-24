@@ -921,13 +921,14 @@ test("T3b2 row 30a: the mirror gives the lost page's draft once, on a destroy an
   m.draft("p3", "", []); // the reloaded page reports its empty field before it says it is ready
   assert.equal(m.arrive("p3", 2), "reload");
   assert.equal(m.take().draft, "typed before the reload");
-  assert.equal(m.arrive("p3", 2), "same", "the same page ready again is not a reload");
+  assert.equal(m.arrive("p3", 2), "stale", "the window has ended: neither page is the box");
 });
 
 test("T3b2: the pages are wired to it (the draft mirrored outside composition, the loss handled before anything is sent to the new page)", () => {
   const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const page = read("../routes/+page.svelte");
   assert.match(page, /lostVisit: \(how\) => boxLost\(how\), newestEntry: \(\) => entries\.newest\(\), reloaded: \(w\) => void invoke\("chatbox_lost", \{ w \}\)/);
+  assert.match(page, /box\.loadedAgain\(e\.payload\)/);
   assert.match(page, /if \(!box\.ready\(e\.payload\)\) return;/);
   assert.match(page, /box\.lost\(e\.payload\)/);
   assert.match(page, /box\.idleAsk\(e\.payload, \{ pending: fadeHeld\(fadePending\(\)\), inviting: invitation !== null \}\)/);
