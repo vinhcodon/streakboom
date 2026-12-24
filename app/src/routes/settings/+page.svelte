@@ -423,7 +423,7 @@
     }
   }
 
-  // Shortcuts (duo prototype, ADR-0142; only with the developer flag, English only for now): the two global shortcuts, changed by pressing the keys
+  // The global shortcut (ADR-0142, ADR-0159, ADR-0205): none until the person presses one here; the button under it clears it again.
   type KeyView = { combo: string; ok: boolean; error: string | null };
   let duoOn = $state(false);
   let keys = $state<{ box: KeyView; all: KeyView } | null>(null);
@@ -522,12 +522,12 @@
     <section id="sec-shortcuts" class="card">
       <h2>{ui.shortcutsTitle}</h2>
       <p class="muted">{ui.shortcutsIntro}</p>
-      <p class="muted">{ui.shortcutInvite}</p> <!-- ADR-0177: the help's line on inviting Paws; this card shows with the experiment only -->
+      <p class="muted">{ui.shortcutInvite}</p> <!-- ADR-0177: the help's line on inviting Paws -->
       {#each [["box", ui.shortcutBox]] as [id, label] (id)} <!-- one shortcut (ADR-0159) -->
         {@const k = id === "box" ? keys.box : keys.all}
         <div class="row">
           <span class="lbl">{label}</span>
-          <button class="seg" onkeydown={captureKey} onclick={() => { capturing = id === "box" ? "box" : "all"; keyMsg = ""; }} onblur={() => { if (capturing === id) capturing = null; }}>{capturing === id ? ui.shortcutPress : k.combo}</button>
+          <button class="seg" onkeydown={captureKey} onclick={() => { capturing = id === "box" ? "box" : "all"; keyMsg = ""; }} onblur={() => { if (capturing === id) capturing = null; }}>{capturing === id ? ui.shortcutPress : k.combo || ui.shortcutNone}</button>
         </div>
         {#if !k.ok}<p class="muted help">{k.combo} {ui.shortcutNotActive}: {k.error}</p>{/if}
       {/each}

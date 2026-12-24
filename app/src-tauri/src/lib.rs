@@ -8,7 +8,7 @@ mod duo;
 mod fade; // T3a: the clock of the chat box's automatic fade and the tray's act on the box (pure)
 mod boxlife; // ADR-0203: when the closed box window may be destroyed (pure)
 mod press; // T3b1: where a press goes with the group chat (pure)
-mod duo_keys; // the duo prototype, behind STREAKBOOM_DUO=1 (exp/duo-prototype only)
+mod duo_keys; // the duo's global shortcut (ADR-0159, ADR-0205)
 mod openai;
 mod picture;
 mod layout;
@@ -2154,6 +2154,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(updater::PendingUpdate::default())
         .setup(|app| {
+            duo::note_build(app.handle()); // before anything asks how Paws appears
             brain::forget_retired_keys(); // Groq is retired (ADR-0150); its stored key goes with it
             if let Some(m) = spike::mode() {
                 return spike::setup(app, &m); // a measurement scenario, not the pet
@@ -2388,6 +2389,15 @@ mod away_tests {
 
 
     use super::*;
+
+    #[test]
+    fn the_duo_is_on_unless_switched_off_and_the_portrait_is_the_test_builds() {
+        assert!(duo::duo_on(None) && duo::duo_on(Some("1")) && duo::duo_on(Some("")));
+        assert!(!duo::duo_on(Some("0")));
+        assert!(duo::portrait_on(true, true, Some("1")));
+        assert!(!duo::portrait_on(true, false, Some("1")), "no portrait in a release");
+        assert!(!duo::portrait_on(true, true, None) && !duo::portrait_on(false, true, Some("1")));
+    }
 
     #[test]
     fn the_developer_channels_exist_in_the_test_build_only() {

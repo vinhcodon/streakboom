@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ChargeNotSaved, DUO_CAP_SCALE, NotIssued, PetWriter, SendGate, SoloWork, chargeSolo, chargedRequest, quota, routeBoxSend, soloTurn } from "./dispatch.ts";
+import { ChargeNotSaved, NotIssued, PetWriter, SendGate, SoloWork, chargeSolo, chargedRequest, quota, routeBoxSend, soloTurn } from "./dispatch.ts";
 import { Conversation, type Deps, type Line } from "./conversation.ts";
 import { SendQueue } from "./send-queue.ts";
-import { AI_CHAT_DAILY_CAP, AI_COOLDOWN_MS, dayKey, defaultData, parse, type PetData } from "./state.ts";
+import { AI_CHAT_DAILY_CAP, AI_CHAT_DAILY_CAP_PAWS, AI_COOLDOWN_MS, dayKey, defaultData, parse, type PetData } from "./state.ts";
 import type { PetId } from "./duo.ts";
 
 // T2d of ADR-0167 (issue 22): the fixtures frozen on the ticket, and the return of comment 7234025168 (R1: a late or replayed send; R2: the charge is an
@@ -39,16 +39,16 @@ function disk(initial: string) {
 
 /** The page in miniature, with the page's own wiring: pet data, the clock, one PetWriter over the disk, the quota over the writer, a Conversation whose model
  *  goes through chargedRequest with the Conversation's own `live`. */
-function page(opts: { chat?: number; day?: string; now?: number; duo?: boolean; reply?: (pet: PetId) => Promise<string>; quiet?: () => boolean; brain?: boolean } = {}) {
+function page(opts: { chat?: number; day?: string; now?: number; paws?: boolean; reply?: (pet: PetId) => Promise<string>; quiet?: () => boolean; brain?: boolean } = {}) {
   let now = opts.now ?? at(12);
   let data: PetData = defaultData(now);
-  data = { ...data, ai: { ...data.ai, day: opts.day ?? dayKey(now), chat: opts.chat ?? 0 } };
+  data = { ...data, ai: { ...data.ai, day: opts.day ?? dayKey(now), chat: opts.chat ?? 0, pawsDay: (opts.paws ?? true) ? dayKey(now) : "" } };
   const d = disk(JSON.stringify(data));
   const writer = new PetWriter(d.write, () => JSON.stringify(data));
   const requests: PetId[] = [];
   const storedAtRequest: number[] = [];
   const log: string[] = [];
-  const q = quota({ get: () => data, set: (x) => { data = x; }, persist: () => writer.save(), now: () => now, duo: opts.duo ?? true, log: (l) => log.push(l) });
+  const q = quota({ get: () => data, set: (x) => { data = x; }, persist: () => writer.save(), now: () => now,log: (l) => log.push(l) });
   const kindOf = (e: unknown) => (e as { kind?: string } | null)?.kind ?? "unknown";
   const deps: Deps = {
     model: (pet, _view, _role, live) => chargedRequest(q, () => {
@@ -75,12 +75,13 @@ function page(opts: { chat?: number; day?: string; now?: number; duo?: boolean; 
 
 // ---------------------------------------------------------------- the count and the cap (fixtures of the claim)
 
-test("the cap is 120 a day with the experiment and 60 without it (ADR-0165)", () => {
-  assert.equal(AI_CHAT_DAILY_CAP * DUO_CAP_SCALE, 120);
+test("the cap is 120 on a day Paws has joined and 60 without (ADR-0205)", () => {
+  assert.equal(AI_CHAT_DAILY_CAP, 60);
+  assert.equal(AI_CHAT_DAILY_CAP_PAWS, 120);
   assert.equal(page({ chat: 119 }).q.gate(), "ok");
   assert.equal(page({ chat: 120 }).q.gate(), "cap");
-  assert.equal(page({ chat: 59, duo: false }).q.gate(), "ok");
-  assert.equal(page({ chat: 60, duo: false }).q.gate(), "cap", "with the experiment off the cap stays 60");
+  assert.equal(page({ chat: 59, paws: false }).q.gate(), "ok");
+  assert.equal(page({ chat: 60, paws: false }).q.gate(), "cap", "never invited: 60, as before");
 });
 
 test("119 used with two pets eligible: one request, the count reaches 120 (stored before the request), the second pet makes a gesture (no 121st)", async () => {

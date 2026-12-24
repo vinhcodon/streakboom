@@ -1,6 +1,6 @@
-//! The global shortcut of the duo prototype (ADR-0142, ADR-0159): it opens the chat box (it never hides it). The second one of ADR-0142 (everyone in or
-//! out) was removed by ADR-0159; its field stays in the file so that an older build still reads it, and it is never registered. Only with the
-//! developer flag. They are registered with Windows (`RegisterHotKey`) on a thread of their own: the program learns only that one of these two
+//! The global shortcut of the duo (ADR-0142, ADR-0159, ADR-0205): **none until the person sets one in Settings.** It opens the chat box (it never hides it). The second one of ADR-0142 (everyone in or
+//! out) was removed by ADR-0159; its field stays in the file so that an older build still reads it, and it is never registered. It is
+//! registered with Windows (`RegisterHotKey`) on a thread of their own: the program learns only that one of these two
 //! combinations was pressed, never any other key. A combination another program already holds is reported, never taken over. The two
 //! combinations are kept in `duo-keys.json` in the data folder (its own file: the shared files of Stable and Preview are not touched).
 
@@ -18,7 +18,7 @@ use windows_sys::Win32::UI::{
 
 const ID_BOX: i32 = 1;
 const ID_ALL: i32 = 2;
-pub const DEFAULT_BOX: &str = "Ctrl+Alt+P";
+pub const DEFAULT_BOX: &str = ""; // no shortcut until the person sets one (ADR-0205)
 pub const DEFAULT_ALL: &str = "Ctrl+Alt+Shift+P";
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -96,7 +96,7 @@ fn spawn_thread(app: AppHandle, rx: mpsc::Receiver<Cmd>) {
         loop {
             if let Ok(Cmd::Apply(c, reply)) = rx.try_recv() {
                 unsafe { UnregisterHotKey(std::ptr::null_mut(), ID_BOX); UnregisterHotKey(std::ptr::null_mut(), ID_ALL); }
-                let e1 = register(ID_BOX, &c.r#box).err();
+                let e1 = if c.r#box.is_empty() { None } else { register(ID_BOX, &c.r#box).err() }; // empty: nothing is registered
                 let e2: Option<String> = None; // the second shortcut is not registered any more (ADR-0159)
                 let _ = reply.send((e1, e2));
             }
@@ -124,13 +124,16 @@ fn apply(st: &mut State, c: Combos) -> (Option<String>, Option<String>) {
 
 fn save(path: &PathBuf, c: &Combos) { if let Ok(j) = serde_json::to_string(c) { let _ = std::fs::write(path, j); } }
 
-/// At the end of the setup, only with the flag: read the two combinations (or the defaults) and register them.
+/// The shortcut a saved file holds: a combination already set is kept; anything that does not parse is none.
+fn saved(box_combo: &str) -> String { normal(box_combo).unwrap_or_default() }
+
+/// At the end of the setup, unless the duo is switched off: read the saved shortcut and register it, if there is one.
 pub fn init(app: &AppHandle) {
     let Ok(dir) = app.path().app_data_dir() else { return };
     let path = dir.join("duo-keys.json");
     let mut c: Combos = std::fs::read_to_string(&path).ok().and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default();
-    // a file edited by hand with a combination that does not parse falls back to the default
-    if normal(&c.r#box).is_err() { c.r#box = d_box(); } else { c.r#box = normal(&c.r#box).unwrap(); }
+    // a file edited by hand with a combination that does not parse reads as no shortcut
+    c.r#box = saved(&c.r#box);
     if normal(&c.all).is_err() { c.all = d_all(); } else { c.all = normal(&c.all).unwrap(); }
     let (tx, rx) = mpsc::channel();
     spawn_thread(app.clone(), rx);
@@ -197,9 +200,11 @@ mod tests {
         assert!(parse("Ctrl+Enter").is_err());
     }
     #[test]
-    fn the_defaults_parse_and_differ() {
-        assert!(parse(DEFAULT_BOX).is_ok() && parse(DEFAULT_ALL).is_ok());
-        assert_ne!(DEFAULT_BOX, DEFAULT_ALL);
+    fn there_is_no_shortcut_by_default_and_a_saved_one_is_kept() {
+        assert!(Combos::default().r#box.is_empty() && parse(DEFAULT_ALL).is_ok());
+        assert_eq!(saved("Ctrl+Alt+P"), "Ctrl+Alt+P");
+        assert_eq!(saved(""), "");
+        assert_eq!(saved("P"), "");
         let c: Combos = serde_json::from_str("{}").unwrap();
         assert_eq!(c, Combos::default());
     }

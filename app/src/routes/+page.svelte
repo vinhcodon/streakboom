@@ -84,7 +84,8 @@
     recordDailyAsk,
     setDailyCounts,
     shouldAskDaily,
-    AI_CHAT_DAILY_CAP,
+    chatCap,
+    markPawsJoined,
     AI_PROACTIVE_DAILY_CAP,
     aiGate,
     bandOf,
@@ -2510,7 +2511,6 @@
     set: (d) => { data = d; },
     persist: () => petWriter.save(), // acknowledged: the request waits for it (R2)
     now: () => Date.now(),
-    duo: true,
     log: (line) => void invoke("duo_log", { line }).catch(() => {}),
   });
   /** The charge of a request could not be written (T2d, R2; ADR-0170): no request is issued and the in-memory count was taken back; the pet addressed makes a
@@ -2692,7 +2692,10 @@
         if (press === "second-start") void invoke("duo_second_start_resume").catch(() => {}); void invoke("duo_focus_box").catch(() => {});
       },
       log: (line) => void invoke("duo_log", { line }).catch(() => {}),
-    }).then((r) => { if (r.outcome.startsWith("committed") || !fromBubbleOnly) notices.settle(); return r; /* a failed entry that drops no box leaves it established */ });
+    }).then((r) => {
+      // Paws has joined (a failed or closed entry has not): today's cap is the higher one, written at once so a restart keeps it (ADR-0205)
+      if (r.outcome.startsWith("committed")) { data = markPawsJoined(data, Date.now()); void petWriter.save().catch(() => {}); }
+      if (r.outcome.startsWith("committed") || !fromBubbleOnly) notices.settle(); return r; /* a failed entry that drops no box leaves it established */ });
   }
   const soloWork = new SoloWork(); // the identity of Peak's solo work with the experiment: moved by Quiet, a cancel, a clear, the end of a visit, a tuck, a newer turn
   const sendGate = new SendGate(); // one dispatch per send, also after its visit ended; a send made before the end is not sent after it (R1)
@@ -3348,7 +3351,7 @@
     const kind = replyKind(text);
     // With a brain, a reply the table does not know is read by the model, which knows the whole talk and can tell a yes, a no or a
     // corrected day; the open question goes with the message for this one turn (ADR-0115 addendum). Without a brain the table decides.
-    if (kind !== "yes" && kind !== "no" && canChat && aiGate(data, "chat", now, duoOn ? 2 : 1) === "ok") return false;
+    if (kind !== "yes" && kind !== "no" && canChat && aiGate(data, "chat", now) === "ok") return false;
     if (kind === "short" && pendingTries < MAX_CLARIFY) {
       // a few words that are neither yes nor no ("uh"): the model does not know there is a question and would ask it again, so Peak says
       // how to answer, keeps the question, and does not send the words on
@@ -3523,7 +3526,7 @@
       talk.gestureFor("peak"); // a local gesture: no path that can call the model (second return)
       return;
     }
-    const gate = aiGate(data, "chat", Date.now(), duoOn ? 2 : 1); // the duo prototype counts two calls for a message to both, so its limit is twice as high (ADR-0152)
+    const gate = aiGate(data, "chat", Date.now()); // higher on a day when Paws has joined (ADR-0205)
     void invoke("chat_trace", { step: `chat gate=${gate} chars=${text.length} day=${data.ai.chat}` }).catch(() => {});
     if (gate !== "ok") {
       chatUser = text;
@@ -3806,7 +3809,7 @@
       keys: { gemini: providerInfo.gemini, claude: providerInfo.claude, openai: providerInfo.openai },
       usage: {
         chat: data.ai.day === dayKey(Date.now()) ? data.ai.chat : 0,
-        chatCap: AI_CHAT_DAILY_CAP * (duoOn ? 2 : 1),
+        chatCap: chatCap(data.ai, Date.now()),
         proactive: data.ai.day === dayKey(Date.now()) ? data.ai.proactive : 0,
         proactiveCap: AI_PROACTIVE_DAILY_CAP,
       },

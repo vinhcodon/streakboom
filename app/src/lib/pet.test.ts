@@ -7,7 +7,7 @@ import type { Band, Lang, Trigger } from "./lines.ts";
 import { candidates, pick, remember, resolveLang } from "./selector.ts";
 import type { Ctx } from "./selector.ts";
 import {
-  AI_CHAT_DAILY_CAP,
+  AI_CHAT_DAILY_CAP, AI_CHAT_DAILY_CAP_PAWS, chatCap, markPawsJoined,
   AI_COOLDOWN_MS,
   AI_NOTE_DAILY_CAP,
   AI_PROACTIVE_DAILY_CAP,
@@ -254,10 +254,20 @@ test("AI usage: daily caps, cooldown after a rate limit, reset next day", () => 
   assert.equal(aiGate(d, "proactive", T0 + DAY), "ok"); // new day
   for (let i = 0; i < AI_CHAT_DAILY_CAP; i++) d = recordAi(d, "chat", T0);
   assert.equal(aiGate(d, "chat", T0), "cap");
-  assert.equal(aiGate(d, "chat", T0, 2), "ok"); // the duo prototype counts two calls for a message to both: its limit is twice as high (ADR-0152)
-  let d2 = d;
-  for (let i = 0; i < AI_CHAT_DAILY_CAP; i++) d2 = recordAi(d2, "chat", T0);
-  assert.equal(aiGate(d2, "chat", T0, 2), "cap");
+  // Paws has joined today (ADR-0205): the same counter, the higher cap; the next day it is the lower one again
+  let j = markPawsJoined(d, T0);
+  assert.equal(j.ai.chat, AI_CHAT_DAILY_CAP, "joining at 60 used keeps the count");
+  assert.equal(aiGate(j, "chat", T0), "ok");
+  assert.equal(chatCap(j.ai, T0), AI_CHAT_DAILY_CAP_PAWS);
+  assert.equal(markPawsJoined(j, T0), j, "a second join the same day changes nothing");
+  for (let i = AI_CHAT_DAILY_CAP; i < AI_CHAT_DAILY_CAP_PAWS; i++) j = recordAi(j, "chat", T0);
+  assert.equal(aiGate(j, "chat", T0), "cap", "Paws leaving or staying, 120 is the day's end");
+  assert.equal(aiGate(parse(JSON.stringify(j), T0), "chat", T0), "cap");
+  assert.equal(chatCap(parse(JSON.stringify(j), T0).ai, T0), AI_CHAT_DAILY_CAP_PAWS, "the day survives a restart");
+  // midnight during a visit: a new count, and 60 until Paws joins again
+  assert.equal(chatCap(j.ai, T0 + DAY), AI_CHAT_DAILY_CAP);
+  assert.equal(aiGate(j, "chat", T0 + DAY), "ok");
+  assert.equal(recordAi(j, "chat", T0 + DAY).ai.chat, 1);
   // fact-noting requests have their own counter and never use up the chat cap
   let n = defaultData(T0);
   for (let i = 0; i < AI_NOTE_DAILY_CAP; i++) n = recordAi(n, "note", T0);
@@ -355,7 +365,7 @@ test("hint lines exist in both languages and in gentle tone", () => {
 test("parse keeps AI usage and defaults old saves", () => {
   assert.deepEqual(parse(JSON.stringify({ mood: 50 }), T0).ai, defaultAi());
   const p = parse(JSON.stringify({ ai: { day: "2026-11-07", chat: 3, proactive: 2, coolUntil: 9 } }), T0);
-  assert.deepEqual(p.ai, { day: "2026-11-07", chat: 3, proactive: 2, note: 0, coolUntil: 9 });
+  assert.deepEqual(p.ai, { day: "2026-11-07", chat: 3, proactive: 2, note: 0, coolUntil: 9, pawsDay: "" });
 });
 
 test("parse restores brain bookkeeping and defaults old saves", () => {
