@@ -1,0 +1,107 @@
+# Texts for 0.12.0 (Paws on for everyone): drafts
+
+Status: **drafts** for ADR-0205 and ADR-0204. Written 2026-12-25 by Claude (C4, Voice and character). Nothing here is applied: C2 applies section 1 in `app/src/lib/ui.ts`; the coordinator places sections 2 to 4 when the release is prepared.
+
+- Every statement in section 2 was checked against the code of `claude/t4-integration` at `34f49e9` (read only), not against the ADRs. Where the code is not built yet (the cap of 60 and 120, the shortcut off by default, the tray item removed), the statement says it must be checked again after C2's change.
+- **The Japanese has not been read by a native speaker.** Nor has the English.
+- No line makes a health claim, needs the person, or promises what is not built.
+
+## 1. In-app lines (sent to C2; key names, old and new)
+
+### 1a. The daily cap, in the brain's cost text
+
+Six strings: `providers.claude.cost` and `providers.openai.cost` in English, Vietnamese and Japanese. Only the bracket changes; the rest of each string stays as it is. Gemini's cost text has no cap and does not change.
+
+| Language | Old (inside the string) | New |
+|---|---|---|
+| EN | (60 chats, 6 unprompted lines) | (60 chats, or 120 on a day Paws joins, and 6 unprompted lines) |
+| VI | (60 lượt chat, 6 câu tự nói) | (60 lượt chat, hoặc 120 vào ngày có Paws ghé, và 6 câu tự nói) |
+| JA | （チャット60回、自分から話すのは6回） | （チャット60回、Pawsが来た日は120回、自分から話すのは6回） |
+
+"One counter for both" is left out of the bracket on purpose: the text is short, and "a day Paws joins" already says that the day's count is shared. The changelog says it in full (section 3).
+
+### 1b. The shortcut (Settings, General, Shortcuts)
+
+The card was shown only with the experiment. Under ADR-0205 it shows for everyone, and no shortcut is set until the person sets one.
+
+| Key | Language | Old | New |
+|---|---|---|---|
+| `shortcutsIntro` | EN | One shortcut works from any program while Streakboom runs: it opens the chat box. Streakboom learns only that this combination was pressed, never any other key. Press the keys to change it; Esc cancels. | You can set one shortcut that opens the chat box from any program while Streakboom runs. None is set at first: click the button and press the keys (Esc cancels); “Remove the shortcut” clears it. Streakboom learns only that this combination was pressed, never any other key. |
+| | VI | Một phím tắt hoạt động từ mọi chương trình khi Streakboom đang chạy: nó mở hộp chat. Streakboom chỉ biết tổ hợp này vừa được bấm, không biết phím nào khác. Nhấn tổ hợp mới để đổi; Esc để hủy. | Bạn có thể đặt một phím tắt để mở hộp chat từ mọi chương trình khi Streakboom đang chạy. Ban đầu chưa có phím nào: bấm vào nút rồi nhấn tổ hợp phím (Esc để hủy); “Bỏ phím tắt” để xóa. Streakboom chỉ biết tổ hợp này vừa được bấm, không biết phím nào khác. |
+| | JA | Streakboomの実行中は、どのプログラムからでも使えるショートカットが1つあります。チャットボックスを開きます。Streakboomが知るのはこの組み合わせが押されたことだけで、ほかのキーは一切見ません。変えるにはキーを押してください。Escで取り消し。 | Streakboomの実行中、どのプログラムからでもチャットボックスを開けるショートカットを1つ設定できます。最初は何も設定されていません。ボタンを押してからキーを押してください（Escで取り消し）。「ショートカットを解除」で消せます。Streakboomが知るのはこの組み合わせが押されたことだけで、ほかのキーは一切見ません。 |
+| `shortcutReset` | EN | Back to the defaults | Remove the shortcut |
+| | VI | Về mặc định | Bỏ phím tắt |
+| | JA | 初期設定に戻す | ショートカットを解除 |
+| `shortcutNone` (new) | EN | (none) | Not set |
+| | VI | | Chưa đặt |
+| | JA | | 未設定 |
+
+- `shortcutReset`: with no shortcut as the default, "back to the defaults" means removing it, so the button says that. This holds only if `duo_keys_reset` returns to no shortcut. If C2 keeps another default, keep the old words.
+- `shortcutNone` is the label of the key button while nothing is set (today it shows `k.combo`, which would be empty).
+
+### 1c. The help on inviting Paws (`shortcutInvite`)
+
+**No change to the words.** They are already final: C4's copy section 8, which does not teach `@Paws` as an invitation. Only the code comment "shown with the experiment only" becomes untrue.
+
+### 1d. Noted for C2, no new words
+
+- `trayShow` ("Show / Hide", "Hiện / Ẩn", 「表示 / 非表示」) leaves the menu (ADR-0205 point 4). Whether the key stays unused or is removed is C2's call.
+- Outside `ui.ts`, "60 chat turns" also appears in `docs/features.md` line 9, `spec/03-naive-pet-design.md` and `spec/14-adaptive-peak.md`. These are for the coordinator, not for C2's strings.
+
+## 2. `docs/privacy.md`: the new bullet (draft)
+
+Insert after the bullet on chats and `memory.json`. Each sentence below says where in the code it was checked.
+
+> - **Paws, a second character, only when you invite it (from 0.12.0).** Paws is a small dog that comes into the chat box when you choose Invite Paws in from the tray menu or type call Paws. Without a key it says a few scripted lines, and nothing is sent. With a key, each pet's reply in a visit is its own request to the brain you chose, with the key you set for Peak (the app has no place to give Paws a separate key). Paws's request holds its character text, your local time and date (as for Peak), a short note on who is in the room, the name you asked to be called (if you set one), and the last lines Paws heard in this visit (at most 8: your messages to it or to both, its own lines, and Peak's lines said to it). It never holds the facts Peak noted about you, the days you asked Peak to keep, or anything Peak notices around it. Peak's request in a visit is as in a chat with Peak alone (with the noted facts if that switch is on), plus the same note on who is in the room and Peak's lines from Paws; the days you asked to keep are not sent during a visit. The talk of a visit (its last 40 lines) is kept in memory only and is gone when Streakboom closes. On your computer, `duo.json` records which pets are out, and `memory.json` records whether Peak has already introduced Paws (yes or no). The day's chat count is shared by Peak and Paws: 60, or 120 on a day Paws has joined. Paws reads nothing on your computer: it has no senses of its own.
+
+Where each statement was checked (`claude/t4-integration` at `34f49e9`):
+
+| Statement | Code |
+|---|---|
+| Separate requests, the same brain, Peak's key | `lib.rs` `brain_chat`, the `pet == "paws"` branch: `active(&state)` and `brain::load_key_for_paws`. That reads a Paws entry `<provider>-paws` first, but `brain_paws_store_key` is called from no page, so a person cannot store one. |
+| Paws: character, time, situation, history; no notes, no kept days | the same branch: `persona_paws` + `with_clock` + `with_situation` and `history`. `known`, `kept_days` and `remind` are not used there. |
+| The situation holds the pets' names, who is spoken to, the language and `callMe` | `lib/conversation.ts` `situation()` |
+| At most 8 lines heard | `lib/conversation.ts` `heard(room, pet, limit = 8)`, called by `Conversation` before each model call |
+| Peak in a visit: noted facts, no kept days | `routes/+page.svelte` around line 2711: `known: pet === "peak" ? knownFor(mem, lang)`. No `keptDays` is passed in the group call. |
+| The room in memory, 40 turns | `lib/conversation.ts` `KEEP = 40`. I found no code that writes the room to a file. |
+| `duo.json`, `memory.pawsIntroduced` | `src-tauri/src/duo.rs` (the `duo.json` path); `lib/memory.ts` (`pawsIntroduced`) |
+| Without a key: scripted lines | `ui.ts` `pawsHello`, `pawsOffline`, `pawsHi` (lines without a brain, issues 15 and 17) |
+
+**To check again after C2's change:**
+- the cap of 60 and 120 (the code still has one cap of 120, `+page.svelte` around line 2506);
+- that the duo's log and command file stay off in a release build (ADR-0205 point 5, V-255). If they are not, the privacy page must name them.
+
+**One thing for Vinh to read himself:** "the name you asked to be called" goes to Paws too. It is the same name Peak already sends, but Paws is a second character receiving it.
+
+## 3. CHANGELOG entry for 0.12.0 (draft; Paws only; no double quotes)
+
+```markdown
+## 0.12.0 (date)
+- **Paws, Peak's dog, can come to visit.** Choose Invite Paws in from the tray menu, or type call Paws (gọi Paws, Pawsを呼んで) as a whole message. Paws joins the chat box beside Peak, talks with the brain and the key you already set for Peak, and goes home when you choose See Paws out or type Paws go home (Paws về). Without a key Paws says a few scripted lines. Peak introduces Paws once, the first time.
+- When Paws goes home, the chat box stays until you close it.
+- The daily chat limit is 60, or 120 on a day when Paws has joined; Peak and Paws share one count.
+- The tray menu has no Show / Hide item any more. A click on the tray icon still shows or hides Peak while the chat box is closed; with the box open, the click closes the box first.
+- You can set a shortcut that opens the chat box from any program (Settings, General, Shortcuts). None is set until you choose one.
+- With Paws visiting, or the chat box open, Streakboom uses more memory: about 180 MB, with short peaks up to about 215 MB, back to Peak's usual range about a minute after the box is closed.
+- Not checked yet: Paws with real replies from a model (the tests used canned replies), any computer but one laptop, long sessions, and battery use. The Japanese is not read by a native speaker.
+```
+
+- The first line describes only what ADR-0200 and ADR-0205 built; the typed send-home phrases are in `SEND_HOME_WORDINGS` at `34f49e9`. Nothing is promised beyond.
+- No line says what changed for visits (the fade, the box): no Stable user has had a visit before.
+- The memory line follows ADR-0204 point 2 and its sources. "About a minute" is ADR-0204's "at least 60 s after the last close, box destroyed (ADR-0203)".
+- **For Vinh to read himself:** the "Not checked yet" line. Shipping straight to Stable with these unchecked is his choice, and the line says so openly.
+
+## 4. The README lines on memory (from ADR-0204)
+
+Two lines say "about 100 to 120 MB".
+
+- **Line 34 (the stack):** "…about 100 to 120 MB across its processes, …" becomes "…about 100 to 120 MB across its processes with Peak alone (about 180 MB while Paws visits), …"
+- **Line 67 (Light on your computer):** "About 100 to 120 MB of memory across its processes." becomes "About 100 to 120 MB of memory across its processes with Peak alone. While Paws visits, or the chat box is open, about 180 MB, with short peaks up to about 215 MB; it comes back to Peak's range after the box is closed. Measured on one laptop."
+
+The README status line (line 89) and the tray wording are the coordinator's at release time.
+
+## Not verified
+
+- No text here has been seen in the app, the Settings card, the tray or the release page.
+- The privacy draft follows the code at `34f49e9`. C2 is still changing the cap, the shortcut and the tray, so those points must be read again on the build that ships.
+- No native speaker has read the Japanese or the English.
