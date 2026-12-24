@@ -77,7 +77,7 @@ Dropped from the handoff: **repeated-line rate**. The line picker (`pick`) avoid
 | Chat share | `sum(chat) / (sum(chat) + sum(scratch) + sum(rub))` over the last 7 days; undefined when the denominator is 0 | Only meaningful for installs with a brain (a `key_valid` event exists); without a brain `chat` is always 0 and the share is trivially 0. Threshold undecided (fixed decision 3). Units differ (messages versus gestures); read the trend, not the level. |
 | Quiet mode use | `sum(quiet)` over the last 7 days (times Quiet mode was switched on) | Counted in the pet window on the existing `quiet-changed` event. |
 | Hide-pet rate | **Not measurable in v1** | Hiding is done from the tray (`toggle` in Rust); the pet window is not told. Needs a Rust event; deferred, listed in the plan as optional. |
-| CPU / RAM | RAM <= 120 MB, idle CPU near 0 | Not telemetry. Measured by hand with the recipe in `docs/engineering-log.md` (WebView2 debug port, 5 s windows). The counters add no timers, so they must not change it. |
+| CPU / RAM | RAM <= 120 MB with Peak alone (with Paws or the chat box: about 180 MB, ADR-0204), idle CPU near 0 | Not telemetry. Measured by hand with the recipe in `docs/engineering-log.md` (WebView2 debug port, 5 s windows). The counters add no timers, so they must not change it. |
 
 ### 3.5 Secondary, and what the export gains
 
