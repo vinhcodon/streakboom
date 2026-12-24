@@ -22,18 +22,18 @@ const BOX_PAGE: Record<string, string> = {
   "emit chatbox-ready": NUMBERED,
   "emit chatbox-draft": NUMBERED,
   "emit chatbox-restored": NUMBERED,
-  "emit chatbox-action": "what the person did in a window they could see; a window is retired only after 45 s hidden",
-  "emit chatbox-composing": "solo only, where the box window is never retired",
+  "emit chatbox-action": NUMBERED,
+  "emit chatbox-composing": NUMBERED,
   // events taken
   "listen chatbox-restore": NUMBERED,
-  "listen chatbox-view": "the current view, the same for any window",
-  "listen chatbox-mode": "the current mode, the same for any window",
+  "listen chatbox-view": "replaces what is shown with the current view; a late one is replaced by the next",
+  "listen chatbox-mode": "how the box shows now; a new page asks for it as it starts",
   "listen chatbox-shown": "the showing's own number",
-  "listen chatbox-reset": "the close's own number",
+  "listen chatbox-reset": "the close's own number; a new page is composing nothing, so it does nothing there",
   "listen chatbox-members": "asks the page to read saved state again",
-  "listen chatbox-fade": "the current opacity, the same for any window",
-  "listen chatbox-dev-draft": "test aid",
-  "listen chatbox-open": "takes the prefill, which carries the window number",
+  "listen chatbox-fade": "the opacity now; the program sets it again at every showing",
+  "listen chatbox-dev-draft": "test aid, sent to the window there is now",
+  "listen chatbox-open": "takes the prefill, which the program gives only to the last built window not ended",
 };
 
 const calls = [...page.matchAll(/\b(invoke|emitTo|listen)(?:<[^()]*?>)?\(\s*(?:"main",\s*)?"([^"]+)"/g)].map((m) => ({ key: `${m[1] === "emitTo" ? "emit" : m[1]} ${m[2]}`, from: m.index! }));

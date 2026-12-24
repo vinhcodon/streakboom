@@ -2701,7 +2701,7 @@ pub fn chatbox_mode() -> bool { BOX_ENGAGED.load(Ordering::SeqCst) }
 
 /// The page of the box takes the pet that was double clicked (once).
 #[tauri::command]
-pub fn chatbox_take_prefill(w: u64) -> Option<String> { if w != BOX_SERIAL.load(Ordering::SeqCst) { return None; } BOX_PREFILL.lock().unwrap().take() }
+pub fn chatbox_take_prefill(w: u64) -> Option<String> { if !crate::boxlife::still_that_window(w, BOX_SERIAL.load(Ordering::SeqCst), BOX_RETIRED.load(Ordering::SeqCst)) { return None; } BOX_PREFILL.lock().unwrap().take() }
 
 static BOX_PREFILL: Mutex<Option<String>> = Mutex::new(None);
 static PREFILL_PRESS: AtomicU64 = AtomicU64::new(0); // which press set it, changed under its lock

@@ -701,7 +701,7 @@ test("the page wires these: both command tucks use tuckPaws; Quiet disarms and d
   assert.ok(src.includes("const ok = await tuckPaws(endEntry, membership);"), "Paws goes home through tuckPaws");
   assert.equal((src.match(/if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) return true;/g) ?? []).length, 1);
   assert.ok(/cancelTalk\("quiet"\);\s*void invoke\("duo_entry_disarm"\)[\s\S]{0,300}if \(entries\.dropHeld\(\) !== null\) \{ restorer\.give\(sendQueue\.takeAll\(\)\);/.test(src));
-  assert.ok(/boxComposing = e\.payload;\s*if \(boxComposing\) void invoke\("duo_entry_disarm"\)/.test(src));
+  assert.ok(/boxComposing = typeof said === "boolean" \? said : said\.active;\s*if \(boxComposing\) void invoke\("duo_entry_disarm"\)/.test(src));
   assert.ok(src.includes('cleanups.push(await win.listen<{ g: number; ok: boolean }>("duo-entry-focused", (e) => focusWaiters.get(e.payload.g)?.(e.payload.ok)));'));
   assert.ok(rust.includes("let (ok, why) = focus_report(&ENTRY, g, || entry_focus_effect(&app));"), "the worker checks under the gate's lock at the effect");
   assert.ok(rust.includes('let _ = app.emit_to("main", "duo-entry-focused", serde_json::json!({ "g": g, "ok": ok, "why": why }));'), "and reports the effect's own result");
@@ -929,6 +929,8 @@ test("T3b2: the pages are wired to it (the draft mirrored outside composition, t
   const page = read("../routes/+page.svelte");
   assert.match(page, /lostVisit: \(how\) => boxLost\(how\), newestEntry: \(\) => entries\.newest\(\), reloaded: \(w\) => void invoke\("chatbox_lost", \{ w \}\)/);
   assert.match(page, /box\.loadedAgain\(e\.payload\)/);
+  assert.match(page, /if \(box\.action\(e\.payload\)\) onBoxAction\(e\.payload\);/);
+  assert.match(page, /typeof said !== "boolean" && !box\.composing\(said\)/);
   assert.match(page, /if \(!box\.ready\(e\.payload\)\) return;/);
   assert.match(page, /box\.lost\(e\.payload\)/);
   assert.match(page, /box\.idleAsk\(e\.payload, \{ pending: fadeHeld\(fadePending\(\)\), inviting: invitation !== null \}\)/);

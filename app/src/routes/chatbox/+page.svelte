@@ -78,7 +78,7 @@
   $effect(() => { document.documentElement.lang = view.lang; });
 
   function act(a: BoxAction) {
-    void emitTo("main", "chatbox-action", a).catch(() => {});
+    void emitTo("main", "chatbox-action", { ...a, ...stamp(), win: boxWindow, applied: restores.ids() }).catch(() => {});
   }
   // every deliberate send gets its own id: the pet page dispatches one id once in a visit (T2d, ADR-0167 row 13); two sends of the same text stay two
   let sends = 0;
@@ -115,7 +115,7 @@
   }
   function reportComposition(active: boolean) {
     if (pawsMode === "chat") void invoke("chatbox_composition", { active, w: boxWindow }).catch(() => {});
-    else void emitTo("main", "chatbox-composing", active).catch(() => {});
+    else void emitTo("main", "chatbox-composing", { active, page: pageId, win: boxWindow }).catch(() => {});
   }
   /** A real close or hide, not an ordinary blur: a composition the typing program never ended is dropped here (Codex on #29). Only the settled text stays; held
    *  returns go in once. Without it the next opening still said "composing": Enter stayed blocked and the returns never went in. */
