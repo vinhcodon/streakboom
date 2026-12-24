@@ -1,7 +1,7 @@
 // node --test "scripts/perf/*.test.mjs"   (CI runs it). Made-up samples only; see summarise.mjs for the method.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardSpans, groupIntervals, latency, markCards, markRemarks, markTalk, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
+import { cardSpans, groupIntervals, latency, launchTotals, markCards, markRemarks, markReplies, markTalk, parseCsv, summariseInterval, summarisePhases, toCsv, trend } from "./summarise.mjs";
 
 const MB = 1048576;
 /** Builds raw rows: procs is { "pid@start": [cpu_s at each sample] } (null where the process is absent). */
@@ -144,51 +144,48 @@ test("phases: spread over launches and intervals, churn intervals counted, stabl
   assert.equal(p.cpu_lastseen_pct_max, 45);
 });
 
-test("latency: from the app's receipt of the command to the first and last enqueued line, with the call count", () => {
-  const events = [
-    { launch: "1", kind: "written", cmd: "type:@Paws hi", t_ms: "1000" },
-    { launch: "1", kind: "received", cmd: "type:@Paws hi", t_ms: "1250" },
-    { launch: "1", kind: "written", cmd: "type:hello both", t_ms: "5000" },
-    { launch: "1", kind: "received", cmd: "type:hello both", t_ms: "5100" },
-    { launch: "1", kind: "received", cmd: "hotbox", t_ms: "9000" },
-  ];
-  const log = ["1300 call paws group", "1700 line paws say to=person hi", "5150 call peak group", "5160 call paws group",
-    "5600 line peak say to=person a", "6900 line paws say to=person b", "9500 line peak say to=person late", "garbage"];
-  assert.deepEqual(latency(events, log), [
-    { launch: "1", cmd: "type:@Paws hi", channel_ms: 250, first_ms: 450, last_ms: 450, lines: 1, calls: 1, ambiguous: 0 },
-    { launch: "1", cmd: "type:hello both", channel_ms: 100, first_ms: 500, last_ms: 1800, lines: 2, calls: 2, ambiguous: 0 },
-  ]);
-});
-
-test("latency pairs each write with its own receipt in order, stops at the launch's end, and flags a reply cut by the next command (Codex on #9)", () => {
+test("latency.csv keeps the write-to-receipt time per message only, paired in order", () => {
   const events = [
     { launch: "A", kind: "written", cmd: "type:hi", t_ms: "1000" }, { launch: "A", kind: "received", cmd: "type:hi", t_ms: "1010" },
-    { launch: "A", kind: "written", cmd: "type:hi", t_ms: "2000" }, { launch: "A", kind: "received", cmd: "type:hi", t_ms: "2010" },
-    { launch: "A", kind: "written", cmd: "type:last", t_ms: "4000" }, { launch: "A", kind: "received", cmd: "type:last", t_ms: "4010" },
-    { launch: "A", kind: "stopped", cmd: "", t_ms: "6000" },
-    { launch: "B", kind: "launched", cmd: "", t_ms: "7000" },
+    { launch: "A", kind: "written", cmd: "type:hi", t_ms: "2000" }, { launch: "A", kind: "received", cmd: "type:hi", t_ms: "2030" },
+    { launch: "A", kind: "written", cmd: "pawsleave", t_ms: "3000" }, { launch: "A", kind: "received", cmd: "pawsleave", t_ms: "3020" },
+    { launch: "A", kind: "received", cmd: "type:unwritten", t_ms: "4000" },
   ];
-  const log = ["1500 line peak say to=person one", "1990 call paws group", "2500 line peak say to=person two", "4500 line peak say to=person three",
-    "7500 line peak say to=person of launch B", "7600 call peak group"];
-  const l = latency(events, log);
-  assert.deepEqual(l.map((x) => x.channel_ms), [10, 10, 10], "the second 'type:hi' is paired with its own write, not the first (was 10 and 1010)");
-  assert.deepEqual(l.map((x) => [x.lines, x.calls]), [[1, 1], [1, 0], [1, 0]], "launch B's line and call are not given to the last command of A");
-  assert.deepEqual(l.map((x) => x.ambiguous), [1, 0, 0], "a call 20 ms before the next receipt: either command's");
+  assert.deepEqual(latency(events), [
+    { launch: "A", cmd: "type:hi", channel_ms: 10 }, { launch: "A", cmd: "type:hi", channel_ms: 30 }, { launch: "A", cmd: "type:unwritten", channel_ms: "" },
+  ], "the second 'type:hi' is paired with its own write; non-message commands are left out");
 });
 
-test("latency: a program that answers before the runner notes the receipt keeps its own line (the full-speed dry run, 2026-12-24)", () => {
-  // as seen: the receipt is noted by polling, so the line of each message is logged a few ms BEFORE its receipt row
+test("no per-message reply latency comes out of a late line (Codex's case on #9, 2026-12-24)", () => {
+  // A received at 110 ms, its call at 120, B received at 5110, A's late line at 5210: a window method showed A with one call and no line, B with a
+  // 100 ms reply, neither flagged. Only the channel per message and the totals are given now.
   const events = [
-    { launch: "1", kind: "written", cmd: "type:a", t_ms: "1000" }, { launch: "1", kind: "received", cmd: "type:a", t_ms: "1030" },
-    { launch: "1", kind: "written", cmd: "type:b", t_ms: "6000" }, { launch: "1", kind: "received", cmd: "type:b", t_ms: "6065" },
-    { launch: "1", kind: "written", cmd: "type:c", t_ms: "12000" }, { launch: "1", kind: "received", cmd: "type:c", t_ms: "12035" },
-    { launch: "1", kind: "written", cmd: "pawsleave", t_ms: "20000" }, { launch: "1", kind: "received", cmd: "pawsleave", t_ms: "20030" },
+    { launch: "1", kind: "launched", cmd: "", t_ms: "0" },
+    { launch: "1", kind: "written", cmd: "type:A", t_ms: "100" }, { launch: "1", kind: "received", cmd: "type:A", t_ms: "110" },
+    { launch: "1", kind: "written", cmd: "type:B", t_ms: "5100" }, { launch: "1", kind: "received", cmd: "type:B", t_ms: "5110" },
+    { launch: "1", kind: "stopped", cmd: "", t_ms: "9000" },
   ];
-  const log = ["1020 call peak solo", "1021 line peak say to=person a", "6040 call peak solo", "6041 line peak say to=person b",
-    "12020 call peak solo", "12021 line peak say to=person c", "20010 paws left the chat"];
-  const l = latency(events, log);
-  assert.deepEqual(l.map((x) => [x.cmd, x.lines, x.calls, x.first_ms, x.ambiguous]),
-    [["type:a", 1, 1, -9, 0], ["type:b", 1, 1, -24, 0], ["type:c", 1, 1, -14, 0]], "was: a got b's line at +5011 ms, c got none");
+  const log = ["120 call peak group", "5210 line peak say to=person late reply of A"];
+  const l = latency(events);
+  for (const row of l) assert.deepEqual(Object.keys(row), ["launch", "cmd", "channel_ms"]);
+  assert.ok(!l.some((row) => Object.values(row).includes(100)), "no 100 ms reply anywhere");
+  const ivs = markReplies([{ launch: "1", phase: "p", interval: "1", t0_ms: 0, t1_ms: 9000, intended_msgs: 2, issued_msgs: 2 }], log);
+  assert.deepEqual([ivs[0].lines_total, ivs[0].calls_total], [1, 1]);
+  assert.deepEqual(launchTotals(ivs, events, log), [{ launch: "1", msgs_intended: 2, msgs_issued: 2, lines_total: 1, calls_total: 1 }]);
+});
+
+test("lines and calls are totals per interval and phase, beside planned and issued messages; per launch they cover the whole launch", () => {
+  const log = ["900 line peak say to=person before", "1000 call peak group", "1100 line peak say to=person a", "1500 line paws say to=person b",
+    "2050 call paws group", "2100 line paws say to=person c", "2600 line peak say to=person between intervals", "9500 line peak say to=person after the stop", "garbage"];
+  const ivs = markReplies([
+    { launch: "L", phase: "talk", interval: "1", t0_ms: 1000, t1_ms: 2000, valid: true, intended_msgs: 2, issued_msgs: 2 },
+    { launch: "L", phase: "talk", interval: "2", t0_ms: 2000, t1_ms: 2500, valid: false, intended_msgs: 1, issued_msgs: 1 },
+  ], log);
+  assert.deepEqual(ivs.map((x) => [x.lines_total, x.calls_total]), [[2, 1], [1, 1]]);
+  const ph = summarisePhases(ivs)[0];
+  assert.deepEqual([ph.talk_intended, ph.talk_issued, ph.lines_total, ph.calls_total], [3, 3, 3, 2]);
+  const ev = [{ launch: "L", kind: "launched", cmd: "", t_ms: "500" }, { launch: "L", kind: "stopped", cmd: "", t_ms: "9000" }];
+  assert.deepEqual(launchTotals(ivs, ev, log), [{ launch: "L", msgs_intended: 3, msgs_issued: 3, lines_total: 5, calls_total: 2 }]);
 });
 
 test("each interval says how many scripted lines were planned and how many were written; the phase sums them", () => {

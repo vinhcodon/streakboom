@@ -150,6 +150,10 @@ export function summarisePhases(intervals) {
     const talked = all.filter((x) => x.intended_msgs !== "" && x.intended_msgs !== undefined);
     row.talk_intended = talked.length ? sum(talked.map((x) => x.intended_msgs)) : "";
     row.talk_issued = talked.length ? sum(talked.map((x) => x.issued_msgs)) : "";
+    // beside them, the "line " and "call " rows logged in the phase's intervals: totals, not replies to a given message (Codex on #9)
+    const counted = all.filter((x) => x.lines_total !== undefined);
+    row.lines_total = counted.length ? sum(counted.map((x) => x.lines_total)) : "";
+    row.calls_total = counted.length ? sum(counted.map((x) => x.calls_total)) : "";
     // coverage of the valid intervals: the denominators of the job figures (each figure's own _n says how many intervals it rests on)
     for (const c of ["complete", "partial", "unknown", "none"]) row[`job_${c}`] = ok.filter((x) => x.job_coverage === c).length;
     for (const key of ["cpu_stable_pct", "cpu_lastseen_pct", "cpu_job_pct", "cpu_job_incomplete_pct", "private_mb_mean", "ws_mb_mean", "machine_other_pct", "machine_other_incomplete_pct"]) {
@@ -181,58 +185,58 @@ export function trend(intervals) {
 }
 
 /**
- * Latency and calls per scripted message, from the program's own log ("<ms> <text>", duo-log.txt). For each command that sends a message
- * (cmd starts with "type:"), in order within a launch:
- * - its write is the earliest unpaired write of the same text before its receipt (FIFO), so two identical commands never share one write;
- * - its window runs from its own write to the next command's write (or, for a command without a write event, its receipt), and never past the
- *   launch's stop, so a line of another launch is not counted. Not from receipt to receipt: the runner notes a receipt by polling for the file to
- *   be gone, a few ms after the program took it, and a program that answers at once logs its line before that note; a receipt-to-receipt window
- *   then gave each message its successor's line (seen in the full-speed dry run, 2026-12-24). The program can never act on a command before its write;
- * - channel_ms is write to receipt (the runner's proxy: the program consumed the file); first_ms and last_ms are receipt to the first and last "line "
- *   row: dispatch to enqueue, NOT on-screen presentation, and may be slightly negative (by at most channel_ms) when the line came before the poll saw
- *   the file gone; calls are the "call " rows (canned calls are logical dispatches, not network requests);
- * - ambiguous is 1 when a line or a call falls in the last OVERLAP_MS of a window that the next command cut: the reply may still have been running,
- *   so its last line and its count may belong to either command (Codex on #9). Such rows are kept and flagged, not merged.
+ * The command channel per message: write to receipt (the runner's proxy: the program consumed the file), per command that sends a message
+ * ("type:"), its write being the earliest unpaired write of the same text before its receipt (FIFO), so two identical commands never share one.
+ * Per-message reply latency is NOT given (Codex on #9, 2026-12-24): a reply has no id tying it to its message, so with messages a few seconds
+ * apart any window (receipt to receipt, write to write, or a heuristic cut) can give a late line of one message to the next as a short reply.
+ * Lines and calls are counted only as totals per interval, phase and launch (markReplies, launchTotals). Raw events and the log are kept.
  */
-export const OVERLAP_MS = 1000;
-export function latency(events, logLines) {
-  const log = logLines.map((l) => { const m = /^(\d+) (.*)$/.exec(l.trim()); return m ? { t: Number(m[1]), text: m[2] } : null; }).filter(Boolean);
+export function latency(events) {
   const byLaunch = new Map();
   for (const e of events) { if (!byLaunch.has(e.launch)) byLaunch.set(e.launch, []); byLaunch.get(e.launch).push({ ...e, t: num(e.t_ms) }); }
   const out = [];
   for (const [launch, evs] of byLaunch) {
     evs.sort((a, b) => a.t - b.t);
-    const stop = evs.find((e) => e.kind === "stopped")?.t ?? Infinity;
-    const received = evs.filter((e) => e.kind === "received");
     const pending = [];
-    const writeOf = new Map();
     for (const e of evs) {
       if (e.kind === "written") pending.push(e);
-      else if (e.kind === "received") { const i = pending.findIndex((w) => w.cmd === e.cmd); if (i >= 0) { writeOf.set(e, pending[i]); pending.splice(i, 1); } }
+      else if (e.kind === "received") {
+        const i = pending.findIndex((w) => w.cmd === e.cmd);
+        const w = i >= 0 ? pending.splice(i, 1)[0] : null;
+        if (e.cmd.startsWith("type:")) out.push({ launch, cmd: e.cmd, channel_ms: w ? e.t - w.t : "" });
+      }
     }
-    const bounds = evs.filter((e) => e.kind === "written" || (e.kind === "received" && !writeOf.has(e))).map((e) => e.t).sort((a, b) => a - b);
-    received.forEach((r) => {
-      if (!r.cmd.startsWith("type:")) return;
-      const written = writeOf.get(r);
-      const from = written ? written.t : r.t;
-      const next = bounds.find((t) => t > from) ?? Infinity;
-      const until = Math.min(next, stop);
-      const inWin = log.filter((l) => l.t >= from && l.t < until);
-      const lines = inWin.filter((l) => l.text.startsWith("line "));
-      const calls = inWin.filter((l) => l.text.startsWith("call "));
-      const cut = next <= stop && Number.isFinite(next);
-      out.push({
-        launch, cmd: r.cmd,
-        channel_ms: written ? r.t - written.t : "",
-        first_ms: lines.length ? lines[0].t - r.t : "",
-        last_ms: lines.length ? lines[lines.length - 1].t - r.t : "",
-        lines: lines.length,
-        calls: calls.length,
-        ambiguous: cut && [...lines, ...calls].some((l) => l.t >= until - OVERLAP_MS) ? 1 : 0,
-      });
-    });
   }
   return out;
+}
+
+function parseLog(logLines) { return logLines.map((l) => { const m = /^(\d+) (.*)$/.exec(String(l).trim()); return m ? { t: Number(m[1]), text: m[2] } : null; }).filter(Boolean); }
+
+/** Each interval's totals of "line " and "call " rows in [t0_ms, t1_ms): lines_total and calls_total. Totals, not replies to a given message. */
+export function markReplies(intervals, logLines) {
+  const log = parseLog(logLines);
+  return intervals.map((iv) => {
+    const t0 = num(iv.t0_ms), t1 = num(iv.t1_ms);
+    const inIv = Number.isFinite(t0) && Number.isFinite(t1) ? log.filter((l) => l.t >= t0 && l.t < t1) : [];
+    return { ...iv, lines_total: inIv.filter((l) => l.text.startsWith("line ")).length, calls_total: inIv.filter((l) => l.text.startsWith("call ")).length };
+  });
+}
+
+/**
+ * Per launch: the scripted messages planned and written (summed over its intervals), and the totals of "line " and "call " rows from its
+ * "launched" to its "stopped" event, all of the launch, not only its sampled intervals. Totals, not replies to a given message.
+ */
+export function launchTotals(intervals, events, logLines) {
+  const log = parseLog(logLines);
+  const launches = [...new Set(events.filter((e) => e.kind === "launched" || e.kind === "stopped").map((e) => e.launch))];
+  return launches.map((launch) => {
+    const from = num(events.find((e) => e.launch === launch && e.kind === "launched")?.t_ms);
+    const to = num(events.find((e) => e.launch === launch && e.kind === "stopped")?.t_ms);
+    const inL = Number.isFinite(from) && Number.isFinite(to) ? log.filter((l) => l.t >= from && l.t < to) : [];
+    const ivs = intervals.filter((x) => x.launch === launch && x.intended_msgs !== "" && x.intended_msgs !== undefined);
+    return { launch, msgs_intended: sum(ivs.map((x) => x.intended_msgs)), msgs_issued: sum(ivs.map((x) => x.issued_msgs)),
+      lines_total: Number.isFinite(to) ? inL.filter((l) => l.text.startsWith("line ")).length : "", calls_total: Number.isFinite(to) ? inL.filter((l) => l.text.startsWith("call ")).length : "" };
+  });
 }
 
 /**
@@ -299,7 +303,7 @@ function mean(a) { return a.length ? sum(a) / a.length : NaN; }
 function median(a) { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
 function round(v, d) { if (!Number.isFinite(v)) return ""; const f = 10 ** d; return Math.round(v * f) / f; }
 
-// CLI: node scripts/perf/summarise.mjs <run folder>  (reads samples.csv, events.csv, duo-log.txt, meta.json; writes intervals.csv, phases.csv, trend.csv, latency.csv)
+// CLI: node scripts/perf/summarise.mjs <run folder>  (reads samples.csv, events.csv, duo-log.txt, meta.json; writes intervals.csv, phases.csv, trend.csv, latency.csv, launches.csv)
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = process.argv[2];
   const read = (f) => readFileSync(join(dir, f), "utf8").replace(/^\uFEFF/, ""); // PowerShell 5.1 writes UTF-8 with a BOM
@@ -313,13 +317,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     intervals = markRemarks(markCards(intervals, cardSpans(log, starts)), log);
   }
   if (existsSync(join(dir, "events.csv"))) intervals = markTalk(intervals, parseCsv(read("events.csv")));
+  if (existsSync(join(dir, "duo-log.txt"))) intervals = markReplies(intervals, read("duo-log.txt").split("\n"));
   writeFileSync(join(dir, "intervals.csv"), toCsv(intervals));
   writeFileSync(join(dir, "phases.csv"), toCsv(summarisePhases(intervals)));
   writeFileSync(join(dir, "phases-no-remark.csv"), toCsv(summarisePhases(intervals.filter((x) => !x.remark)))); // the same, without the intervals with a remark
   writeFileSync(join(dir, "trend.csv"), toCsv(trend(intervals)));
   if (existsSync(join(dir, "events.csv")) && existsSync(join(dir, "duo-log.txt"))) {
-    const lat = latency(parseCsv(read("events.csv")), read("duo-log.txt").split("\n"));
-    writeFileSync(join(dir, "latency.csv"), toCsv(lat));
+    writeFileSync(join(dir, "latency.csv"), toCsv(latency(parseCsv(read("events.csv"))))); // write to receipt only
+    writeFileSync(join(dir, "launches.csv"), toCsv(launchTotals(intervals, parseCsv(read("events.csv")), read("duo-log.txt").split("\n"))));
   }
   console.log(`${intervals.length} intervals, ${intervals.filter((x) => x.valid).length} valid, ${intervals.filter((x) => x.card).length} with a card open, ${intervals.filter((x) => x.churn).length} with churn -> ${dir}`);
 }

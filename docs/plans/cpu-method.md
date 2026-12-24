@@ -7,7 +7,7 @@
 |---|---|
 | CPU = the sum of the live processes' lifetime CPU at two moments, subtracted. A process that exits in between loses its CPU. | Three figures side by side, per interval. **Job:** the Windows job's own counter, which keeps the CPU of exited processes; the harness starts the program suspended inside a new job. **Stable:** per-process deltas of processes alive at both ends. An interval with any start or exit is marked *churn* and gives no stable figure. **lastSeen:** every process from its value at the start (or zero if it started inside) to its last sample, with the most it can have lost stated (exits × sample period × logical cores). |
 | A reused process id could be added to the wrong process. | Every process is keyed by its id **and** its creation time. |
-| Latency from the script writing its command to a `line` log row. | From the **app's receipt** (the moment the app takes the command file, which it deletes) to the first and last `line` row. This is named **dispatch to queue**: it is not on-screen time. The command channel's own delay is reported apart as `channel_ms`. Each write is paired with its own receipt in order, a reply's window runs from its own write to the next command's write and never past the launch's stop (not receipt to receipt: the runner notes a receipt by polling, a few ms after the app took the file, so a reply can be logged before its receipt row, and `first_ms` can be slightly negative, by at most `channel_ms`), and a reply cut by the next command is flagged `ambiguous` (Codex on #9). Each interval also says how many scripted lines were planned and how many were written (`intended_msgs`, `issued_msgs`), since an interval can end with lines still queued. |
+| Latency from the script writing its command to a `line` log row. | **Per-message reply latency is not measured in segment 1** (Codex on #9, 2026-12-24). A reply carries no id tying it to its message, so with messages a few seconds apart any window can give a late line of one message to the next as a short reply. `latency.csv` keeps only the command channel per message: write to the app's receipt (`channel_ms`, the receipt noted when the app has taken and deleted the file; each write paired with its own receipt in order). The `line` and `call` rows are given as **totals** per interval and phase (`lines_total`, `calls_total` in `intervals.csv` and `phases.csv`) and per launch (`launches.csv`, from its start to its stop), beside the scripted messages planned and written (`intended_msgs`, `issued_msgs`; `talk_intended`, `talk_issued`; `msgs_intended`, `msgs_issued`), since an interval can end with lines still queued. They are not replies to a given message. The raw events and the log stay in the run folder. |
 | `line` rows counted as model calls. | The app's own `call` row, written when a request is issued after its charge is saved (`+page.svelte`, duo line). |
 | Three consecutive intervals in one launch, called runs; a nominal interval length. | **Launches** (independent starts of the program) and **intervals** (consecutive within a launch) are kept apart. Every interval's wall time is measured. |
 | A debug build of another session was running during the measurement. | The machine's other load is measured: all cores' busy time minus the app's, in % of one core, per interval. A run with a high `machine_other_pct` is reported as such or redone. It is given only where the job covers every process (`machine_other_pct`, basis `job`); otherwise an estimate is kept apart (`machine_other_incomplete_pct`, basis `job+outside` or `lastseen`). |
@@ -36,7 +36,7 @@
   - a full pass;
   - two VOIDs: a tray press outside a visit, and a program that never reads its command file;
   - seven refusals before anything is created: another lease, an expired lease, too few minutes left, a segment over 85 minutes, a dry run on the test data, a dry run on the live lock, and a live run on scratch data.
-- `scripts/perf/summarise.mjs` does the arithmetic and writes `intervals.csv`, `phases.csv`, `trend.csv` (memory from the first to the last of the repeated visits, per launch) and `latency.csv`. It is pure and tested by `summarise.test.mjs`.
+- `scripts/perf/summarise.mjs` does the arithmetic and writes `intervals.csv`, `phases.csv`, `trend.csv` (memory from the first to the last of the repeated visits, per launch), `latency.csv` (the command channel per message only) and `launches.csv` (planned and written messages, line and call totals per launch). It is pure and tested by `summarise.test.mjs`.
 - `scripts/perf/scenarios/`:
   - `baseline-solo.json`: Peak alone, idle, no duo flag.
   - `t5-duo.json`: T5's scenario (below).
@@ -55,7 +55,7 @@ How a segment is run:
 2. Check that the machine is quiet: no other Streakboom program, other sessions' builds paused, on AC. Note the power plan.
 3. Prepare the exact T3 build (duospike identifier) and, if available, main's duospike build. Their SHA-256s go into `runner.txt` and `events.csv`.
 4. Run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\perf-run.ps1 -Lease <id> -Exe <T3 build> [-BaselineExe <main build>] -Root <new folder> -Plan <as in the table>`. A live run takes only the live lock `D:\Claude\projects\streakboom-live.lock`, and refuses a `-Root` that overlaps `-Data` or any redirected path (a junction or a symbolic link, also inside `-Data`), before it writes anything (`lib/path-guard.ps1`, Codex on #9). Hands off the machine for the segment.
-5. Read the last line of `runner.txt`: programs stopped, the data restored with every hash matching, the lock released. Then read `phases.csv`, `trend.csv` and `latency.csv`, and fill in the template below.
+5. Read the last line of `runner.txt`: programs stopped, the data restored with every hash matching, the lock released. Then read `phases.csv`, `trend.csv`, `latency.csv` and `launches.csv`, and fill in the template below.
 
 One T5 launch (`t5-duo.json`) has these phases, in order. Sampling is every 1 s, in intervals of 15 s.
 - 30 s warm-up, so the start is not measured. The launch starts as a returning user (below), so no first-launch card opens in it.
@@ -107,9 +107,9 @@ The timed cards and lines, read in the pet page at `claude/t4-integration@29d735
 ## What stays unknown until the first live segment
 - **WebView2 and the job.** Whether WebView2's processes stay inside the job or break away (Chromium makes its own nested jobs). `samples.csv` marks `in_job` per process (1, 0, or -1 unknown). An interval's `job_coverage` is complete only if every process seen was in the job in every sample; partial (one outside) and unknown (membership -1 or empty) give no `cpu_job_pct`, only `cpu_job_incomplete_pct`, kept apart. `phases.csv` carries `job_complete`, `job_partial`, `job_unknown` and `job_none` over the valid intervals, and each figure's `_n` is its own denominator (Codex on #9).
 - **The command file under the job start.** Whether the real build reads its command file when started by `CreateProcess` (suspended, no inherited handles) instead of `Start-Process`. The 2026-12-10 run of T3b1 showed that the start path matters (`duo-t3b1.ps1`, `StartProgram`). If it does not, the first command is not taken within 3 s and the segment is VOID within its first minute. Nothing is measured wrong.
-- **Five visits in a row.** Whether the real program accepts them about 40 s apart (an entry cooldown or the dispatch quota of T2d). A refused entry is a VOID at its `expect`. The quota might only shorten the talk, which `latency.csv` shows as fewer lines.
+- **Five visits in a row.** Whether the real program accepts them about 40 s apart (an entry cooldown or the dispatch quota of T2d). A refused entry is a VOID at its `expect`. The quota might only shorten the talk, which the line totals of `phases.csv` and `launches.csv` show as fewer lines.
 - **The planner's costs** (`COST` in `plan.mjs`) against the real program: the time per command and per interval of sampling on this laptop with WebView2's processes. The lease check before every interval stops a slow segment early instead of running past its lease.
-- **On-screen time.** Latency is dispatch to queue, from the program's receipt to its `line` rows, not to presentation.
+- **Reply latency.** Not measured in segment 1, per message or on screen: only the command channel and the line and call totals.
 - **Not covered.** Other machines, monitors, DPI, battery, Windows 11, real providers (they need keys), and trends of hours (ADR-0192).
 
 ## Offline evidence so far (2026-12-06, this laptop, no Streakboom program)
@@ -145,9 +145,11 @@ Status: measured <date> by <who>, lease <id>; a measurement, not a recommendatio
 | Phase | Launches | Intervals (valid / churn) | Job coverage (complete / partial / unknown) | CPU job % (complete only) | CPU job % (partial or unknown) | CPU stable % | CPU lastSeen % (loss estimate) | Private MB | Working set MB |
 |---|---|---|---|---|---|---|---|---|---|
 
-## Latency and calls (canned provider; dispatch to queue, NOT on-screen)
-| Message | channel ms | first line ms | last line ms | lines | calls | ambiguous |
-|---|---|---|---|---|---|---|
+## Command channel and totals (canned provider)
+Per-message reply latency is not measured in segment 1: no row below is a reply time.
+
+| Phase or launch | Messages planned / written | Line rows (total) | Call rows (total) | Command channel ms (median [min-max], n) |
+|---|---|---|---|---|
 
 ## Baseline drift
 Baseline block 1 vs block 2: <difference per figure>.
