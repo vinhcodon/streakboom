@@ -91,6 +91,7 @@ function Handle([string]$c) {
   if ($c -like "press:*") { Press $c.Substring(6) }
   elseif ($c -eq "type:call Paws") {
     $S.gen++; $g = $S.gen
+    if ($Fault -ne "nopeakline") { Log "shown peak 31"; (BubbleWin).Show(); if ($Fault -ne "besidebox") { BubbleHide } }
     Log "entry g=${g}: committed"; if ($Fault -ne "nobox") { $box.Show(); SetFront (Hwnd $box) }; $S.visit = $true
     Log "entry g=${g}: the box shown and focused at the commit"
     Later 1200 { Log "box hold false" }

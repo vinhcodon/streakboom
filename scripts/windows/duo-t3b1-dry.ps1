@@ -61,6 +61,8 @@ Case "bodynoline" 2 @("body: the line of Paws never reached the box route") @("-
 Case "asleeptimes" 0 @("PASS\s+asleep \(3 of 3\): the page's acts are wake, then open") @("-IdleFile", $idle, "-Cases", "asleep", "-AsleepTimes", "3")
 Case "asleepinput" 2 @("asleep: there was input between the sleep command and the press") @("-IdleFile", $idle, "-Fault", "inputasleep", "-Cases", "asleep")
 Case "asleepatpress" 2 @("asleep: there was input between the press and its outcome") @("-IdleFile", $idle, "-Fault", "inputatpress", "-Cases", "asleep")
+Case "besidebox" 1 @("FAIL\s+visit: no bubble beside the box after Paws enters") @("-IdleFile", $idle, "-Fault", "besidebox", "-Cases", "visit")
+Case "nopeakline" 2 @("VOID\s+visit: Peak said no line at the invitation") @("-IdleFile", $idle, "-Fault", "nopeakline", "-Cases", "visit")
 Case "nowake" 1 @("FAIL\s+asleep: the page's acts are wake, then open") @("-IdleFile", $idle, "-Fault", "nowake", "-Cases", "asleep")
 Case "gap" 0 @("PASS\s+gap: the pending view renders in the new window with no press", "PASS\s+gap: it is the marked line") @("-IdleFile", $idle, "-Cases", "gap")
 Case "nogapfix" 1 @("FAIL\s+gap: the ensure left a new bubble window") @("-IdleFile", $idle, "-Fault", "nogapfix", "-Cases", "gap")

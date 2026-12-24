@@ -631,11 +631,22 @@ try {
   if ($list -contains "visit" -or $list -contains "ending") {
     Note "CASE" "visit: an invitation enters, then every press gives the box the keyboard"
     WaitIdle # the box takes the keyboard at the entry only when Windows allows it (T3a's first live check)
+    [void](Cmd "peakpose:idle") # held awake: asleep or dozing, Peak says no line and a bubble beside the box could not be seen
     $t = Cmd "type:call Paws"
     $c = WaitLine $t '^entry g=\d+: committed' 10000
     $f = WaitLine $t '^entry g=\d+: (the box shown and focused at the commit|not focused)' 10000
     if (-not $c) { VoidErr "visit: Paws did not join (no commit in 10 s)" }
     if (-not $f -or $f.t -match 'not focused') { VoidErr "visit: the box was not given the keyboard at the entry" }
+    if ($list -contains "visit") {
+      $said = @(LinesAfter $t '^shown peak \d+$') | Select-Object -First 1
+      if (-not $said) { VoidErr "visit: Peak said no line at the invitation: the check for a bubble beside the box would prove nothing" }
+      Start-Sleep -Milliseconds 400
+      $visible = [bool](Shown $BUBBLE); $age = (NowMs) - $said.ms
+      Note "INFO" "visit: the bubble read $age ms after Peak's line (the line's own bubble stays at least 4000 ms)"
+      if (-not $visible -and $age -ge 4000) { VoidErr "visit: the bubble was read after the line's own time was over" }
+      Check (-not $visible) "visit: no bubble beside the box after Paws enters"
+    }
+    [void](Cmd "peakpose:release")
     [void](WaitLine $c.ms '^box hold false' 20000); Start-Sleep -Milliseconds 500
     if ($list -contains "visit") {
       foreach ($p in @("double click", "shortcut", "second-start")) {
@@ -643,7 +654,7 @@ try {
         $t = if ($p -eq "second-start") { SecondStart } else { Cmd "press:$p" }
         Check ((Route $t $p) -eq "FocusBox") "visit, ${p}: routed to the box"
         Check (WaitFront (Win $BOX) 3000) "visit, ${p}: the box has the keyboard again"
-        Check (-not (Shown $BUBBLE)) "visit, ${p}: no bubble input opens"
+        Check (-not (Shown $BUBBLE)) "visit, ${p}: no bubble beside the box"
       }
     }
     if ($list -contains "ending") {
@@ -686,7 +697,7 @@ try {
       $t = Cmd "press:$p"
       Check ((Route $t $p) -eq "FocusBox") "stays, ${p}: routed to the box"
       Check (WaitFront (Win $BOX) 3000) "stays, ${p}: the box has the keyboard"
-      Check (-not (Shown $BUBBLE)) "stays, ${p}: no bubble input opens"
+      Check (-not (Shown $BUBBLE)) "stays, ${p}: no bubble beside the box"
     }
     $t = Cmd "type:still there"
     Check ([bool](WaitLine $t '^line peak say' 9000)) "stays: Peak answers"
