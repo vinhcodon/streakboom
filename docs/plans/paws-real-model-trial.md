@@ -116,6 +116,7 @@ Checked, without a window and without a request:
 - `scripts/windows/paws-trial-dry.ps1`: the path guard, the record of the backup, and the restore after an early end, with the child stopped, left to the runner, or not to be stopped: 16 checks.
 - `scripts/paws-trial-check.mjs`: all 16 messages go where the list says; 20 requests; the app's own gate stops at 20.
 - `app/src/lib/trial-build.test.ts`: with the switch off the page's functions behave as if the trial's lines were not there.
+- the guard's own Rust tests (`trial.rs`, 9 of them, a made-up key among them) and all others, compiled as an ordinary and as the trial build: 202 pass in each. None of them reaches the network.
 - `paws-trial.ps1` refuses to start without `-VinhSaidGo`, and without a lease.
 
 Not checked (V-261):
