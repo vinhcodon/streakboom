@@ -53,13 +53,16 @@ namespace ReleaseInvite {
       }, IntPtr.Zero);
       return o;
     }
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+    // the primary button: the left one, or the right one when the person swapped them (SM_SWAPBUTTON 23); SendInput sends physical buttons
     public static void Click(int x, int y, int times) {
       var w = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+      bool swapped = GetSystemMetrics(23) != 0;
       for (int k = 0; k < times; k++) {
         var i = new INPUT[2];
         for (int j = 0; j < 2; j++) {
           i[j].type = 0; i[j].u.mi.dx = (int)((x * 65535L) / (w.Width - 1)); i[j].u.mi.dy = (int)((y * 65535L) / (w.Height - 1));
-          i[j].u.mi.flags = 0x8000u | 0x0001u | (j == 0 ? 0x0002u : 0x0004u); // absolute, move, left down / left up
+          i[j].u.mi.flags = 0x8000u | 0x0001u | (swapped ? (j == 0 ? 0x0008u : 0x0010u) : (j == 0 ? 0x0002u : 0x0004u)); // absolute, move, primary down / up
         }
         SendInput(2, i, Marshal.SizeOf(typeof(INPUT))); System.Threading.Thread.Sleep(60);
       }

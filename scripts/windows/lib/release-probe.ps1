@@ -83,6 +83,7 @@ namespace ReleaseProbe {
     public void Begin() { t = new Thread(Run); t.IsBackground = true; t.Priority = ThreadPriority.AboveNormal; t.Start(); }
     public void Target(int pid, long startTicks) { lock (this) { StartTicks = startTicks; LastTicks = startTicks; } Pid = pid; }
     public bool Halt(int ms) { Stop = true; return t.Join(ms); }
+    public string[] ConnList() { lock (Conns) return Conns.ToArray(); } // a copy under the lock: the thread may still run if the join timed out
     void Run() {
       timeBeginPeriod(1);
       try {
@@ -136,7 +137,7 @@ function Stop-ConnWatch($W) {
   $end = ([DateTime]::UtcNow.Ticks - $W.LastTicks) / 10000.0
   $gap = $W.MaxGap; $at = $W.MaxGapAt
   if ($end -gt $gap) { $gap = $end; $at = ($W.LastTicks - $W.StartTicks) / 10000.0 }
-  [pscustomobject]@{ conns = @($W.Conns | Select-Object -Unique); samples = $W.Samples; maxGap = $gap; maxGapAt = $at; error = $W.Error; finished = ($joined -and $W.Finished) }
+  [pscustomobject]@{ conns = @($W.ConnList() | Select-Object -Unique); samples = $W.Samples; maxGap = $gap; maxGapAt = $at; error = $W.Error; finished = ($joined -and $W.Finished) }
 }
 
 # The app's real data folders (C1 c1-c3-live-68, point 4): names, sizes and write times only, never opened. A run fails if any of them changes.
