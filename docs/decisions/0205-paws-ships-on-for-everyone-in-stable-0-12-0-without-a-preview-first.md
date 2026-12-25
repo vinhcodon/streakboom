@@ -24,7 +24,7 @@ The group visit (ADR-0164, ADR-0165, ADR-0167, ADR-0200) works only with two env
 - The first people to use Paws with real replies, on other machines, are the users of Stable. The release notes name what was not checked.
 - The accepted build `77a17b8` is replaced. The full checks, the live chain and the hand checks run on the new build, and one build with an identifier that is not the test one must show that point 5 holds (V-255).
 - The help texts that say "60 chats", the privacy page, the README, the changelog and the website need the new facts before the release. The tray change goes in the release notes.
-- The removal of the old walk, portrait and scene paths (T6, ADR-0165) comes after 0.12.0; they are not reachable by a person.
+- The removal of the old walk, portrait and scene paths (T6, ADR-0165) comes after 0.12.0; they are not reachable by a person. (Built on 2026-12-25 on `claude/t6-cleanup`, story DU-13; the branches that run before the page knows its mode are left for DU-14.)
 
 ## Sources
 The author's answers of 2026-12-25; C2's list of what shipping without flags needs, read on `34a2f76`; spec 16; ADR-0204 for the memory budget.

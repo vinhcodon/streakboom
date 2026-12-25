@@ -820,7 +820,7 @@
   let wakeThen: PetState | null = null; // what to do once the pet has finished waking up
 
   function enter(requested: PetState) {
-    if (sceneHold && requested !== "held" && requested !== "land") return; // the program is driving the pose (a scene, a walk through the door, stepping aside): only a touch takes over
+    if (sceneHold && requested !== "held" && requested !== "land") return; // the program is driving the pose (a walk through the door, stepping aside): only a touch takes over
     // anything else taking over ends the walk to its place without arriving
     if (homeGoal && requested !== "walk") {
       const g = homeGoal;
@@ -885,7 +885,7 @@
     nextTimer = setTimeout(pickNext, rand(4_000, 11_000));
   }
 
-  /** exp/duo-prototype: true while a duo scene plays; Peak's own wandering waits. */
+  /** True while the program holds Peak's pose (its walk through the door, a test's `peakpose:`); Peak's own wandering waits. */
   let sceneHold = false;
   let heldPose: PetState | null = null; // the pose the program holds, for the duo log only
   const heldLog = (why: string) => void invoke("duo_log", { line: `held pose ${heldPose} ${why}` }).catch(() => {});
@@ -4118,7 +4118,7 @@
       cleanups.push(await win.listen("settings-ready", pushSettings));
       cleanups.push(await win.listen("away-due", () => void onAwayDue()));
       cleanups.push(await win.listen("away-ended", () => endAway(true)));
-      // exp/duo-prototype (ADR-0139): a duo scene holds Peak's own wandering and shows the pose the scene gives (the director is in the page of Paws)
+      // the program holds the pose (the walk through the door, stepping aside, `peakpose:`) and gives it back with hold: false
       cleanups.push(await win.listen<{ pose: PetState; dir: 1 | -1; hold: boolean }>("duo-scene-pose", (e) => {
         sceneHold = e.payload.hold;
         if (!sceneHold && heldPose) { heldLog("ends: released by the program"); heldPose = null; }
