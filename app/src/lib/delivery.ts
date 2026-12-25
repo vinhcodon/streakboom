@@ -95,7 +95,7 @@ export interface Placement {
   /** The chat box is showing (the line is then its row, not a bubble). */
   boxShowing(): Promise<boolean>;
   /** The bubble window moved to the pet; false when the pet has no body (Paws in the chat). */
-  bubbleTo(pet: string, ms: number): Promise<boolean>;
+  bubbleTo(pet: string): Promise<boolean>;
   quiet(): boolean;
   away(): boolean;
   show(pet: string, text: string): void;
@@ -111,7 +111,7 @@ export async function placeLine(n: Placement, pet: string, text: string, wanted:
   let anchored = false, boxNow = false;
   const shown = await presentAfterPlacing({
     place: async () => {
-      anchored = await n.bubbleTo(pet, 4000 + text.length * 60 + 1500).catch(() => false); // the bubble stands beside the speaker
+      anchored = await n.bubbleTo(pet).catch(() => false); // the bubble stands beside the speaker
       // checked again at the moment of showing: the box may have appeared (or briefly been hidden and shown) during the await (#18, point 1)
       if (anchored) boxNow = await n.boxShowing().catch(() => false);
     },

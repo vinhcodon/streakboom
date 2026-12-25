@@ -632,17 +632,12 @@ test("the page uses the helpers: the solo bubble takes no queue and no log, and 
   assert.ok(src.includes("soloIsStable({ panel, pawsOut: pawsOutNow, entryBusy: entries.busy(), queued: sendQueue.waiting().length, dispatching: sendQueue.active() })"));
 });
 
-// ADR-0164 point 6: an invitation by @mention closes Peak's chat panel in the bubble, as the typed call does, so the bubble stays quiet while the box shows the talk
-test("the page closes Peak's chat panel when an invitation (typed call or @mention) brings Paws in", () => {
+// ADR-0164 point 6: an invitation closes Peak's chat panel in the bubble, so the bubble stays quiet while the box shows the talk
+test("the page closes Peak's chat panel when an invitation brings Paws in", () => {
   const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const one = src.slice(src.indexOf("async function invitePaws("), src.indexOf("async function sendPawsHome("));
   assert.ok(/closePanel\(\);\n    if \(mine\.cancelled\)[^\n]*\n    const entry = await enterChatVisit\(/.test(one), "the one entry closes the panel before the entry (the typed call and the tray go through it)");
   assert.ok(src.includes('const r = await invitePaws("typed", text);'), "the typed call is that entry");
-  const mention = src.indexOf('if (called.includes("paws") && pawsMode === "chat") closePanel();');
-  assert.ok(mention > 0, "the mention path closes the panel when Paws was called in");
-  const before = src.slice(Math.max(0, mention - 400), mention);
-  assert.ok(before.includes("const present = "), "after the calls are made and before any line is said or any model call");
-  assert.ok(src.indexOf("if (!brain) {", mention) > mention, "and before the no-brain and the model branches");
 });
 
 test("12-12: a chat view that waits for the bubble window is dropped when a newer view (a none, sent at once) has been decided", () => {
@@ -761,4 +756,11 @@ test("ADR-0206: Peak says a failure in its own words; Paws has four of its own a
     assert.equal(visitErrorLine("paws", "region", u), u.pawsErr.region);
     assert.equal(visitErrorLine("paws", "billing", u), u.err.billing);
   }
+});
+
+test("T6: a line and a turn to the other pet keep their beats (500 and 900 ms) now that no window has to turn its head", () => {
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(src, /if \(l\.act === "say"\) \{\n\s+await pause\(500\);[^\n]*\n\s+if \(g !== lineGen\) return;/);
+  assert.match(src, /\} else if \(l\.act === "turn"\) \{\n\s+await pause\(900\);/);
+  assert.ok(!/duo_face|duo_nod/.test(src));
 });

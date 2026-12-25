@@ -31,8 +31,10 @@
 #               a 1x1 transparent, never-activated per-monitor-aware window of the harness's own on the box's monitor (GetDpiForMonitor is not for a per-monitor-
 #               aware thread). Every read is validated. The route is judged on the SETTLED observation (unchanged for 4 s): a new reference DPI is a scale
 #               change, and the box must follow it; a new work area with the same DPI is the display route. No change, no settling, or an invalid read: VOID.
+#   t6*         (not in the default list; ADR-0165 T6) t6place, t6talk, t6mention, t6restart, t6off: in duo-t6-cases.ps1, after every other case. No dry run with
+#               the stand-in program (it does not know them): their inert test is duo-t6-inert.ps1
 #   quick       (not in the default list) the held reply: refused submits come back in order, once; after the restored draft is sent only the later one comes back
-# Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
+# Exit: 0 every case passed, 1 a FAIL, 2 VOID or incomplete (a required thing was not observed: an UNSEEN line; a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
 # precondition or stimulus was not there). Decided BEFORE the run (R2 of #28, Codex X1):
 #   typing    every counted trial with lost, added or changed text is a FAIL (with the reply or without it). A trial counts only if its stimulus is valid: a reply
 #             line must be logged after the first key and before the last (while keys were sent), PRESENTED in the bubble in time (the program's own `shown peak` line
@@ -58,12 +60,14 @@ param([string]$Exe = "", [Parameter(Mandatory = $true)][string]$Out, [string]$Ap
       [int]$StartBoundSec = 20, [switch]$StartCheck) # -StartCheck: start the program, see Peak, end: no case, no input (the harmless check of the start path)
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path # $PSScriptRoot is empty in a default of PowerShell 5.1
+. (Join-Path $here "own-process.ps1") # what this run started is held, written down and ended; nothing else is
 . (Join-Path $here "live-lock.ps1") # ADR-0190: a live run holds the exact lease before it starts the program, sends input or touches app data. This script never releases it (the data restore of the runner comes after); the runner does.
 if (-not $LockFile) { $LockFile = $script:LiveLockDefault }
 if ($Dry -and ($Data -eq "$env:APPDATA\com.streakboom.duospike")) { Write-Host "a dry run needs a scratch -Data folder, never the test data"; exit 2 }
 if (-not $FakeProgram) { $FakeProgram = Join-Path $here "t3b1-fakeprogram.ps1" }
 if (-not $StandIn) { $StandIn = Join-Path $here "leave-standin.ps1" }
 New-Item -ItemType Directory -Force $Out | Out-Null
+$startedFile = Join-Path $Out "started.txt" # id and start time of every process this run starts; the runner ends only these
 $logFile = Join-Path $Out "duo-t3b1-log.txt"; "" | Set-Content -Encoding utf8 $logFile
 $csv = Join-Path $Out "duo-t3b1-typing.csv"; "n,kind,sent,whole,missing,extra,first_diff,words_at_key2,words_at_end,words_total,counted,note" | Set-Content -Encoding utf8 $csv
 $script:fails = 0; $script:passes = 0
@@ -71,6 +75,11 @@ function NowMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 function Note([string]$kind, [string]$text) { $l = "{0} {1,-6} {2}" -f (Get-Date -Format "HH:mm:ss.fff"), $kind, $text; if ($kind -eq "FAIL") { $script:fails++ }; if ($kind -eq "PASS") { $script:passes++ }; Write-Host $l; Add-Content -Encoding utf8 $logFile $l }
 function Check([bool]$ok, [string]$text) { if ($ok) { Note "PASS" $text } else { Note "FAIL" $text } }
 function VoidErr([string]$m) { throw "VOID: $m" }
+# Something the run had to see and did not see well enough to judge: neither a pass nor a failure. The run goes on, but it cannot end 0 (Codex on T6).
+$script:unseen = 0
+function Unseen([string]$text) { $script:unseen++; Note "UNSEEN" "not observed: $text" }
+# the exit code: a VOID stays one; a FAIL is a FAIL also when something was not seen; with no FAIL, anything not seen makes the run incomplete (VOID, 2)
+function End-Code([int]$sofar, [int]$failed, [int]$notSeen) { if ($sofar -ne 0) { $sofar } elseif ($failed -gt 0) { 1 } elseif ($notSeen -gt 0) { 2 } else { 0 } }
 
 Add-Type -TypeDefinition @'
 using System;
@@ -370,7 +379,7 @@ function FrontDesc {
 function FrontEvidence([string]$what) {
   for ($i = 0; $i -lt 3; $i++) { Note "INFO" ("evidence ({0}): in front: {1}; thread: {2}" -f $what, (FrontDesc), [T3]::GuiInfo()); Start-Sleep -Milliseconds 300 }
   Note "INFO" ("evidence ({0}): the program's windows: {1}" -f $what, [T3]::WindowsOf($script:progPid))
-  Note "INFO" ("evidence ({0}): the program is {1}" -f $what, $(if ($script:proc.HasExited) { "no longer running" } else { "running" }))
+  Note "INFO" ("evidence ({0}): the program is {1}" -f $what, $(if (-not $script:proc -or $script:proc.HasExited) { "no longer running" } else { "running" }))
   SaveProgramLog
 }
 # No run of this harness may contact a provider: a "brain peak" or "brain paws" line is written only for a real request. Refusals are counted and shown.
@@ -539,11 +548,19 @@ function StartProgram([string]$file, [string]$arguments) {
   try { $proc = @($ps.EndInvoke($h))[0] } catch { VoidErr ("starting the program failed: " + $_.Exception.Message) }
   if ($ps.HadErrors -and $ps.Streams.Error.Count -gt 0) { VoidErr ("starting the program failed: " + $ps.Streams.Error[0].Exception.Message) }
   if (-not $proc) { VoidErr "starting the program returned no process" }
+  try { Add-OwnProcess $startedFile $proc "program" } catch { $m = $_.Exception.Message; VoidErr ("the started program could not be written down: $m " + (Stop-OwnProcess $proc)) }
   $proc
+}
+# The end of the program and of the stand-in, through the objects held since their start. A process that is over is let go, so that nothing is ended twice.
+function StopProgram { $why = Stop-OwnProcess $script:proc; if (-not $why) { $script:proc = $null; $script:progPid = [uint32]0 }; $why }
+function StopAll {
+  foreach ($why in @(StopProgram; Stop-OwnProcess $script:standinProc)) { if ($why) { Note "FAIL" "at the end: $why" } }
+  if ($script:standinProc -and $script:standinProc.HasExited) { $script:standinProc = $null }
 }
 function StartStandIn {
   $hf = Join-Path $Out "standin-hwnd.txt"; Remove-Item $hf -ErrorAction SilentlyContinue
   $script:standinProc = Start-Process powershell -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $Out "standin-err.txt") -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$StandIn`"", "-HwndFile", "`"$hf`"")
+  Add-OwnProcess $startedFile $script:standinProc "stand-in"
   $end = (Get-Date).AddSeconds(20); while (-not (Test-Path $hf) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200 }
   $v = if (Test-Path $hf) { (Get-Content $hf -TotalCount 1).Trim() } else { "" }
   if ($v -notmatch '^\d+$') { VoidErr "the stand-in window did not start" }
@@ -558,8 +575,8 @@ function StandInFront([string]$why) {
 function BoxLeave { [void](Cmd "boxleave:$([int64]$script:standinH)"); if (-not (WaitFront $script:standinH 3000)) { VoidErr "the box did not give the keyboard to the stand-in (test aid)" } }
 function SecondStart {
   $t = NowMs
-  if ($Dry) { Start-Process powershell -WindowStyle Hidden -ArgumentList @("-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", "`"$FakeProgram`"", "-Data", "`"$Data`"", "-Second") | Out-Null }
-  else { Start-Process $Exe | Out-Null }
+  $second = if ($Dry) { Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList @("-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", "`"$FakeProgram`"", "-Data", "`"$Data`"", "-Second") } else { Start-Process $Exe -PassThru }
+  Add-OwnProcess $startedFile $second "second start" # it hands over and ends by itself; one that stays is ended by the runner
   Note "INFO" "a second start"; return $t
 }
 function BubbleEsc { if (Shown $BUBBLE) { if (KeysTo (Win $BUBBLE) "Esc in the bubble" "esc" @(0x1B)) { [void](WaitShown $BUBBLE $false 3000) } else { Note "INFO" "the bubble does not have the keyboard: no Esc" } } }
@@ -1174,6 +1191,13 @@ try {
     $validReply = $tally.reply[0] + $tally.reply[1]; $validControl = $tally.control[0] + $tally.control[1]
     if ($validReply -lt $MinValid -or $validControl -lt $MinValid) { VoidErr "typing: inconclusive: $validReply valid trials while the reply renders and $validControl with it shown, fewer than the $MinValid required" }
   }
+
+  if (@($list | Where-Object { $_ -like "t6*" }).Count) {
+    if ($Dry) { VoidErr "the t6 cases have no dry run with the stand-in program: run duo-t6-inert.ps1" }
+    . (Join-Path $here "duo-t6-cases.ps1")
+    $unknown = @($list | Where-Object { $_ -like "t6*" -and $script:T6Cases -notcontains $_ }); if ($unknown.Count) { VoidErr "unknown case $($unknown -join ', ')" }
+    Invoke-T6Cases $list
+  }
 } catch {
   $m = $_.Exception.Message
   $code = 2
@@ -1181,11 +1205,11 @@ try {
 } finally {
   CheckNoProvider
   SaveProgramLog # before the program is stopped and the runner restores the data folder
-  if ($script:proc) { Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue }
-  if ($script:standinProc) { Stop-Process -Id $script:standinProc.Id -Force -ErrorAction SilentlyContinue }
-  Remove-Item Env:STREAKBOOM_DUO, Env:STREAKBOOM_DUO_FAKE, Env:STREAKBOOM_PAWS_CHAT -ErrorAction SilentlyContinue
+  StopAll
+  Remove-Item Env:STREAKBOOM_DUO, Env:STREAKBOOM_DUO_FAKE, Env:STREAKBOOM_PAWS_CHAT, Env:STREAKBOOM_TEST_NO_BRAIN -ErrorAction SilentlyContinue
 }
-if ($code -eq 0 -and $script:fails -gt 0) { $code = 1 }
+$code = End-Code $code $script:fails $script:unseen
+if ($script:unseen) { Note "RESULT" "INCOMPLETE: $($script:unseen) required observation(s) not made (the UNSEEN lines); the passes above stand, the run does not pass" }
 foreach ($k in $summary.Keys) { Note "SUMMARY" "${k}: $($summary[$k])" }
-Note "INFO" ("done: {0} passed, {1} failed; exit {2} (0 every case passed, 1 a FAIL, 2 VOID)" -f $script:passes, $script:fails, $code)
+Note "INFO" ("done: {0} passed, {1} failed; exit {2} (0 every case passed, 1 a FAIL, 2 VOID or incomplete); not observed: {3}" -f $script:passes, $script:fails, $code, $script:unseen)
 exit $code

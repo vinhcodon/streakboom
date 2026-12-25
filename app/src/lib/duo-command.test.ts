@@ -78,12 +78,12 @@ test("@everyone, @all and @both keep every pet that is out, as the words for bot
   assert.deepEqual(addressees("@Paws hi", both), ["paws"]);
 });
 
-test("an @ mention at the start calls the pets that are in out, and nothing else does (ADR-0157)", () => {
+test("an @ mention at the start calls Peak out while it is in; it never calls Paws (ADR-0157, ADR-0200 decision 1), and nothing else calls", () => {
   const bothIn = { peak: false, paws: false }, pawsIn = { peak: true, paws: false };
-  assert.deepEqual(summons("@Paws what do you think?", pawsIn), ["paws"]);
+  assert.deepEqual(summons("@Paws what do you think?", pawsIn), []);
   assert.deepEqual(summons("@Paws what do you think?", { peak: true, paws: true }), []);
-  assert.deepEqual(summons("@peak @paws hi", bothIn), ["peak", "paws"]);
-  assert.deepEqual(summons("@Peak và @Paws ơi", bothIn), ["peak", "paws"]);
+  assert.deepEqual(summons("@peak @paws hi", bothIn), ["peak"]);
+  assert.deepEqual(summons("@Peak và @Paws ơi", bothIn), ["peak"]);
   assert.deepEqual(summons("@everyone hello", bothIn), []);
   assert.deepEqual(summons("Paws ơi", pawsIn), [], "a name without the @ calls nobody");
   assert.deepEqual(summons("what does @Paws think", pawsIn), [], "a mention in the middle calls nobody");

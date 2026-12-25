@@ -119,8 +119,6 @@ struct AppState {
     /// Bumped whenever the bubble is shown or hidden; lets the delayed "destroy when idle"
     /// know whether the bubble was used again in the meantime.
     bubble_gen: AtomicU64,
-    /// The window the bubble stands next to: "main" (Peak), or "paws" while Paws answers (duo prototype, ADR-0140).
-    bubble_anchor: Mutex<String>,
     /// "Lượn đi" (spec 14, story S2): Peak has walked off and its window is hidden until a timer runs out or the person calls it
     /// back (the tray, or starting the program again). Never saved: after a restart Peak is simply on screen. `away_gen`
     /// numbers each leaving, so that a timer of an earlier leaving does nothing.
@@ -839,8 +837,7 @@ pub(crate) fn place_bubble(app: &AppHandle) {
     if !b.visible {
         return;
     }
-    let anchor = state.bubble_anchor.lock().unwrap().clone();
-    let (Some(main), Some(bubble)) = (app.get_webview_window(&anchor).or_else(|| app.get_webview_window("main")), app.get_webview_window("bubble")) else {
+    let (Some(main), Some(bubble)) = (app.get_webview_window("main"), app.get_webview_window("bubble")) else {
         return;
     };
     let (Ok(pos), Ok(scale)) = (main.outer_position(), main.scale_factor()) else {
@@ -866,8 +863,7 @@ fn bubble_fit(app: AppHandle, state: State<AppState>, w: f64, h: f64, interactiv
         return "no bubble".into();
     };
     // The bubble belongs to the pet: while the pet is hidden (tray Show / Hide) nothing is shown.
-    let anchor = state.bubble_anchor.lock().unwrap().clone();
-    if !app.get_webview_window(&anchor).or_else(|| app.get_webview_window("main")).is_some_and(|m| m.is_visible().unwrap_or(false)) {
+    if !app.get_webview_window("main").is_some_and(|m| m.is_visible().unwrap_or(false)) {
         bubble_hide(app.clone(), state);
         return "the pet is hidden".into();
     }
@@ -2169,7 +2165,6 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(updater::PendingUpdate::default())
         .setup(|app| {
-            duo::note_build(app.handle()); // before anything asks how Paws appears
             brain::forget_retired_keys(); // Groq is retired (ADR-0150); its stored key goes with it
             let dir = app.path().app_data_dir()?;
             let _ = fs::create_dir_all(&dir);
@@ -2218,7 +2213,6 @@ pub fn run() {
                 paws_labels: Mutex::new(["Invite Paws in".to_string(), "See Paws out".to_string()]),
                 settings_section: Mutex::new(None),
                 bubble_gen: AtomicU64::new(0),
-                bubble_anchor: Mutex::new("main".to_string()),
                 away: AtomicBool::new(false),
                 away_gen: AtomicU64::new(0),
                 picture_on: AtomicBool::new(false),
@@ -2277,19 +2271,11 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            duo::duo_stage,
-            duo::duo_pos,
-            duo::duo_paws_drag,
-            duo::duo_paws_pos,
-            duo::duo_paws_floor,
-            duo::duo_ball,
-            duo::duo_peak_pose,
             duo::duo_scene_cancel,
             duo::duo_log,
             duo::duo_enabled,
             duo::duo_command,
             duo::duo_bubble_to,
-            duo::duo_paws_out,
             duo_keys::duo_keys_get,
             duo_keys::duo_keys_set,
             duo_keys::duo_keys_reset,
@@ -2307,10 +2293,8 @@ pub fn run() {
             duo::duo_box_ambient,
             duo::duo_presence,
             duo::duo_busy,
-            duo::duo_portrait,
             duo::duo_paws_mode,
             duo::chatbox_showing,
-            duo::duo_touch,
             duo::duo_open_box,
             duo::duo_press,
             bubble_keyboard,
@@ -2326,8 +2310,6 @@ pub fn run() {
             duo::chatbox_take_prefill,
             duo::duo_fake,
             duo::duo_test_build,
-            duo::duo_face,
-            duo::duo_nod,
             brain_paws_store_key,
             brain_paws_has_own_key,
             brain_paws_forget_key,
@@ -2403,12 +2385,9 @@ mod away_tests {
     use super::*;
 
     #[test]
-    fn the_duo_is_on_unless_switched_off_and_the_portrait_is_the_test_builds() {
+    fn the_duo_is_on_unless_switched_off() {
         assert!(duo::duo_on(None) && duo::duo_on(Some("1")) && duo::duo_on(Some("")));
         assert!(!duo::duo_on(Some("0")));
-        assert!(duo::portrait_on(true, true, Some("1")));
-        assert!(!duo::portrait_on(true, false, Some("1")), "no portrait in a release");
-        assert!(!duo::portrait_on(true, true, None) && !duo::portrait_on(false, true, Some("1")));
     }
 
     #[test]

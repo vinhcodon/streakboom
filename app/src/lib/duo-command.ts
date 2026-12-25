@@ -147,13 +147,11 @@ export function isDuoCommand(raw: string, pawsChat: boolean): boolean {
   return duoCommandFor(raw, pawsChat) !== null;
 }
 
-/** The pets a message calls out (ADR-0157): the pets named by an `@` mention at the start of the message that are not out ("@Paws what do you think", "@Peak @Paws hi").
- *  A mention is a call, as in common chat applications, and the same as `/call`. A name without the `@`, and a name in the middle of a sentence, call nobody.
- *  Paws's name after `@` is also read in its Japanese input forms (ADR-0177 point 6). */
-export function summons(raw: string, out: Out, pawsChat = false): PetId[] {
-  // ADR-0200 decision 1: with Paws as a chat member `@paws` no longer calls Paws out (it invites nobody, in Peak's bubble or anywhere); inside the box `@`
-  // still addresses a pet (`addressees`). Peak's mention, and the older Paws modes, are unchanged.
-  return leadingMentions(raw).filter((p) => !out[p] && !(pawsChat && p === "paws"));
+/** The pets a message calls out (ADR-0157): Peak, named by an `@` mention at the start of the message while it is in ("@Peak hi"). A mention is a call, as in
+ *  common chat applications, and the same as `/call`. A name without the `@`, and a name in the middle of a sentence, call nobody. `@paws` never calls
+ *  Paws out (ADR-0200 decision 1), in Peak's bubble or anywhere, from the first moment of the page; inside the box `@` still addresses a pet (`addressees`). */
+export function summons(raw: string, out: Out): PetId[] {
+  return leadingMentions(raw).filter((p) => p !== "paws" && !out[p]);
 }
 /** The `@` mentions at the start of a message, in order, whoever is out: the reading `summons` and `duoCommandFor` share (Paws's name in every form ADR-0177
  *  accepts after `@`, any capitals, leading spaces, a mention ends where a letter, digit or `_` does not follow). */

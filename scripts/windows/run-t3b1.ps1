@@ -8,6 +8,7 @@ param([Parameter(Mandatory = $true)][string]$Lease, [Parameter(Mandatory = $true
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here "live-lock.ps1")
+. (Join-Path $here "own-process.ps1")
 if (-not $LockFile) { $LockFile = $script:LiveLockDefault }
 if (-not $Harness) { $Harness = Join-Path $here "duo-t3b1.ps1" }
 if ($Dry -and ($Data -eq "$env:APPDATA\com.streakboom.duospike")) { throw "a dry run needs a scratch -Data folder" }
@@ -40,13 +41,17 @@ try {
 } finally {
   # R3 of #28 (Codex X1): the data folder is cleared and restored, and the backup dropped, ONLY once no program of this run is left. If one cannot be stopped, nothing
   # of the data is touched, the backup and the lock stay, and the failure is reported (fail closed).
+  # Only what the harness wrote down as started by it is ended (own-process.ps1). Any other streakboom process, the same build included, is not ours: it is left
+  # running, reported by its id, and the run fails closed.
+  $left = @()
   for ($try = 0; $try -lt 5; $try++) {
-    Get-Process $ProcessFilter -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force -ErrorAction SilentlyContinue
+    $left = @(Stop-RecordedOwn (Join-Path $out "started.txt"))
     Start-Sleep 1
-    $stopped = -not (Get-Process $ProcessFilter -ErrorAction SilentlyContinue)
+    $left += @(Get-Process $ProcessFilter -ErrorAction SilentlyContinue | ForEach-Object { "process $($_.Id) ($($_.ProcessName)) is running" })
+    $stopped = $left.Count -eq 0
     if ($stopped) { break }
   }
-  $restoreNote = "not restored: the program is still running, the data folder was not touched, the backup is kept in $bak"
+  $restoreNote = "not restored: the program is still running, the data folder was not touched, the backup is kept in $bak; left alone: $($left -join ', ')"
   $after = @(); $released = $false
   if ($stopped) {
     Get-ChildItem $Data -Force | Remove-Item -Recurse -Force
@@ -59,7 +64,7 @@ try {
   }
   Add-Content (Join-Path $Root "runner.txt") ("run finished (exit {0}: 0 every case passed, 1 a FAIL, 2 VOID); program stopped: {1}; {2}; lock: {3}" -f $code, $stopped, $restoreNote, $(if ($released) { "released" } else { "KEPT (report it to the coordinator)" }))
 }
-if (-not $stopped) { throw "a streakboom program is still running: the test data was not touched, the backup is kept in $bak and the lock is kept" }
+if (-not $stopped) { throw "a streakboom program is still running ($($left -join ', ')): the test data was not touched, the backup is kept in $bak and the lock is kept" }
 if (-not $same) { throw "the test data could not be put back exactly; the backup is kept in $bak and the lock is kept" }
 if (-not $released) { throw "the lock was not released (the lease changed or the file is not accessible); report it to the coordinator" }
 "done" | Set-Content (Join-Path $Root "done.txt")

@@ -820,7 +820,7 @@
   let wakeThen: PetState | null = null; // what to do once the pet has finished waking up
 
   function enter(requested: PetState) {
-    if (sceneHold && requested !== "held" && requested !== "land") return; // the program is driving the pose (a scene, a walk through the door, stepping aside): only a touch takes over
+    if (sceneHold && requested !== "held" && requested !== "land") return; // the program is driving the pose (a walk through the door, stepping aside): only a touch takes over
     // anything else taking over ends the walk to its place without arriving
     if (homeGoal && requested !== "walk") {
       const g = homeGoal;
@@ -885,7 +885,7 @@
     nextTimer = setTimeout(pickNext, rand(4_000, 11_000));
   }
 
-  /** exp/duo-prototype: true while a duo scene plays; Peak's own wandering waits. */
+  /** True while the program holds Peak's pose (its walk through the door, a test's `peakpose:`); Peak's own wandering waits. */
   let sceneHold = false;
   let heldPose: PetState | null = null; // the pose the program holds, for the duo log only
   const heldLog = (why: string) => void invoke("duo_log", { line: `held pose ${heldPose} ${why}` }).catch(() => {});
@@ -1985,7 +1985,7 @@
   }
   function closePanel() {
     soloGiveBack = undefined; // a stale give-back must not be put into a bubble opened later
-    if (panel === "chat" && duoOn) void invoke("duo_bubble_to", { pet: "peak", ms: 0 }).catch(() => {}); // the bubble goes back to Peak
+    if (panel === "chat" && duoOn) void invoke("duo_bubble_to", { pet: "peak" }).catch(() => {}); // the bubble goes back to Peak
     if (panel !== null) panelLog("panel closed");
     panel = null;
     clearTimeout(menuTimer);
@@ -2488,10 +2488,9 @@
   }
   const outNow = () => ({ peak: peakOutNow, paws: pawsOutNow });
   async function initDuo() {
-    if (duoOn === null) { duoOn = await invoke<boolean>("duo_enabled").catch(() => false); duoFake = duoOn && (await invoke<boolean>("duo_fake").catch(() => false)); testBuild = duoOn && (await invoke<boolean>("duo_test_build").catch(() => false)); pawsMode = duoOn ? await invoke<string>("duo_paws_mode").catch(() => "walk") : "walk"; noBrain = duoOn && (await invoke<boolean>("dev_flag", { name: "STREAKBOOM_DUO_NOBRAIN" }).catch(() => false)); pawsPortrait = pawsMode !== "walk"; }
+    if (duoOn === null) { duoOn = await invoke<boolean>("duo_enabled").catch(() => false); duoFake = duoOn && (await invoke<boolean>("duo_fake").catch(() => false)); testBuild = duoOn && (await invoke<boolean>("duo_test_build").catch(() => false)); pawsMode = duoOn ? await invoke<string>("duo_paws_mode").catch(() => "walk") : "walk"; noBrain = duoOn && (await invoke<boolean>("dev_flag", { name: "STREAKBOOM_DUO_NOBRAIN" }).catch(() => false)); }
   }
-  let pawsPortrait = false; // issue 15 or 17: Paws visits one opening of the chat (a round portrait, or a chat member with no window); Peak does not nod for it
-  let pawsMode = "walk"; // "walk", "portrait" (#15 r1) or "chat" (#17 r1)
+  let pawsMode = "walk"; // "chat" (#17 r1), or "walk" until the program answers and with the duo off (DU-14)
   let noBrain = false; // test aid: STREAKBOOM_DUO_NOBRAIN=1 runs the talk as with no key, while a key is stored (the key is never touched)
   let duoFake = false; // developer channel: canned replies instead of the model, so the talk can be checked without a key
   let testBuild = false; // the duospike build: the only one whose log takes words
@@ -2865,7 +2864,7 @@
   }
   const placement: Placement = {
     boxShowing: () => invoke<boolean>("chatbox_showing"),
-    bubbleTo: (pet, ms) => invoke<boolean>("duo_bubble_to", { pet, ms }),
+    bubbleTo: (pet) => invoke<boolean>("duo_bubble_to", { pet }),
     quiet: () => quiet,
     away: () => away,
     show: (pet, text) => { showBubble(text); bubbleWho = speakerTag(pet, pawsOutNow); }, // ADR-0199: no tag for Peak alone
@@ -2880,10 +2879,8 @@
     lineChain = lineChain
       .then(async () => {
         if (g !== lineGen) return; // a step of an older turn: its line already left the talk; it touches nothing of the new turn
-        const other: PetId = l.pet === "peak" ? "paws" : "peak";
         if (l.act === "say") {
-          void invoke("duo_face", { listener: other, speaker: l.pet }).catch(() => {});
-          await pause(500);
+          await pause(500); // a beat before the line (the rhythm people see)
           if (g !== lineGen) return;
           if (!presentable(l, quiet || away)) {
             // Quiet came while the line waited: it leaves the talk, and Peak stops thinking about it
@@ -2901,11 +2898,9 @@
           await sayAs(l.pet, clipReply(l.text, 160), () => g === lineGen); // the bubble shows the head of a long reply cut at the end of a sentence; the talk and the box keep the whole (ADR-0146)
           await pause(readBeat(l.text)); // the time to read it, before the next speaker (lib/delivery.ts)
         } else if (l.act === "turn") {
-          void invoke("duo_face", { listener: l.pet, speaker: l.to[0] }).catch(() => {}); // it turns to the one it was asked to ask
-          await pause(900);
+          await pause(900); // it turns to the one it was asked to ask
         } else {
           if (l.pet === "peak") enter("nod");
-          else await invoke("duo_nod", { pet: "paws" }).catch(() => {});
           await pause(700);
         }
       })
@@ -2932,38 +2927,21 @@
   }
   async function tryTalkFromChat(text: string): Promise<boolean> {
     if (!duoOn) return false;
-    const brain = (canChat || duoFake) && !noBrain; // without a brain a mention still calls the pet, and Paws greets in its own authored words (issue 15, AC4; #17)
-    // without a brain: a mention still invites, and a message for Paws when it is a member gets an honest offline line (#17); anything else goes the old way
-    if (!brain && summons(text, outNow(), pawsMode === "chat").length === 0 && !(outNow().paws && addressees(text, outNow()).includes("paws"))) return false;
+    const brain = (canChat || duoFake) && !noBrain; // without a brain an @peak still calls Peak out
+    // without a brain: a mention of Peak still calls it, and a message for Paws when it is a member gets an honest offline line (#17); anything else goes the old way
+    if (!brain && summons(text, outNow()).length === 0 && !(outNow().paws && addressees(text, outNow()).includes("paws"))) return false;
     await refreshPawsOut();
-    const called: PetId[] = [];
     // an @ mention at the start calls a pet that is in out first (ADR-0157), as `/call` does; the message then goes to it. If the call changes nothing (busy), the message goes as before, to whoever is out
     let callFailed = false;
-    for (const p of summons(text, outNow(), pawsMode === "chat")) {
-      if (p === "paws" && pawsMode === "chat") {
-        // T2a: the invitation enters through the entry; nothing is requested before it commits (note 1), and a refused entry is terminal
-        const entry = await enterChatVisit(text);
-        await refreshPawsOut();
-        // failed, closed or committed in Quiet: entryTurn has done all of it; and a clear, a close or the end of the visit during these awaits ends the
-        // committed visit before its words are sent (R3): nothing is requested
-        if (entry.outcome !== "committed" || !entries.takeHeld(entry.g)) return true; // the held words go once, and not after Quiet came meanwhile
-        lt("command_duo target=paws act=out ok=true from=mention (entry committed)");
-        called.push(p);
-        continue;
-      }
+    for (const p of summons(text, outNow())) {
       const ok = await invoke<boolean>("duo_command", { target: p, act: "out" }).catch(() => false);
       lt(`command_duo target=${p} act=out ok=${ok} from=mention`);
       if (!ok) { callFailed = true; continue; }
       for (let i = 0; i < 60 && (await invoke<boolean>("duo_busy").catch(() => false)); i++) await pause(100); // the pet walks in before it speaks: wait for the walk, not a fixed time (ADR-0158)
       await refreshPawsOut();
-      called.push(p);
-      if (p === "paws" && !pawsPortrait) enter("nod"); // with the portrait, Peak only glances (its page), and a sleeping Peak stays asleep (issue 15, AC3)
     }
     const out = outNow();
     const present = (["peak", "paws"] as PetId[]).filter((p) => out[p]);
-    // ADR-0164 point 6: while a visit is open Peak's bubble stays quiet and the talk is the box's. An invitation by @mention (the typed call closes it above) left Peak's
-    // chat panel open in the bubble, which then drew the talk log beside the box.
-    if (called.includes("paws") && pawsMode === "chat") closePanel();
     if (callFailed && present.length > 0) {
       // the call changed nothing (busy): a pet that is out says so, in one line, instead of nothing (ADR-0158)
       const line = ui.callBusy[Math.floor(Math.random() * ui.callBusy.length)];
@@ -2978,12 +2956,6 @@
       if (quiet) return true; // Quiet: the membership changes, silently (#17)
       const pick = (a: string[]) => a[Math.floor(Math.random() * a.length)];
       const lines: string[] = [];
-      if (called.includes("paws")) {
-        if (pawsMode === "chat") {
-          // one small moment that shows they know each other, from what Peak is really doing (#17 r1, point 2): asleep, tucked in, or awake
-          lines.push(pick(!out.peak ? ui.pawsHi.tucked : isDozing(pose) ? ui.pawsHi.asleep : ui.pawsHi.awake));
-        } else lines.push(pick(ui.pawsHello)); // the portrait of #15 keeps its greeting
-      }
       // a question for Paws with no brain: say so honestly, never pass a greeting off as its answer (#17 r1, point 2)
       const rest = text.replace(/^\s*(?:@(?:peak|paws|everyone|all|both)(?![\p{L}\p{N}_])[\s,]*)+/iu, "").trim();
       if (rest && addressees(text, out).includes("paws")) lines.push(pick(ui.pawsOffline));
@@ -3520,10 +3492,10 @@
       await refreshPawsOut();
       const out = outNow();
       // with both pets in only a local command goes on; anything else is not sent (ADR-0145)
-      if (!out.peak && !out.paws && !isDuoCommand(text, pawsMode === "chat") && !parseCallMe(text) && summons(text, out, pawsMode === "chat").length === 0) return; // an @ mention calls the pet out (ADR-0157); the commands as ADR-0177 reads them
+      if (!out.peak && !out.paws && !isDuoCommand(text, pawsMode === "chat") && !parseCallMe(text) && summons(text, out).length === 0) return; // an @ mention calls the pet out (ADR-0157); the commands as ADR-0177 reads them
       const rel = out.peak && out.paws ? parseRelay(text) : null;
       const eff = { ...out }; // a mention calls the pet out first (ADR-0157): the turn is filed for the pet that will answer, not for whoever is out now
-      for (const p of summons(text, out, pawsMode === "chat")) eff[p] = true;
+      for (const p of summons(text, out)) eff[p] = true;
       talk.notePerson(text, rel ? [rel.via, rel.target] : addressees(text, eff).length > 0 ? addressees(text, eff) : ["peak"]);
       syncLog();
     }
@@ -4146,7 +4118,7 @@
       cleanups.push(await win.listen("settings-ready", pushSettings));
       cleanups.push(await win.listen("away-due", () => void onAwayDue()));
       cleanups.push(await win.listen("away-ended", () => endAway(true)));
-      // exp/duo-prototype (ADR-0139): a duo scene holds Peak's own wandering and shows the pose the scene gives (the director is in the page of Paws)
+      // the program holds the pose (the walk through the door, stepping aside, `peakpose:`) and gives it back with hold: false
       cleanups.push(await win.listen<{ pose: PetState; dir: 1 | -1; hold: boolean }>("duo-scene-pose", (e) => {
         sceneHold = e.payload.hold;
         if (!sceneHold && heldPose) { heldLog("ends: released by the program"); heldPose = null; }
@@ -4155,7 +4127,6 @@
         if (e.payload.hold) { clearTimeout(oneShotTimer); clearTimeout(sleepTimer); clearTimeout(nextTimer); clearInterval(walkTimer); clearTimeout(walkEndTimer); clearInterval(glideTimer); dir = e.payload.dir; pose = e.payload.pose; poseTick++; heldPose = pose; }
         else { if (pose === "walk" || pose === "look" || pose === "sleep") pose = "idle"; scheduleNext(); }
       }));
-      cleanups.push(await win.listen("duo-touch", () => { if (duoOn) cancelTalk("touch"); })); // a touch on Paws ends the talk, as a touch on Peak does
       void initDuo();
       cleanups.push(await win.listen<{ page: string; seq: number; win: number; draft: string; applied: string[] }>("chatbox-ready", (e) => {
         if (!box.ready(e.payload)) return;
@@ -4236,7 +4207,6 @@
         const back = entries.busy() ? [] : sendQueue.takeAll(); // during an entry the entry gives its own text back, in order (T2a)
         if (back.length > 0) { restorer.give(back); void invoke("duo_log", { line: `visit ended: ${back.length} waiting message(s) given back to the field` }).catch(() => {}); }
         cancelTalk("visit-end"); modelTyping = null; void invoke("duo_log", { line: "visit ended: the talk of the visit is dropped" }).catch(() => {}); })); // #17: nothing of a dismissed visit reaches a later one // the portrait went with the chat (issue 15): Paws hears nothing more
-      cleanups.push(await win.listen<{ dir: 1 | -1 }>("duo-face", (e) => { if (pose === "idle") dir = e.payload.dir; })); // the talk: the head turns toward the speaker
       cleanups.push(await win.listen<{ pet: PetId; text: string }>("duo-say", (e) => void sayAs(e.payload.pet, e.payload.text))); // developer channel: a line in Paws' bubble without the model
       const touchEndsScene = () => { if (heldPose) heldLog("met a touch"); if (sceneHold) void invoke("duo_scene_cancel"); if (duoOn) cancelTalk("touch"); };
       window.addEventListener("pointerdown", touchEndsScene, true);

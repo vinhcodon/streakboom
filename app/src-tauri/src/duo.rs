@@ -1,10 +1,9 @@
 //! The duo (ADR-0139, ADR-0205): who is on the screen, Peak and Paws. **On in every build; `STREAKBOOM_DUO=0` switches it
-//! off, for baselines and tests.** The rule is the one of `app/src/lib/duo.ts` (pure logic, tested there);
-//! the tray needs it while the pet page may be hidden, so it is mirrored here with its own tests. The state is `duo.json` in the data
+//! off, for baselines and tests.** The rule lives here, with its tests, because the tray needs
+//! it while the pet page may be hidden. The state is `duo.json` in the data
 //! folder (not `pet.json`: a Stable build rewrites that file and drops fields it does not know).
 //!
-//! Step 2: Paws is a second window (`/paws`) that exists only while it is out and slides in and out through its entrance. It is click-through
-//! (the hit test of a second window is step 3). Peak goes in and out with the existing show and hide (no walk yet).
+//! Paws has no window (ADR-0164 point 2): its presence is a state, membership of the chat. Peak goes in and out through a door at the edge of the screen.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,18 +11,14 @@ use std::{
     sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu";
-const PAWS_LABEL: &str = "paws";
 /// Logical size of a pet window (the real window of Peak is 140 by 140, see WIN_W in lib.rs).
 const PET: f64 = 140.0;
 /// The drawn pet inside its window, as in lib.rs (PET_LEFT, PET_TOP, PET_SIZE): the window is 140 and the pet 120 at offset 10.
 const INSET: f64 = 10.0;
 const BODY: f64 = 120.0;
-/// Logical size of the shared object window.
-const BALL: f64 = 48.0;
-const SLIDE: Duration = Duration::from_millis(900);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Id { Peak, Paws }
@@ -148,9 +143,6 @@ pub struct Duo { state: Mutex<DuoState>, path: PathBuf, busy: AtomicBool }
 
 pub fn enabled() -> bool { duo_on(std::env::var("STREAKBOOM_DUO").ok().as_deref()) }
 pub fn duo_on(var: Option<&str>) -> bool { var != Some("0") }
-/// Whether this is the test build, noted once at the start of the setup for the questions asked without a handle to the app. Not noted reads as "no".
-static TEST_BUILD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-pub fn note_build(app: &AppHandle) { let _ = TEST_BUILD.set(test_build(app)); }
 
 /// The identifier of the test build (`tauri.duospike.conf.json`). The developer channels of the duo are honoured there and nowhere else: the command file with
 /// its result and dump files, the log, the canned replies and the no-brain switch. Decided from the app's own identifier, never from the environment, so no
@@ -162,21 +154,11 @@ pub fn test_build(app: &AppHandle) -> bool { is_test_build(&app.config().identif
 #[tauri::command]
 pub fn duo_test_build(app: AppHandle) -> bool { test_build(&app) }
 
-/// Issue 15's round portrait beside the chat: a reference kept for the test build only (`STREAKBOOM_PAWS_PORTRAIT=1`); no release reaches it.
-pub fn portrait() -> bool { portrait_on(enabled(), *TEST_BUILD.get().unwrap_or(&false), std::env::var("STREAKBOOM_PAWS_PORTRAIT").ok().as_deref()) }
-pub fn portrait_on(duo: bool, test_build: bool, var: Option<&str>) -> bool { duo && test_build && var == Some("1") }
+/// Paws joins the chat as a member (issue 17, ADR-0165, ADR-0205), with no window at all; Peak stays the only pet on the desktop. True whenever the duo is on.
+pub fn chat_member() -> bool { enabled() }
+/// How Paws appears: "chat", or "walk" with the duo switched off (the pages then ignore it). The pages ask it once; until the answer they hold "walk" too.
 #[tauri::command]
-pub fn duo_portrait() -> bool { portrait() }
-
-/// Paws joins the chat as a member (issue 17, ADR-0165, ADR-0205), with no window at all; Peak stays the only pet on the desktop. The only way Paws appears
-/// outside the test build's portrait: the walking Paws of the prototype is not reached while the duo is on.
-pub fn chat_member() -> bool { enabled() && !portrait() }
-/// A visit: Paws belongs to one opening of the chat (the portrait and the chat member both).
-pub fn visit_mode() -> bool { portrait() || chat_member() }
-/// How Paws appears: "chat", "portrait" (test build), or "walk" with the duo switched off (the pages then ignore it). The pages ask it once.
-#[tauri::command]
-pub fn duo_paws_mode() -> String { (if chat_member() { "chat" } else if portrait() { "portrait" } else { "walk" }).into() }
-const PORTRAIT: f64 = 104.0; // logical px: the round frame beside the chat
+pub fn duo_paws_mode() -> String { (if chat_member() { "chat" } else { "walk" }).into() }
 
 fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
 
@@ -239,13 +221,13 @@ pub fn init(app: &AppHandle) {
     let (peak_out, paws_out) = (state.pets.peak.out, state.pets.paws.out);
     app.manage(Duo { state: Mutex::new(state), path, busy: AtomicBool::new(false) });
     if !peak_out { if let Some(w) = app.get_webview_window("main") { crate::platform::hide_window(&w); } } // the system call: the library's hide made a later hover hide Peak again
-    if paws_out && visit_mode() {
-        // the portrait belongs to an invitation: a restart in the middle of a visit is Peak alone until a fresh one (r1, AC7)
+    if paws_out {
+        // Paws belongs to an invitation: a restart in the middle of a visit is Peak alone until a fresh one (r1, AC7)
         let d = app.state::<Duo>();
         let mut s = d.state.lock().unwrap();
         s.pets.paws.out = false;
         save(&d, &s);
-    } else if paws_out { paws_in_thread(app.clone(), true); }
+    }
     crate::duo_keys::init(app);
     let _ = APP.set(app.clone());
     presence_changed(); // at start
@@ -265,8 +247,8 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
             match line {
                 "call" => call_other(&app),
-                "scene" => scene_start(&app, ""),
-                l if l.starts_with("scene:") => scene_start(&app, &l[6..]),
+                // the wordless scenes are gone (T6); the word is still read, so that `duo-fadeend.ps1` (plan "old") can send it and see that nothing happens
+                l if l == "scene" || l.starts_with("scene:") => log(&app, "scene: removed (T6), nothing done"),
                 "tray" => tray(&app),
                 l if l.starts_with("openbox:") => duo_open_box(app.clone(), l[8..].to_string()), // a double click on a pet, without the mouse
                 "opensettings" => crate::open_settings_window(&app, None),
@@ -329,6 +311,7 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
 
 fn dump(app: &AppHandle, dir: &PathBuf) {
     let mut o = String::new();
+    // "paws none" and "ball none" are always true since T6 (no code makes these windows); the lines stay because `duo-fadeend.ps1` reads them
     for l in ["main", "paws", "ball", "bubble", "chatbox"] {
         match app.get_webview_window(l) {
             Some(w) => {
@@ -367,134 +350,17 @@ pub fn duo_enabled() -> bool { enabled() }
 pub fn duo_fake(app: AppHandle) -> bool { fake_on(enabled(), std::env::var("STREAKBOOM_DUO_FAKE").ok().as_deref(), &app.config().identifier) }
 pub fn fake_on(duo: bool, var: Option<&str>, identifier: &str) -> bool { duo && var == Some("1") && is_test_build(identifier) }
 
-fn label_of(pet: &str) -> &'static str { if pet == "paws" { PAWS_LABEL } else { "main" } }
+/// Whether a pet has a body on the desktop for a bubble to stand beside. Paws has none (ADR-0164 point 2): its words are the chat box's.
+fn has_body(pet: &str) -> bool { pet != "paws" }
 
-/// The talk (ADR-0141): the listener turns its head toward the speaker (the side it stands on), before the line appears.
+/// The page asks for the bubble beside the pet that speaks. False for a pet with no body: the page then shows no bubble (#18, point 2: Paws's words were
+/// once anchored above Peak).
 #[tauri::command]
-pub fn duo_face(app: AppHandle, listener: String, speaker: String) {
-    let (Some(l), Some(s)) = (app.get_webview_window(label_of(&listener)), app.get_webview_window(label_of(&speaker))) else { return };
-    let (Ok(lp), Ok(sp)) = (l.outer_position(), s.outer_position()) else { return };
-    let dir = if sp.x >= lp.x { 1 } else { -1 };
-    let _ = app.emit_to(label_of(&listener), "duo-face", serde_json::json!({ "dir": dir }));
-}
-
-/// A nod (a pass, or a gesture instead of words) of the pet.
-#[tauri::command]
-pub fn duo_nod(app: AppHandle, pet: String) { let _ = app.emit_to(label_of(&pet), "duo-nod", ()); }
-
-#[tauri::command]
-pub fn duo_paws_out(app: AppHandle) -> bool { app.get_webview_window(PAWS_LABEL).is_some() }
-
-/// The bubble belongs to the pet that answers (ADR-0139/0140): it stands next to `pet` ("peak" or "paws") for `ms` milliseconds, then goes
-/// back to Peak. The bubble window is the same one; only the window it is placed against changes.
-#[tauri::command]
-pub fn duo_bubble_to(app: AppHandle, pet: String, ms: u64) -> bool {
-    // a pet with no body on the screen has no bubble: Paws's words were anchored above Peak when its window did not exist (#18, point 2)
-    if pet == "paws" && app.get_webview_window(PAWS_LABEL).is_none() { log(&app, "bubble paws refused: no window"); return false; }
-    let state = app.state::<crate::AppState>();
-    let label = if pet == "paws" { PAWS_LABEL } else { "main" };
-    log(&app, &format!("bubble {pet} anchor={label}"));
-    *state.bubble_anchor.lock().unwrap() = label.to_string();
-    crate::place_bubble(&app); // a bubble already on the screen moves to the pet it now belongs to
-    let stamp = BUBBLE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    if label == PAWS_LABEL {
-        let app2 = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(ms));
-            if BUBBLE_GEN.load(Ordering::SeqCst) == stamp { *app2.state::<crate::AppState>().bubble_anchor.lock().unwrap() = "main".to_string(); } // a later call keeps its own anchor
-        });
-    }
+pub fn duo_bubble_to(app: AppHandle, pet: String) -> bool {
+    if !has_body(&pet) { log(&app, "bubble paws refused: no window"); return false; }
+    log(&app, &format!("bubble {pet} anchor=main"));
+    crate::place_bubble(&app); // a bubble already on the screen moves to the pet
     true
-}
-
-static BUBBLE_GEN: AtomicU64 = AtomicU64::new(0);
-
-/// A touch on Paws (its window is click-through except over the pet, see `spawn_paws_hit_test`): a scene ends, the talk is cancelled (the page of Peak does it).
-#[tauri::command]
-pub fn duo_touch(app: AppHandle, pet: String) {
-    scene_cleanup(&app);
-    let _ = app.emit_to("main", "duo-touch", pet);
-}
-
-
-static PAWS_DRAGGING: AtomicBool = AtomicBool::new(false);
-
-/// The page of Paws is dragging it (DU-11): the window keeps the pointer even when the pet lags behind it.
-#[tauri::command]
-pub fn duo_paws_drag(on: bool) { PAWS_DRAGGING.store(on, Ordering::SeqCst); }
-
-/// Where the window of Paws is (physical px, top-left).
-#[tauri::command]
-pub fn duo_paws_pos(app: AppHandle) -> Option<(i32, i32)> {
-    let p = app.get_webview_window(PAWS_LABEL)?.outer_position().ok()?;
-    Some((p.x, p.y))
-}
-
-/// The top of the window of Paws when it stands on the floor of the work area under (x, y): where it falls to when it is let go.
-#[tauri::command]
-pub fn duo_paws_floor(app: AppHandle, x: i32, y: i32) -> i32 {
-    let (body, inset) = ((BODY * scale(&app)).round() as i32, (INSET * scale(&app)).round() as i32);
-    let size = body + 2 * inset;
-    let mons = monitors(&app);
-    let (cx, cy) = (x + size / 2, y + size / 2);
-    match mons.iter().find(|m| cx >= m.x && cx < m.x + m.w && cy >= m.y && cy < m.y + m.h).or(mons.first()) {
-        Some(m) => m.y + m.h - body - inset,
-        None => y,
-    }
-}
-
-/// The hit test of the Paws window: the window takes the pointer only while it is over the pet, as Peak's does, and lets it through elsewhere.
-/// It also tells the page (every 120 ms, when it changed) where the pointer is when it is near but not on the pet, and where Peak is when Peak is close,
-/// so that Paws looks at them (DU-11): the window lets the pointer through there, so the page cannot hear it.
-fn spawn_paws_hit_test(app: AppHandle) {
-    std::thread::spawn(move || {
-        let mut ignoring: Option<bool> = None;
-        let mut grab: Option<(f64, f64)> = None;
-        let mut last_x = i32::MIN / 2;
-        let mut tick = 0u32;
-        let mut last: (Option<(f64, f64)>, Option<f64>) = (None, None);
-        loop {
-            std::thread::sleep(Duration::from_millis(30));
-            let Some(win) = app.get_webview_window(PAWS_LABEL) else { return }; // the window exists only while Paws is out
-            let (Ok(cur), Ok(pos), Ok(scale)) = (win.cursor_position(), win.outer_position(), win.scale_factor()) else { continue };
-            let (lx, ly) = ((cur.x - pos.x as f64) / scale, (cur.y - pos.y as f64) / scale);
-            // the art: 100 px wide, bottom-aligned in the 140 px window (10 px padding)
-            let inside = lx >= 20.0 && lx <= 120.0 && ly >= 30.0 && ly <= 130.0;
-            let keep = inside || PAWS_DRAGGING.load(Ordering::SeqCst);
-            if ignoring != Some(!keep) { let _ = win.set_ignore_cursor_events(!keep); ignoring = Some(!keep); }
-            // carried: the window follows the pointer while the button is down (the page does not get the pointer once the window moves under it: seen with the
-            // real mouse, one move and then nothing), and when the button is up it tells the page where it was let go
-            if PAWS_DRAGGING.load(Ordering::SeqCst) {
-                let down = crate::platform::primary_button_raw() < 0;
-                if down {
-                    let (gx, gy) = *grab.get_or_insert((cur.x - pos.x as f64, cur.y - pos.y as f64));
-                    let (nx, ny) = ((cur.x - gx).round() as i32, (cur.y - gy).round() as i32);
-                    let _ = win.set_position(PhysicalPosition::new(nx, ny));
-                    if (nx - last_x).abs() > 2 { let _ = app.emit_to(PAWS_LABEL, "duo-paws-dir", if nx > last_x { 1 } else { -1 }); last_x = nx; }
-                } else {
-                    PAWS_DRAGGING.store(false, Ordering::SeqCst);
-                    grab = None;
-                    let p = win.outer_position().map(|p| (p.x, p.y)).unwrap_or((pos.x, pos.y));
-                    let _ = app.emit_to(PAWS_LABEL, "duo-paws-dropped", serde_json::json!({ "x": p.0, "y": p.1 }));
-                }
-            } else { grab = None; }
-            tick += 1;
-            if tick % 4 != 0 { continue; }
-            // the pointer, relative to the middle of the pet (70, 80 in the window), when it is near and not on the pet
-            let pointer = { let (dx, dy) = (lx - 70.0, ly - 80.0); if !inside && dx.abs() < 280.0 && dy.abs() < 220.0 { Some((dx.round(), dy.round())) } else { None } };
-            let peak = app.get_webview_window("main").filter(|m| m.is_visible().unwrap_or(false)).and_then(|m| m.outer_position().ok()).and_then(|p| {
-                let (dx, dy) = ((p.x - pos.x) as f64 / scale, (p.y - pos.y) as f64 / scale);
-                if dx.abs() < 260.0 && dy.abs() < 120.0 { Some(dx.round()) } else { None }
-            });
-            let changed = pointer.is_some() != last.0.is_some() || peak.is_some() != last.1.is_some()
-                || matches!((pointer, last.0), (Some(a), Some(b)) if (a.0 - b.0).abs() > 10.0 || (a.1 - b.1).abs() > 10.0)
-                || matches!((peak, last.1), (Some(a), Some(b)) if (a - b).abs() > 10.0);
-            if changed {
-                last = (pointer, peak);
-                let _ = app.emit_to(PAWS_LABEL, "duo-look", serde_json::json!({ "pointer": pointer, "peak": peak }));
-            }
-        }
-    });
 }
 
 /// The chat command (step 4), said to the pet on the screen (Peak's chat): `act` "out" has Peak call `target` out, "in" sends `target` in.
@@ -560,14 +426,6 @@ fn apply(app: &AppHandle, send_in: Vec<Id>, bring_out: Vec<Id>) {
                 }
             }
             Id::Paws => {
-                // it comes out again where it goes in now (ADR-0139)
-                if let Some(w) = app.get_webview_window(PAWS_LABEL) {
-                    if let Ok(p) = w.outer_position() {
-                        let e = nearest_entrance(p.x, p.y, (PET * scale(app)) as i32, &monitors(app));
-                        let mut s = d.state.lock().unwrap();
-                        if let Some(e) = e { s.pets.paws.entrance = Some(e); save(&d, &s); }
-                    }
-                }
                 paws_work = true;
             }
         }
@@ -584,7 +442,7 @@ fn apply(app: &AppHandle, send_in: Vec<Id>, bring_out: Vec<Id>) {
         let app2 = app.clone();
         std::thread::spawn(move || {
             if peak_in { peak_go_in(&app2); } else if peak_work { peak_come_out(&app2); }
-            if paws_work { if out { paws_come_out(&app2, false) } else { paws_go_in(&app2) } }
+            if paws_work { if out { paws_come_out(&app2) } else { paws_go_in(&app2) } }
             app2.state::<Duo>().busy.store(false, Ordering::SeqCst);
             let _ = app2.emit_to(BOX_LABEL, "chatbox-members", ());
         });
@@ -720,135 +578,38 @@ pub fn duo_busy(app: AppHandle) -> bool {
 fn sync_windows(app: &AppHandle) {
     let Some(d) = app.try_state::<Duo>() else { return };
     let look = || {
-        let (peak_out, paws_out) = { let s = d.state.lock().unwrap(); (s.pets.peak.out, s.pets.paws.out) };
+        let peak_out = d.state.lock().unwrap().pets.peak.out;
         let peak_vis = app.get_webview_window("main").map(|w| w.is_visible().unwrap_or(false));
-        let paws_win = if chat_member() { paws_out } else { app.get_webview_window(PAWS_LABEL).is_some() }; // a chat member has no window
-        (peak_out, paws_out, peak_vis, paws_win)
+        (peak_out, peak_vis)
     };
-    let off = |t: (bool, bool, Option<bool>, bool)| t.2.is_some_and(|v| v != t.0) || t.3 != t.1;
+    let off = |t: (bool, Option<bool>)| t.1.is_some_and(|v| v != t.0);
     if d.busy.load(Ordering::SeqCst) || !off(look()) { return; }
     std::thread::sleep(Duration::from_millis(900)); // a change in progress (a window being made, a state just written) settles first: only a disagreement seen twice is put right
     if d.busy.load(Ordering::SeqCst) { return; }
-    let (peak_out, paws_out, peak_vis, paws_window) = look();
+    let (peak_out, peak_vis) = look();
     if let Some(v) = peak_vis {
         if v != peak_out {
             log(app, &format!("sync_fix peak state_out={peak_out}"));
             crate::set_peak_visible(app, peak_out);
         }
     }
-    if paws_window != paws_out {
-        if d.busy.swap(true, Ordering::SeqCst) { return; }
-        log(app, &format!("sync_fix paws state_out={paws_out}"));
-        if paws_out { paws_come_out(app, true); } else if let Some(w) = app.get_webview_window(PAWS_LABEL) { let _ = w.destroy(); }
-        d.busy.store(false, Ordering::SeqCst);
-    }
 }
 
-fn paws_in_thread(app: AppHandle, quiet: bool) {
-    std::thread::spawn(move || { paws_come_out(&app, quiet); app.state::<Duo>().busy.store(false, Ordering::SeqCst); });
+/// Paws joins the chat: no window, the saved state is the membership (#17).
+fn paws_come_out(app: &AppHandle) {
+    log(app, "paws joined the chat");
+    let _ = app.emit_to(BOX_LABEL, "chatbox-members", ());
 }
 
-fn slide(win: &tauri::WebviewWindow, from: (i32, i32), to: (i32, i32)) {
-    let t0 = Instant::now();
-    loop {
-        let t = (t0.elapsed().as_secs_f64() / SLIDE.as_secs_f64()).min(1.0);
-        let k = 1.0 - (1.0 - t).powi(3); // ease out
-        let x = from.0 as f64 + (to.0 - from.0) as f64 * k;
-        let y = from.1 as f64 + (to.1 - from.1) as f64 * k;
-        let _ = win.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
-        if t >= 1.0 { break; }
-        std::thread::sleep(Duration::from_millis(16));
-    }
-}
-
-/// Paws comes out through its entrance. `quiet`: at the start of the program it is simply there, no walk.
-fn paws_come_out(app: &AppHandle, quiet: bool) {
-    if portrait() { portrait_open(app); return; }
-    if chat_member() { log(app, "paws joined the chat"); let _ = app.emit_to(BOX_LABEL, "chatbox-members", ()); return; } // no window: the saved state is the membership (#17)
-    let Some(d) = app.try_state::<Duo>() else { return };
-    let entrance = d.state.lock().unwrap().pets.paws.entrance.clone();
-    let mons = monitors(app);
-    let Some((e, m)) = resolve_entrance(&entrance, &mons) else { return };
-    let (body, inset) = ((BODY * scale(app)).round() as i32, (INSET * scale(app)).round() as i32);
-    let size = body + 2 * inset;
-    let (at, outside) = entrance_pos(&e, &m, body, inset);
-    let from = if quiet { at } else { outside };
-    let facing = match e.edge { Edge::Left => "right", Edge::Right => "left", Edge::Top => "down", Edge::Bottom => "up" };
-    let url = format!("paws?from={facing}");
-    let built = WebviewWindowBuilder::new(app, PAWS_LABEL, WebviewUrl::App(url.into()))
-        .title("Streakboom Paws")
-        .inner_size(PET, PET)
-        .decorations(false).transparent(true).always_on_top(true).skip_taskbar(true).resizable(false).shadow(false).focused(false) // a pet coming out must not take the keyboard from the chat box (or from the program the person is in)
-        .additional_browser_args(BROWSER_ARGS)
-        .build();
-    let Ok(win) = built else { return };
-    let _ = win.set_size(PhysicalSize::new(size as u32, size as u32));
-    let _ = win.set_position(PhysicalPosition::new(from.0, from.1));
-    let _ = win.set_ignore_cursor_events(true); // opened by the hit test thread only over the pet
-    spawn_paws_hit_test(app.clone());
-    if !quiet { slide(&win, from, at); }
-    let mut s = d.state.lock().unwrap();
-    s.pets.paws.entrance = Some(e);
-    save(&d, &s);
-}
-
-/// Paws goes in through its entrance and the window is closed: it exists only while Paws is out.
+/// Paws leaves the chat.
 fn paws_go_in(app: &AppHandle) {
-    if chat_member() { log(app, "paws left the chat"); let _ = app.emit_to(BOX_LABEL, "chatbox-members", ()); return; }
-    let Some(win) = app.get_webview_window(PAWS_LABEL) else { return };
-    if portrait() {
-        // the frame fades out (its page), then the window is closed
-        let _ = app.emit_to(PAWS_LABEL, "portrait-leave", ());
-        std::thread::sleep(Duration::from_millis(330));
-        let _ = win.destroy();
-        return;
-    }
-    let Some(d) = app.try_state::<Duo>() else { return };
-    let entrance = d.state.lock().unwrap().pets.paws.entrance.clone();
-    if let Some((e, m)) = resolve_entrance(&entrance, &monitors(app)) {
-        let (body, inset) = ((BODY * scale(app)).round() as i32, (INSET * scale(app)).round() as i32);
-        let (at, outside) = entrance_pos(&e, &m, body, inset);
-        if let Ok(p) = win.outer_position() { slide(&win, (p.x, p.y), outside); } else { slide(&win, at, outside); }
-    }
-    let _ = win.destroy();
+    log(app, "paws left the chat");
+    let _ = app.emit_to(BOX_LABEL, "chatbox-members", ());
 }
 
-/// Where the portrait stands (ADR-0161): left of the box, level with its top, like the picture of someone taking part; never lower than the height of Peak above
-/// the floor, so that a short box does not put it in Peak's lane (Peak steps aside to the left of the box). It follows the box when the box grows or shrinks.
-fn portrait_place(app: &AppHandle) -> (i32, i32) {
-    let s = scale(app);
-    let size = (PORTRAIT * s).round() as i32;
-    let (bx, by) = box_position(app);
-    let x = bx - size - (12.0 * s).round() as i32; // the window is wider than the frame, which sits in its middle
-    let floor = monitors(app).first().map(|m| m.y + m.h).unwrap_or(by + size);
-    let lane_top = floor - (PET * s).round() as i32; // the top of Peak's window when it stands on the floor
-    let y = (by + (10.0 * s).round() as i32).min(lane_top - size);
-    (x, y)
-}
-
-/// The round portrait (issue 15): the window of Paws (the same label, so the talk, the bubble and the saved presence work as before), small, beside the chat
-/// box on its left and level with its bottom, letting the mouse through and never taking the keyboard. No hit test, no walk, no scene.
-fn portrait_open(app: &AppHandle) {
-    if app.get_webview_window(PAWS_LABEL).is_some() { return; } // a repeated mention reuses the portrait that is showing
-    let (x, y) = portrait_place(app);
-    let built = WebviewWindowBuilder::new(app, PAWS_LABEL, WebviewUrl::App("pawsportrait".into()))
-        .title("Streakboom Paws")
-        .inner_size(PORTRAIT, PORTRAIT)
-        .decorations(false).transparent(true).always_on_top(true).skip_taskbar(true).resizable(false).shadow(false).focused(false)
-        .additional_browser_args(BROWSER_ARGS)
-        .build();
-    let Ok(win) = built else { return };
-    // the system keeps a window at least about 133 logical px wide: the frame is drawn square in the middle (vmin) and the rest is transparent and lets the mouse
-    // through. Resizing it here took the keyboard (found in the check: Esc went to the portrait).
-    let _ = win.set_position(PhysicalPosition::new(x, y));
-    let _ = win.set_ignore_cursor_events(true);
-    log(app, "portrait open");
-}
-
-/// The chat went away (the person hid it, or it faded): the visit is over. Paws is sent in and its frame fades with the box (r1, AC7), so the next ordinary
-/// message is Peak's alone. Nothing without the portrait flag.
-fn portrait_dismiss(app: &AppHandle) -> bool {
-    if !visit_mode() { return false; }
+/// The chat went away (the person hid it, or it faded): the visit is over and Paws is no longer a member (r1, AC7), so the next ordinary message is Peak's
+/// alone. False when Paws was not in.
+fn end_visit(app: &AppHandle) -> bool {
     let Some(d) = app.try_state::<Duo>() else { return false };
     let tucked = { let mut s = d.state.lock().unwrap(); let ok = s.tuck(Id::Paws, now_ms(), None); if ok { save(&d, &s); } ok };
     if !tucked { return false; }
@@ -866,83 +627,15 @@ fn portrait_dismiss(app: &AppHandle) -> bool {
     true
 }
 
-// ------------------------------------------------------------------ scenes (step 3)
-// The scene engine is `app/src/lib/scene.ts`; it runs in the page of Paws (a scene needs both pets out, and that page exists exactly then).
-// Rust only moves windows, shows the shared ball, and tells Peak's page to hold its own wandering and show a pose.
+// ------------------------------------------------------------------ Peak's held pose
+// Rust makes Peak's page hold a pose while it walks through its door (`peak_walk`) or while a test asks for one (`peakpose:`), with `duo-scene-pose`.
 
-static BALL_LOCK: Mutex<()> = Mutex::new(());
-
-#[derive(Serialize)]
-pub struct Stage { pub peak: (i32, i32), pub paws: (i32, i32), pub size: i32, pub inset: i32, pub body: i32, pub scale: f64 }
-
-/// Where the two pet windows are (physical px, top-left) and how big a pet window is; None unless both are out.
-#[tauri::command]
-pub fn duo_stage(app: AppHandle) -> Option<Stage> {
-    let main = app.get_webview_window("main")?;
-    let paws = app.get_webview_window(PAWS_LABEL)?;
-    if !main.is_visible().unwrap_or(false) { return None; }
-    let (a, b) = (main.outer_position().ok()?, paws.outer_position().ok()?);
-    let scale = scale(&app);
-    Some(Stage { peak: (a.x, a.y), paws: (b.x, b.y), size: (PET * scale).round() as i32, inset: (INSET * scale).round() as i32, body: (BODY * scale).round() as i32, scale })
-}
-
-/// Move one of the windows of a scene: "main" (Peak), "paws" or "ball".
-#[tauri::command]
-pub fn duo_pos(app: AppHandle, label: String, x: i32, y: i32) {
-    let l = if label == "peak" { "main" } else { label.as_str() };
-    if !matches!(l, "main" | "paws" | "ball") { return; }
-    if let Some(w) = app.get_webview_window(l) { let _ = w.set_position(PhysicalPosition::new(x, y)); }
-}
-
-/// Show the shared object (a window of its own, click-through) or take it away. `kind` is "ball" or "cushion".
-#[tauri::command]
-pub async fn duo_ball(app: AppHandle, show: bool, kind: String, x: i32, y: i32) -> Result<(), String> {
-    // one call at a time: the page asks every frame, and two calls that both find no window would build two (seen as several balls)
-    let _one = BALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if !show {
-        if let Some(w) = app.get_webview_window("ball") { let _ = w.destroy(); }
-        return Ok(());
-    }
-    let kind = if kind == "cushion" { "cushion" } else { "ball" };
-    if let Some(w) = app.get_webview_window("ball") {
-        let _ = w.set_position(PhysicalPosition::new(x, y));
-        let _ = app.emit_to("ball", "ball-kind", kind);
-        return Ok(());
-    }
-    let url = format!("ball?kind={kind}");
-    let w = WebviewWindowBuilder::new(&app, "ball", WebviewUrl::App(url.into()))
-        .title("Streakboom ball").inner_size(BALL, BALL)
-        .decorations(false).transparent(true).always_on_top(true).skip_taskbar(true).resizable(false).shadow(false).focused(false)
-        .additional_browser_args(BROWSER_ARGS).build().map_err(|e| e.to_string())?;
-    let _ = w.set_position(PhysicalPosition::new(x, y));
-    let _ = w.set_ignore_cursor_events(true);
-    Ok(())
-}
-
-/// Peak's page holds its own wandering while a scene runs and shows the pose given; `hold: false` gives the control back.
-#[tauri::command]
-pub fn duo_peak_pose(app: AppHandle, pose: String, dir: i32, hold: bool) {
-    let _ = app.emit_to("main", "duo-scene-pose", serde_json::json!({ "pose": pose, "dir": dir, "hold": hold }));
-}
-
-/// Start a scene (a prototype menu item for now; the automatic start needs the attention mode of Peak's page). Needs both pets out.
-pub fn scene_start(app: &AppHandle, id: &str) {
-    if visit_mode() { return; } // no full-body scenes with the portrait or the chat member (non-goals of #15 and #17)
-    if let Some(d) = app.try_state::<Duo>() {
-        let s = d.state.lock().unwrap();
-        if s.out().len() != 2 || d.busy.load(Ordering::SeqCst) { return; }
-    } else { return; }
-    let _ = app.emit_to(PAWS_LABEL, "scene-start", id.to_string());
-}
-
-/// A touch, or a pet going in: the scene ends at once, the object goes, Peak gets its own behaviour back.
+/// A touch, or a pet going in or out: a held pose ends and Peak gets its own behaviour back.
 pub fn scene_cleanup(app: &AppHandle) {
-    let _ = app.emit_to(PAWS_LABEL, "scene-cancel", ());
-    { let _one = BALL_LOCK.lock().unwrap_or_else(|e| e.into_inner()); if let Some(w) = app.get_webview_window("ball") { let _ = w.destroy(); } }
     let _ = app.emit_to("main", "duo-scene-pose", serde_json::json!({ "pose": "idle", "dir": 1, "hold": false }));
 }
 
-/// A line for `duo-log.txt` in the data folder (why a scene did not start, when it ended): the prototype's own trace, read by the test script.
+/// A line for `duo-log.txt` in the data folder (what was decided and why): the prototype's own trace, read by the test script.
 #[tauri::command]
 pub fn duo_log(app: AppHandle, line: String) { log(&app, &line); }
 
@@ -1081,7 +774,7 @@ mod tests {
         assert_eq!(DuoState::parse("{}").out(), vec![Id::Peak]);
     }
     #[test]
-    fn the_file_round_trips_and_matches_the_shape_of_duo_ts() {
+    fn the_file_round_trips() {
         let mut s = both();
         s.pets.paws.entrance = Some(Entrance { monitor: Some("m2".into()), edge: Edge::Left, along: 0.25 });
         s.pets.peak.tucked_at = 5;
@@ -1133,6 +826,18 @@ mod tests {
         let mut none = DuoState::default(); none.pets.peak.out = false;
         assert!(!none.call(Id::Peak, Id::Paws), "a pet that is not out cannot call");
     }
+    /// #18 point 2, and T6: Paws's line never gets a bubble, whatever window exists; Peak's does.
+    #[test]
+    fn a_bubble_is_refused_for_paws_and_given_to_peak() {
+        assert!(!has_body("paws"));
+        assert!(has_body("peak"));
+        let src = include_str!("duo.rs").replace("\r\n", "\n");
+        let body = &src[src.find("pub fn duo_bubble_to(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let refusal = body.find("if !has_body(&pet) {").unwrap();
+        assert!(body[refusal..].lines().next().unwrap().contains("return false;"));
+        assert!(refusal < body.find("place_bubble").unwrap(), "refused before anything is placed");
+    }
     /// ADR-0200: a close ends the box session and the talk, also when Paws had left before; the press routing reads the session, not Paws alone.
     #[test]
     fn the_box_session_outlives_paws_and_ends_with_the_close() {
@@ -1161,13 +866,13 @@ mod tests {
     #[test]
     fn a_visit_is_ended_only_by_a_close_a_completed_fade_or_a_lost_box() {
         let src = include_str!("duo.rs").replace("\r\n", "\n");
-        let callers = src.matches(concat!("portrait_dismiss(", "app)")).count() + src.matches(concat!("portrait_dismiss(", "&app)")).count();
+        let callers = src.matches(concat!("end_visit(", "app)")).count() + src.matches(concat!("end_visit(", "&app)")).count();
         assert_eq!(callers, 1, "one place: the end of the box session");
         for f in ["fn hide_box_soft(", "pub fn chatbox_end(", "fn box_lost("] {
             let body = &src[src.find(f).unwrap()..];
             assert!(body[..body.find("\n}\n").unwrap()].contains("end_box_session("), "{f}");
         }
-        assert!(!include_str!("lib.rs").contains("portrait_dismiss"));
+        assert!(!include_str!("lib.rs").contains("end_visit"));
     }
 
     #[test]
@@ -1179,6 +884,26 @@ mod tests {
         assert_eq!((r.monitor.as_deref(), m.id.as_str()), (Some("m1"), "m1"));
         assert!(resolve_entrance(&None, &[]).is_none());
         assert_eq!(resolve_entrance(&None, &[m1()]).unwrap().0.edge, Edge::Bottom);
+    }
+    #[test]
+    fn a_pet_at_any_entrance_stands_inside_the_monitor() {
+        for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+            for along in [0.0, 0.5, 1.0] {
+                let m = m1();
+                let ((x, y), _) = entrance_pos(&Entrance { monitor: None, edge, along }, &m, 120, 10);
+                let (bx, by) = (x + 10, y + 10); // the drawn pet inside its window
+                assert!(bx >= m.x && by >= m.y && bx + 120 <= m.x + m.w && by + 120 <= m.y + m.h, "{edge:?} {along}: {bx},{by}");
+            }
+        }
+    }
+    /// ADR-0090: a file an older build wrote, with everything it may hold about Paws, is read and written again with every field.
+    #[test]
+    fn a_file_of_an_older_build_keeps_every_field() {
+        let raw = r#"{"v":1,"pets":{"peak":{"out":true,"tuckedAt":7,"entrance":{"monitor":"m1","edge":"bottom","along":0.5}},"paws":{"out":true,"tuckedAt":9,"entrance":{"monitor":"m2","edge":"left","along":0.25}}}}"#;
+        let s = DuoState::parse(raw);
+        assert_eq!(s.pets.paws.entrance.as_ref().map(|e| (e.monitor.as_deref(), e.edge)), Some((Some("m2"), Edge::Left)));
+        let again: serde_json::Value = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(again, serde_json::from_str::<serde_json::Value>(raw).unwrap());
     }
     #[test]
     fn the_nearest_edge_is_learned_from_where_a_window_stands() {
@@ -1232,7 +957,7 @@ fn box_session(app: &AppHandle, open: bool) -> bool {
 /// The person closed the box: the session ends and Paws, if still in, goes with it. The talk's end is told to the page once.
 fn end_box_session(app: &AppHandle) {
     let was = box_session(app, false);
-    let tucked = portrait_dismiss(app);
+    let tucked = end_visit(app);
     if was && !tucked && chat_member() {
         log(app, "visit ended with the chat: the box session ended after Paws had left");
         let _ = app.emit_to("main", "duo-visit-ended", ());
@@ -1318,7 +1043,7 @@ fn box_replace(app: &AppHandle, win: &tauri::WebviewWindow) {
     }
 }
 
-/// T3b2 (row 30a): the box window is gone or its page was loaded again: the native side of an entry ends, and the visit ends once (`portrait_dismiss` does
+/// T3b2 (row 30a): the box window is gone or its page was loaded again: the native side of an entry ends, and the visit ends once (`end_visit` does
 /// nothing when Paws is already out). Nothing is focused.
 fn box_lost(app: &AppHandle) {
     if chat_member() { reset_box_composition(); }
@@ -1810,7 +1535,6 @@ pub fn chatbox_fit(app: AppHandle, h: f64, w: u64) {
         let (x, y) = box_position(&app);
         let _ = win.set_position(PhysicalPosition::new(x, y));
     }
-    if portrait() { if let Some(pw) = app.get_webview_window(PAWS_LABEL) { let (x, y) = portrait_place(&app); let _ = pw.set_position(PhysicalPosition::new(x, y)); } } // the portrait follows the top of the box
 }
 
 /// The stamp of the last report taken from the box's page.
