@@ -264,9 +264,15 @@ if (-not $Only -or $Only -eq "identity") {
   if (-not (Refuses "spike.exe" $spikeData "not the approved one" $rcSha)) { $bad += "a SHA-256 other than the approved one was accepted" }
   if (-not (Refuses "spike.exe" $spikeData "no approved SHA-256" "")) { $bad += "a run without an approved SHA-256 was accepted" }
   $g = Join-Path $here "duo-guard.ps1"
-  try { . $g (Join-Path $dir "spike.exe") } catch { $bad += "duo-guard refused the duospike build with its record: $($_.Exception.Message)" }
+  $savedPin = $env:SBTEST_APPROVED_SHA256; $env:SBTEST_APPROVED_SHA256 = ""
+  try { . $g (Join-Path $dir "spike.exe"); $bad += "duo-guard accepted a build without an approved SHA-256" } catch { if ($_.Exception.Message -notmatch "no approved SHA-256") { $bad += "duo-guard without a pin refused for another reason: $($_.Exception.Message)" } }
+  $env:SBTEST_APPROVED_SHA256 = $rcSha
+  try { . $g (Join-Path $dir "spike.exe"); $bad += "duo-guard accepted a build whose SHA-256 is not the approved one" } catch { }
+  $env:SBTEST_APPROVED_SHA256 = $spikeSha
+  try { . $g (Join-Path $dir "spike.exe") } catch { $bad += "duo-guard refused the duospike build with its record and pin: $($_.Exception.Message)" }
   try { . $g (Join-Path $dir "rc.exe"); $bad += "duo-guard accepted a releasecheck build" } catch { if ($_.Exception.Message -notmatch "not shown to be the duospike") { $bad += "duo-guard refused the releasecheck build for another reason: $($_.Exception.Message)" } }
   try { . $g (Join-Path $dir "rc-norecord.exe"); $bad += "duo-guard accepted an exe without a record" } catch { }
+  $env:SBTEST_APPROVED_SHA256 = $savedPin
   # a junction named like the test folder (scratch only: a temp "APPDATA" with a junction inside it, never the real one)
   $fakeRoot = Join-Path $dir "appdata"; $elsewhere = Join-Path $dir "elsewhere"; New-Item -ItemType Directory -Force $fakeRoot, $elsewhere | Out-Null
   $jn = Join-Path $fakeRoot "com.streakboom.duospike"; if (Test-Path $jn) { (Get-Item $jn -Force).Delete() }
@@ -280,7 +286,7 @@ if (-not $Only -or $Only -eq "identity") {
   if ($rn.IndexOf("Assert-ExeIdentity") -lt 0 -or $rn.IndexOf("Assert-ExeIdentity") -gt $rn.IndexOf('Copy-Item $Data $bak')) { $bad += "the runner does not check the identity before the backup" }
   if ($rn.IndexOf("Assert-ExeIdentity") -gt $rn.IndexOf('New-Item -ItemType Directory -Force $Data')) { $bad += "the runner creates the data folder before checking the identity" }
   if ($hn -notmatch "Assert-ExeIdentity") { $bad += "the harness does not check the identity" }
-  $script:results += $(if ($bad.Count -eq 0) { "PASS identity (live mode is fail-closed: only the approved test identifier under %APPDATA%; the exe must not carry the real one, its build record must name that identifier and config and match its SHA-256, and that SHA-256 must be the approved one; a releasecheck build with the duospike text, no record, a record of another build and a duospike record beside a releasecheck exe are refused, also by duo-guard; refused before backup and start)" } else { "FAIL identity: " + ($bad -join "; ") })
+  $script:results += $(if ($bad.Count -eq 0) { "PASS identity (live mode is fail-closed: only the approved test identifier under %APPDATA%; the exe must not carry the real one, its build record must name that identifier and config and match its SHA-256, and that SHA-256 must be the approved one; a releasecheck build with the duospike text, no record, a record of another build and a duospike record beside a releasecheck exe are refused, also by duo-guard, which also refuses without an approved SHA-256 in SBTEST_APPROVED_SHA256 or with another one; refused before backup and start)" } else { "FAIL identity: " + ($bad -join "; ") })
 }
 # -Cases as a list (the form that failed on 2026-12-10 with "Cannot convert value to type System.String")
 if (-not $Only -or $Only -eq "runner-caselist") {

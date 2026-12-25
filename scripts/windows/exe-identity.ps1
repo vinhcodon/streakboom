@@ -7,12 +7,12 @@
 #   - the build record beside the exe (<exe>.build.json, written by test-build.ps1) must name the data folder's identifier and its config, and its SHA-256
 #     must be the exe's as it is now (Codex on #29, 2026-12-25: since 84091a8 every build carries the text of both test identifiers, so the text cannot
 #     tell a releasecheck build from duospike);
-#   - a run also passes the SHA-256 it approved (-ApprovedSha256), and the exe's must equal it. Only the old single-test scripts (duo-guard.ps1) go
-#     without (-NoPin); they still need the record.
+#   - the caller also passes the SHA-256 it approved (-ApprovedSha256), and the exe's must equal it; there is no way around it (duo-guard.ps1 takes it
+#     from SBTEST_APPROVED_SHA256).
 # It reads only the exe and its record (never the data). The approved identifier binds the build to the one isolated test-data location.
 $script:TestIdentifiers = @("com.streakboom.duospike")
 $script:TestConfigs = @{ "com.streakboom.duospike" = "src-tauri/tauri.duospike.conf.json"; "com.streakboom.releasecheck" = "src-tauri/tauri.releasecheck.conf.json" }
-function Assert-ExeIdentity([string]$Exe, [string]$Data, [string]$AppDataRoot = $env:APPDATA, [string[]]$Approved = $script:TestIdentifiers, [string[]]$ApprovedSha256 = @(), [switch]$NoPin) { # $AppDataRoot is for the inert tests only; $Approved: the release check passes its own identifier
+function Assert-ExeIdentity([string]$Exe, [string]$Data, [string]$AppDataRoot = $env:APPDATA, [string[]]$Approved = $script:TestIdentifiers, [string[]]$ApprovedSha256 = @()) { # $AppDataRoot is for the inert tests only; $Approved: the release check passes its own identifier
   $full = [System.IO.Path]::GetFullPath($Data).TrimEnd('\', '/')
   $id = Split-Path $full -Leaf
   if ($id -eq "com.streakboom.app") { throw "the data folder $Data is the installed Peak's real data: a live run never touches it. Refused, nothing was started" }
@@ -36,9 +36,7 @@ function Assert-ExeIdentity([string]$Exe, [string]$Data, [string]$AppDataRoot = 
   if ($rec.config -ne $script:TestConfigs[$id]) { throw "the build record names the config '$($rec.config)', not $($script:TestConfigs[$id]): refused, nothing was started" }
   $sha = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
   if ($rec.sha256 -ne $sha) { throw "the exe's SHA-256 $sha is not its record's $($rec.sha256): the record belongs to another build. Refused, nothing was started" }
-  if (-not $NoPin) {
-    $pins = @($ApprovedSha256 | Where-Object { $_ } | ForEach-Object { $_.Trim().ToUpperInvariant() })
-    if (-not $pins.Count) { throw "no approved SHA-256 was given (-ApprovedSha256): refused, nothing was started" }
-    if ($pins -notcontains $sha) { throw "the exe's SHA-256 $sha is not the approved one ($($pins -join ', ')): refused, nothing was started" }
-  }
+  $pins = @($ApprovedSha256 | Where-Object { $_ } | ForEach-Object { $_.Trim().ToUpperInvariant() })
+  if (-not $pins.Count) { throw "no approved SHA-256 was given (-ApprovedSha256): refused, nothing was started" }
+  if ($pins -notcontains $sha) { throw "the exe's SHA-256 $sha is not the approved one ($($pins -join ', ')): refused, nothing was started" }
 }

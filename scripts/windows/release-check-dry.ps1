@@ -87,6 +87,17 @@ $ownOk = (Test-OwnProcess $kid 4242 $jb) -and (Test-OwnProcess 4242 4242 $jb) -a
 Close-PerfJob $jb
 Check $ownOk "input goes only to the main process or a process in the program's job; a process outside it (this script) is refused, whatever its name"
 
+# the order of the invitation's checks, offline, with fakes (Codex on #29): every fixture ok on the library; with one check removed, its fixture turns bad
+$fx = Join-Path $here "release-invite-fixtures.ps1"; $lib = Join-Path $here "lib\release-invite.ps1"
+$out = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $fx -Lib $lib 2>&1 | ForEach-Object { "$_" })
+Check ($out.Count -eq 5 -and @($out | Where-Object { $_ -notmatch ' ok$' }).Count -eq 0) "the invitation's order fixtures pass: focus lost during the read-back (nothing read or recorded, no Enter), focus moved during the read (no Enter), the click target changed (no second click), a key field's name not printed, and the control; got: $($out -join ' | ')"
+foreach ($m in @(@("readback-before", "readback-focus-lost"), @("readback-same", "readback-focus-moved"), @("click-again", "click-target-changed"))) {
+  $copy = Join-Path $Scratch "mutant-$($m[0]).ps1"
+  @(Get-Content -LiteralPath $lib | Where-Object { $_ -notmatch [regex]::Escape("[check:$($m[0])]") }) | Set-Content -LiteralPath $copy -Encoding ascii
+  $mo = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $fx -Lib $copy 2>&1 | ForEach-Object { "$_" })
+  Check (@($mo | Where-Object { $_ -match "^fixture $($m[1]) bad" }).Count -eq 1) "mutation: without the check [$($m[0])] the fixture $($m[1]) fails"
+}
+
 # 4. refusals, before anything starts
 $r = Invoke-Check "hotkeytaken" @("-DryHotkeyTaken") @("plain")
 Check ($r.code -eq 2 -and $r.out -match 'already holds' -and -not (Test-Path $r.data)) "refused: a shortcut already held by another program"

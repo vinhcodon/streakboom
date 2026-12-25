@@ -3,13 +3,15 @@
 # runs on its own thread meanwhile (release-probe.ps1), and the provider guard refuses the request.
 # Input rules (the author's rule: scripts touch only the program under test's own windows):
 #   - one double click, on Peak's own window, only if the point is on the primary screen (the absolute click maps to it alone) and the window under that
-#     point belongs to the program; nothing else is ever clicked;
+#     point belongs to the program, checked before each of the two clicks; nothing else is ever clicked;
 #   - before every key, the window in front must belong to the program's main process, and the focused element must be a text field of a process in the
 #     program's own job (WebView2's content runs in msedgewebview2.exe; other programs run it too, so the name never decides: membership of the job the
 #     program was started into does, read live with IsProcessInJob), not a password field and not named like a key field; otherwise the step stops at
 #     once, VOID;
 #   - a second window titled "Streakboom" (Settings, where the shared key can be changed) stops the step at once, VOID;
-#   - what was typed is read back from the field before Enter; a mismatch stops the step, VOID (Enter is not sent).
+#   - what was typed is read back before Enter from the focused element resolved once and validated before and after the read; a mismatch or a moved focus
+#     stops the step, VOID (Enter is not sent). No text or name read from an element or window goes into a result, a log or the console, except the text of
+#     the program's own chat window (invite-chat.txt), read by its handle after the handle is shown to be the program's.
 # It never opens Settings or the brain card, never types a key, and reads only the program's own windows (UI Automation, read only).
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -92,40 +94,80 @@ function Test-OwnProcess([int]$Pid2, [int]$ProcessId, [IntPtr]$Job) {
 function Get-OwnWindows([int]$ProcessId) {
   @([ReleaseInvite.Win]::Top([uint32]$ProcessId) | ForEach-Object { [pscustomobject]@{ h = $_[0]; title = $_[1]; x = $_[2]; y = $_[3]; w = $_[4]; h2 = $_[5] } })
 }
-# The guard of every input: the program's own window in front, a focused text field of the program that is not a password or key field, no Settings window.
-function Test-InputSafe([int]$ProcessId, [IntPtr]$Job) {
-  $wins = Get-OwnWindows $ProcessId
+
+# Every read of the screen and every input goes through these, so that the dry suite can replace them (Codex on #29, 2026-12-25: the order of the checks is
+# tested offline). Nothing read from another program's element or window is ever written to a result, a log or the console: a refusal says what failed,
+# with numbers at most (pid, lengths), never a name or a text.
+$script:InviteIO = @{
+  ForegroundWindow = { [ReleaseInvite.Win]::GetForegroundWindow() }
+  WindowPid        = { param($h) [int][ReleaseInvite.Win]::PidOf($h) }
+  OwnWindows       = { param($procId) Get-OwnWindows $procId }
+  Focused          = { [Windows.Automation.AutomationElement]::FocusedElement }
+  ElementInfo      = { param($e)
+    if (-not $e) { return $null }
+    $c = $e.Current
+    [pscustomobject]@{ pid = $c.ProcessId; text = ($c.ControlType -eq [Windows.Automation.ControlType]::Edit -or $c.ControlType -eq [Windows.Automation.ControlType]::Document)
+      password = $c.IsPassword; keyLike = ($c.Name -match '(?i)key|kh\u00f3a|khoa|\u30ad\u30fc|api|token') } }
+  SameElement      = { param($a, $b) [bool]($a -and $b -and [Windows.Automation.Automation]::Compare($a, $b)) }
+  Read             = { param($e) try { [string]($e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)).Current.Value } catch { "" } }
+  Key              = { param($ch) [ReleaseInvite.Win]::Char($ch) }
+  Enter            = { [ReleaseInvite.Win]::Enter() }
+  PidAt            = { param($x, $y) [int][ReleaseInvite.Win]::PidAt($x, $y) }
+  Click            = { param($x, $y) [ReleaseInvite.Win]::Click($x, $y, 1) }
+  Sleep            = { param($ms) Start-Sleep -Milliseconds $ms }
+}
+
+# The guard of one element: no Settings window, the window in front is one of the program's own windows (handle and process), and the element is a text
+# field of a process of the program's job that is not a password or key field. Returns "" or why it stopped (no content).
+function Test-Target([int]$ProcessId, [IntPtr]$Job, $Element) {
+  $io = $script:InviteIO
+  $wins = @(& $io.OwnWindows $ProcessId)
   if (@($wins | Where-Object { $_.title -eq "Streakboom" }).Count -gt 1) { return "a second window titled Streakboom is open (Settings): stopped" }
-  if ([ReleaseInvite.Win]::ForegroundPid() -ne $ProcessId) { return "the window in front is not the program's (pid $([ReleaseInvite.Win]::ForegroundPid())): stopped" }
-  $f = [Windows.Automation.AutomationElement]::FocusedElement
-  if (-not $f -or -not (Test-OwnProcess $f.Current.ProcessId $ProcessId $Job)) { return "the focused element belongs to pid $(if ($f) { $f.Current.ProcessId }), not to the program's job: stopped" }
-  $ct = $f.Current.ControlType
-  if ($ct -ne [Windows.Automation.ControlType]::Edit -and $ct -ne [Windows.Automation.ControlType]::Document) { return "the focused element is a $($ct.ProgrammaticName), not a text field: stopped" }
-  if ($f.Current.IsPassword -or $f.Current.Name -match '(?i)key|kh\u00f3a|khoa|\u30ad\u30fc|api|token') { return "the focused field looks like a key field ('$($f.Current.Name)'): stopped" }
+  $fg = & $io.ForegroundWindow
+  if (@($wins | Where-Object { $_.h -eq $fg }).Count -eq 0 -or (& $io.WindowPid $fg) -ne $ProcessId) { return "the window in front is not one of the program's windows (pid $(& $io.WindowPid $fg)): stopped" }
+  $info = & $io.ElementInfo $Element
+  if (-not $info) { return "no element has the focus: stopped" }
+  if (-not (Test-OwnProcess $info.pid $ProcessId $Job)) { return "the focused element belongs to pid $($info.pid), not to the program's job: stopped" }
+  if (-not $info.text) { return "the focused element is not a text field: stopped" }
+  if ($info.password -or $info.keyLike) { return "the focused field is a password or key field: stopped" }
   ""
 }
-function Get-FocusedValue {
-  $f = [Windows.Automation.AutomationElement]::FocusedElement
-  try { ($f.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)).Current.Value } catch { "" }
-}
-# Types the text one key at a time with the guard before each, reads it back, then sends Enter. Returns "" on success or why it stopped.
+function Test-InputSafe([int]$ProcessId, [IntPtr]$Job) { Test-Target $ProcessId $Job (& $script:InviteIO.Focused) }
+
+# Types the text one key at a time with the guard before each; then resolves the focused element once, validates it, reads that same element, validates it
+# again (still focused, still the program's), and only then sends Enter. Returns "" on success or why it stopped; never what was read.
 function Send-OwnText([int]$ProcessId, [IntPtr]$Job, [string]$Text, [int]$KeyMs = 60) {
-  foreach ($c in $Text.ToCharArray()) {
+  $io = $script:InviteIO
+  foreach ($ch in $Text.ToCharArray()) {
     $why = Test-InputSafe $ProcessId $Job; if ($why) { return $why }
-    [ReleaseInvite.Win]::Char($c); Start-Sleep -Milliseconds $KeyMs
+    & $io.Key $ch; & $io.Sleep $KeyMs
   }
-  Start-Sleep -Milliseconds 200
-  $v = Get-FocusedValue
-  if ($v.Trim() -ne $Text) { return "the field reads '$v', not what was typed: Enter not sent" }
-  $why = Test-InputSafe $ProcessId $Job; if ($why) { return $why }
-  [ReleaseInvite.Win]::Enter(); ""
+  & $io.Sleep 200
+  $el = & $io.Focused
+  $why = Test-Target $ProcessId $Job $el; if ($why) { return "before the read-back: $why (nothing read, Enter not sent)" } # [check:readback-before]
+  $v = & $io.Read $el
+  if (-not (& $io.SameElement $el (& $io.Focused))) { return "the focus moved during the read-back: Enter not sent" } # [check:readback-same]
+  $why = Test-Target $ProcessId $Job $el; if ($why) { return "after the read-back: $why (Enter not sent)" } # [check:readback-after]
+  if ($v.Trim() -ne $Text) { return "the field did not match what was typed ($($Text.Length) characters typed, $($v.Trim().Length) read): Enter not sent" }
+  & $io.Enter; ""
 }
 function Wait-Until([scriptblock]$Cond, [double]$Sec) { $t = [DateTime]::UtcNow; while (([DateTime]::UtcNow - $t).TotalSeconds -lt $Sec) { $r = & $Cond; if ($r) { return $r }; Start-Sleep -Milliseconds 250 }; $null }
-function Get-WindowText($Win) {
+# The text of one of the program's own windows, by its handle, only after the handle is shown to be the program's.
+function Get-OwnWindowText([int]$ProcessId, $Win) {
+  if ((& $script:InviteIO.WindowPid $Win.h) -ne $ProcessId) { return $null }
   try {
     $e = [Windows.Automation.AutomationElement]::FromHandle($Win.h)
     @($e.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join "`n"
   } catch { "" }
+}
+# The opening double click on Peak: two single clicks, and the owner of the point is checked again just before the second one.
+function Invoke-OwnDoubleClick([int]$ProcessId, [int]$X, [int]$Y) {
+  $io = $script:InviteIO
+  if ((& $io.PidAt $X $Y) -ne $ProcessId) { return "the point ($X,$Y) on Peak's window belongs to another window: nothing clicked" }
+  & $io.Click $X $Y
+  if ((& $io.PidAt $X $Y) -ne $ProcessId) { return "the point ($X,$Y) changed owner after the first click: no second click" } # [check:click-again]
+  & $io.Click $X $Y
+  ""
 }
 
 # The step. Returns rows: check, outcome (pass, FAIL, VOID), detail. A VOID stops it: the checks after it are not shown.
@@ -138,8 +180,8 @@ function Invoke-Invitation([int]$ProcessId, [IntPtr]$Job, [string]$Out, [string]
   $cx = [int]($main.x + $main.w / 2); $cy = [int]($main.y + $main.h2 * 0.6)
   $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   if (-not (Test-PointOnScreen $cx $cy $screen)) { Row "invitation typed" "VOID" "Peak's window is not on the primary screen (point $cx,$cy; screen $($screen.Width)x$($screen.Height)): nothing clicked"; return $rows }
-  if ([ReleaseInvite.Win]::PidAt($cx, $cy) -ne $ProcessId) { Row "invitation typed" "VOID" "the point ($cx,$cy) on Peak's window belongs to another window: nothing clicked"; return $rows }
-  [ReleaseInvite.Win]::Click($cx, $cy, 2)
+  $why = Invoke-OwnDoubleClick $ProcessId $cx $cy
+  if ($why) { Row "invitation typed" "VOID" $why; return $rows }
   $ready = Wait-Until { if (-not (Test-InputSafe $ProcessId $Job)) { $true } } 6
   if (-not $ready) { Row "invitation typed" "VOID" ("Peak's input did not take the keyboard: " + (Test-InputSafe $ProcessId $Job)); return $rows }
   $why = Send-OwnText $ProcessId $Job $Invite
@@ -148,13 +190,14 @@ function Invoke-Invitation([int]$ProcessId, [IntPtr]$Job, [string]$Out, [string]
   $box = Wait-Until { @(Get-OwnWindows $ProcessId | Where-Object { $_.title -eq "Streakboom chat" }) | Select-Object -First 1 } 15
   if (-not $box) { Row "group chat opened" "FAIL" "no chat window within 15 s of the invitation, with no variable set"; return $rows }
   Row "group chat opened" "pass" ("the chat window opened; Paws's window: " + [bool](@(Get-OwnWindows $ProcessId | Where-Object { $_.title -eq "Streakboom Paws" }).Count))
-  $ready = Wait-Until { if (-not (Test-InputSafe $ProcessId $Job) -and [ReleaseInvite.Win]::GetForegroundWindow() -eq $box.h) { $true } } 10
+  $ready = Wait-Until { if (-not (Test-InputSafe $ProcessId $Job) -and (& $script:InviteIO.ForegroundWindow) -eq $box.h) { $true } } 10
   if (-not $ready) { Row "message sent" "VOID" ("the chat's field did not take the keyboard: " + (Test-InputSafe $ProcessId $Job)); return $rows }
   $why = Send-OwnText $ProcessId $Job $Message
   if ($why) { Row "message sent" "VOID" $why; return $rows }
   Row "message sent" "pass" "'$Message' in the chat's own field"
   Start-Sleep -Seconds 12 # a canned reply comes in about 0.4 s; a refused request shows its note
-  $text = Get-WindowText $box
+  $text = Get-OwnWindowText $ProcessId $box # our own chat window, by its handle, checked again
+  if ($null -eq $text) { Row "no canned reply" "VOID" "the chat window's handle no longer belongs to the program: nothing read"; return $rows }
   Set-Content -LiteralPath (Join-Path $Out "invite-chat.txt") $text -Encoding utf8
   $canned = @($script:CannedLines | Where-Object { $text.Contains($_) })
   if (-not $text) { Row "no canned reply" "VOID" "the chat's text could not be read"; return $rows }

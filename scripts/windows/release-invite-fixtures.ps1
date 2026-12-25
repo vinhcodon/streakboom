@@ -1,0 +1,61 @@
+# Offline fixtures of the invitation step's order of checks (Codex on #29, 2026-12-25), for release-check-dry.ps1. It loads the given copy of
+# lib/release-invite.ps1, replaces its screen reads and inputs ($script:InviteIO) with fakes, and prints one line per fixture: "fixture <name> ok" or
+# "fixture <name> bad: <why>". No window is read, nothing is typed or clicked. The dry suite also runs it on copies with one check removed, where the
+# matching fixture must turn bad.
+param([Parameter(Mandatory = $true)][string]$Lib)
+$ErrorActionPreference = "Stop"
+. $Lib
+$OWN = 500; $FOREIGN = 999
+$SECRET = "SECRET-TEXT-OF-ANOTHER-PROGRAM"
+
+function New-Fake([hashtable]$Plan) {
+  # $Plan: focusAfter (element focused once the typing is done: own, own2 or foreign), fgAfter (window in front then: 100 own or 200 foreign),
+  # flipOn ("wait": during the read-back wait; "read": during the read), pidAt (list of owners returned by successive PidAt calls)
+  $st = @{ log = (New-Object System.Collections.Generic.List[string]); flipped = $false; pidAtCalls = 0 }
+  $script:InviteIO = @{
+    ForegroundWindow = { if ($st.flipped) { $Plan.fgAfter } else { 100 } }.GetNewClosure()
+    WindowPid        = { param($h) if ($h -eq 100) { 500 } else { 999 } }
+    OwnWindows       = { param($p) @([pscustomobject]@{ h = 100; title = "Streakboom" }) }
+    Focused          = { if ($st.flipped) { $Plan.focusAfter } else { "own" } }.GetNewClosure()
+    ElementInfo      = { param($e) if (-not $e) { $null } elseif ($e -like "own*") { [pscustomobject]@{ pid = 500; text = $true; password = $false; keyLike = $false } } else { [pscustomobject]@{ pid = 999; text = $true; password = $false; keyLike = $false } } }
+    SameElement      = { param($a, $b) $a -eq $b }
+    Read             = { param($e) $st.log.Add("read:$e"); if ($Plan.flipOn -eq "read") { $st.flipped = $true }; if ($e -like "own*") { "call Paws" } else { $SECRET } }.GetNewClosure()
+    Key              = { param($c) $st.log.Add("key") }.GetNewClosure()
+    Enter            = { $st.log.Add("enter") }.GetNewClosure()
+    PidAt            = { $i = $st.pidAtCalls; $st.pidAtCalls++; $o = @($Plan.pidAt); if ($i -lt $o.Count) { $o[$i] } else { $o[-1] } }.GetNewClosure()
+    Click            = { param($x, $y) $st.log.Add("click") }.GetNewClosure()
+    Sleep            = { param($ms) if ($ms -eq 200 -and $Plan.flipOn -eq "wait") { $st.flipped = $true } }.GetNewClosure()
+  }
+  $st
+}
+function Out-Fixture([string]$Name, [string[]]$Bad) { if ($Bad.Count) { "fixture $Name bad: " + ($Bad -join "; ") } else { "fixture $Name ok" } }
+
+# control: everything stays the program's: one read, one Enter
+$st = New-Fake @{ focusAfter = "own"; fgAfter = 100; flipOn = ""; pidAt = @(500) }
+$r = Send-OwnText $OWN ([IntPtr]::Zero) "call Paws" 0
+Out-Fixture "control" @($(if ($r) { "stopped: $r" }), $(if (@($st.log | Where-Object { $_ -eq "enter" }).Count -ne 1) { "Enter not sent once" }) | Where-Object { $_ })
+
+# focus lost to another program during the read-back wait: nothing read, nothing of it in the result, no Enter
+$st = New-Fake @{ focusAfter = "foreign"; fgAfter = 200; flipOn = "wait"; pidAt = @(500) }
+$r = Send-OwnText $OWN ([IntPtr]::Zero) "call Paws" 0
+Out-Fixture "readback-focus-lost" @(
+  $(if (-not $r) { "went on to Enter" }),
+  $(if (@($st.log | Where-Object { $_ -like "read:*" }).Count) { "read an element after the focus was lost" }),
+  $(if ($st.log -contains "enter") { "Enter sent" }),
+  $(if ("$r" -match [regex]::Escape($SECRET)) { "the other program's text is in the result" }) | Where-Object { $_ })
+
+# the focus moves to another field of the program during the read: no Enter (the element read is not the one focused at Enter)
+$st = New-Fake @{ focusAfter = "own2"; fgAfter = 100; flipOn = "read"; pidAt = @(500) }
+$r = Send-OwnText $OWN ([IntPtr]::Zero) "call Paws" 0
+Out-Fixture "readback-focus-moved" @($(if (-not $r) { "went on to Enter" }), $(if ($st.log -contains "enter") { "Enter sent" }) | Where-Object { $_ })
+
+# the window under the point changes owner between the two clicks: one click only
+$st = New-Fake @{ focusAfter = "own"; fgAfter = 100; flipOn = ""; pidAt = @(500, 999) }
+$r = Invoke-OwnDoubleClick $OWN 10 10
+Out-Fixture "click-target-changed" @($(if (-not $r) { "no refusal" }), $(if (@($st.log | Where-Object { $_ -eq "click" }).Count -ne 1) { "clicks: $(@($st.log | Where-Object { $_ -eq 'click' }).Count)" }) | Where-Object { $_ })
+
+# the guard's refusals say nothing read from the element (a key field's name is not printed)
+$script:InviteIO.ElementInfo = { param($e) [pscustomobject]@{ pid = 500; text = $true; password = $false; keyLike = $true } }
+$script:InviteIO.Focused = { "own" }; $script:InviteIO.ForegroundWindow = { 100 }
+$r = Test-InputSafe $OWN ([IntPtr]::Zero)
+Out-Fixture "keyfield-no-name" @($(if ($r -notmatch "password or key field") { "not refused as a key field: $r" }), $(if ($r -match "'") { "a quoted name in the refusal" }) | Where-Object { $_ })

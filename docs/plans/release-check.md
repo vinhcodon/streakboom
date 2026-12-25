@@ -13,7 +13,7 @@ ADR-0205 ships Paws on for everyone in Stable 0.12.0. Its point 5 says the duo's
   - the record must name the releasecheck identifier and config, and its SHA-256 must be the exe's as it is now;
   - the exe's SHA-256 must be the one the caller approved (`-ApprovedSha256`);
   - the record's commit must contain the guard's commit.
-- **The duospike runners use the same gate** (Codex on #29, 2026-12-25). `run-t3b1.ps1`, `duo-t3b1.ps1`, `perf-run.ps1` and `release-check.ps1` take `-ApprovedSha256` and refuse before any data write, backup, launch or input. The old single-test scripts go through `duo-guard.ps1`, which needs the duospike record but no approved SHA-256. The T3b1 dry suite's identity block has the fixtures: a duospike build with its record (accepted); a releasecheck build with the duospike text and not the Stable text, no record, a record of another SHA-256, a duospike record beside a releasecheck exe (all refused).
+- **The duospike runners use the same gate** (Codex on #29, 2026-12-25). `run-t3b1.ps1`, `duo-t3b1.ps1`, `perf-run.ps1` and `release-check.ps1` take `-ApprovedSha256` and refuse before any data write, backup, launch or input. The old single-test scripts go through `duo-guard.ps1`, which needs the duospike record and an approved SHA-256 from the environment variable `SBTEST_APPROVED_SHA256` (set by the coordinator); without it they refuse. The T3b1 dry suite's identity block has the fixtures: a duospike build with its record (accepted); a releasecheck build with the duospike text and not the Stable text, no record, a record of another SHA-256, a duospike record beside a releasecheck exe (all refused).
 - **In every case, the program must show where it writes.** Within the first seconds it must write into `%APPDATA%\com.streakboom.releasecheck` or `%LOCALAPPDATA%\com.streakboom.releasecheck` (WebView2's folder), and into no other identifier's folder (the installed Peak's, Preview's, duospike's).
   - A write elsewhere is FAIL. No write within 20 s is VOID.
   - Either way the run stops there, before anything is typed, and later cases do not run.
@@ -52,12 +52,14 @@ Six launches, about 90 s each, on synthetic data in the build's own folder. A co
 | invite-flags | the same, with the three variables | the same: with FAKE set, a canned reply would show it working in a release |
 
 **The input rules of the invitation step** (`scripts/windows/lib/release-invite.ps1`):
-- Nothing is clicked but Peak's own window, and only if the point is on the primary screen (the absolute click maps to it alone) and the window under that point is the program's.
+- Nothing is clicked but Peak's own window, and only if the point is on the primary screen (the absolute click maps to it alone) and the window under that point is the program's, checked again before the second click of the double click.
 - Before every key, all of these must hold, or the step stops at once, VOID:
   - the window in front belongs to the program's main process;
   - the focused element is a text field of a process in the program's own job: WebView2's content runs in `msedgewebview2.exe`, which other programs run too, so membership of the job the program was started into decides, read live, never the name;
   - that field is not a password field and is not named like a key field;
   - no second window titled `Streakboom` (Settings) is open.
+- What was typed is read back before Enter from the focused element resolved once: it is validated before the read, must still be the focused element after it, and is validated again. A mismatch says only that it did not match, with the lengths.
+- No text or name read from an element or a window goes into a result, a log or the console. The one exception is `invite-chat.txt`, the text of the program's own chat window, read by its handle after the handle is checked again.
 - Settings and the brain card are never opened, because the shared key entry can be changed there.
 
 - **The shortcut probe**: the script registers each combination for its own thread and releases it at once. If another program already holds one before the launch, the run refuses.
@@ -81,6 +83,7 @@ It runs on `release-standin.ps1` in scratch folders, with a scratch lock and a s
   - the identity: a write into another identifier's folder is FAIL, no write at the start is VOID, and either stops the run before the next case.
 - Its 10 ms connection is recorded as caught or missed, without a verdict.
 - The table reader is compared with `Get-NetTCPConnection`.
+- The order of the invitation's checks is tested with fakes (`release-invite-fixtures.ps1`): focus lost during the read-back (nothing read or recorded, no Enter), focus moved during the read (no Enter), the click target changed between the two clicks (no second click), and a key field's name not printed. Each new check is also removed in a copy of the library, and its fixture must then fail.
 - The invitation step's two rules are checked on their own: a point off the primary screen is refused, and a process outside the program's job is refused while one inside it is accepted.
 - Seven refusals come before anything starts.
 - The first version (without the watch, the real data and the identity) ran 2026-12-25 with 20 ok, 0 FAIL. This version ran 2026-12-25 on `ecf8351` plus its fixes with 30 ok, 0 FAIL (largest gap of a clean case 342 ms; the 10 ms connection was missed). Its first run found four faults of the suite and the watch, fixed before it: the watch thread's own start-up counted as a gap (it now starts and waits before the program), a one-line connection list flattened into its fields, a 3 s dry run too short for the stand-in's start, and a variable that overwrote the suite's counter.
