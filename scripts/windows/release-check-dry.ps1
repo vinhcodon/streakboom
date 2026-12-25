@@ -133,12 +133,37 @@ foreach ($wf in @("silent", "die")) {
   Check ($r.code -eq 2 -and ((@(NotPass $r)) -join " ") -eq "plain/no remote connection=VOID" -and $row.detail -match $(if ($wf -eq "silent") { "did not start" } else { "did not answer|stopped" })) "a watch that $(if ($wf -eq 'silent') { 'never says it is ready' } else { 'dies during the case' }) gives VOID, not a pass; got exit $($r.code): $((NotPass $r) -join ' '); $($row.detail)"
   Check (@(Get-Process -Name "rcwatch-*" -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Scratch*" }).Count -eq 0) "no watch process is left after the $wf case"
 }
+# the caller's console code page must not matter (the T6 slot of 2026-12-26: from a console with input code page 65001 every connection row was VOID with 0
+# samples). The page is the console's, shared with the scripts started here, so it is set around the run and put back.
+function With-InputPage([int]$Page, [scriptblock]$Do) {
+  $old = [Console]::InputEncoding.CodePage
+  try { [Console]::InputEncoding = [Text.Encoding]::GetEncoding($Page); & $Do } finally { [Console]::InputEncoding = [Text.Encoding]::GetEncoding($old) }
+}
+$pageProbe = Join-Path $Scratch "page-probe.ps1"
+Set-Content -LiteralPath $pageProbe -Encoding ascii -Value @'
+param([string]$Lib, [string]$Dir)
+. $Lib
+New-Item -ItemType Directory -Force $Dir | Out-Null
+$w = Start-ConnWatch -Dir $Dir; Set-ConnWatchTarget $w $PID ([DateTime]::UtcNow); Start-Sleep -Milliseconds 600
+$o = Stop-ConnWatch $w
+"{0}|{1}|{2}|{3}|{4}" -f [Console]::InputEncoding.CodePage, [Console]::InputEncoding.GetPreamble().Length, $o.samples, [long]$o.maxGap, $o.error
+'@
+$pageMut = Join-Path $Scratch "probe-console-stdin.ps1" # the watch reading its commands through the console's encoding, as before
+[IO.File]::WriteAllText($pageMut, (([IO.File]::ReadAllText($probeLib) -split "`n" | Where-Object { $_ -notmatch [regex]::Escape("[check:watch-stdin]") }) -join "`n"))
+$askPage = { param($Page, $Lib, $Name) $x = With-InputPage $Page { & powershell -NoProfile -ExecutionPolicy Bypass -File $pageProbe -Lib $Lib -Dir (Join-Path $Scratch $Name) 2>&1 | Select-Object -Last 1 }; "$x" }
+$p437 = & $askPage 437 $probeLib "page-437"; $p65001 = & $askPage 65001 $probeLib "page-65001"; $pMut = & $askPage 65001 $pageMut "page-mutant"
+$g = $p437 -split "\|"; Check ($g.Count -eq 5 -and $g[0] -eq "437" -and [int]$g[2] -ge 2 -and -not $g[4]) "input code page 437: the watch takes its target and samples; got $p437"
+$g = $p65001 -split "\|"; Check ($g.Count -eq 5 -and $g[0] -eq "65001" -and $g[1] -eq "3" -and [int]$g[2] -ge 2 -and -not $g[4]) "input code page 65001 (a 3-byte mark goes into the pipe first): the watch takes its target and samples; got $p65001"
+$g = $pMut -split "\|"; Check ($g.Count -eq 5 -and $g[0] -eq "65001" -and $g[2] -eq "0" -and $g[3] -eq "0" -and $g[4] -match "could not read a command: '.*target ") "mutation: without [watch-stdin] the same start gives no samples, and says that a command could not be read, not a gap; got $pMut"
+$r = With-InputPage 65001 { Invoke-Check "page-65001-run" @() @("plain") }
+Check ($r.code -eq 0 -and @(NotPass $r).Count -eq 0) "the whole check from a console with input code page 65001 passes; got exit $($r.code): $((NotPass $r) -join ' ')"
 $okW = [pscustomobject]@{ conns = @(); samples = 300; maxGap = 80.0; error = ""; finished = $true }
 $fixW = [ordered]@{
   "clean" = @($okW, "pass")
   "a connection" = @([pscustomobject]@{ conns = @("1.2.3.4:443 SynSent"); samples = 300; maxGap = 80.0; error = ""; finished = $true }, "FAIL")
   "never started" = @([pscustomobject]@{ conns = @(); samples = 0; maxGap = 0.0; error = "the watch did not start: x"; finished = $false }, "VOID")
   "died in the case" = @([pscustomobject]@{ conns = @(); samples = 20; maxGap = 60.0; error = "the watch process did not answer"; finished = $false }, "VOID")
+  "a command not read" = @([pscustomobject]@{ conns = @(); samples = 300; maxGap = 80.0; error = "the watch could not read a command: 'x'"; finished = $true }, "VOID")
   "a long gap" = @([pscustomobject]@{ conns = @(); samples = 300; maxGap = 528.0; error = ""; finished = $true }, "VOID")
 }
 $judgeW = { param([string]$Src) $bad = @(); . ([scriptblock]::Create($Src)); foreach ($k in $fixW.Keys) { $got = Get-ConnOutcome $fixW[$k][0] 500; if ($got -ne $fixW[$k][1]) { $bad += "${k}: $got" } }; $bad }

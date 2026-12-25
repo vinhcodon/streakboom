@@ -37,6 +37,7 @@ The key entry is shared by every identifier: the keyring service is `streakboom`
 - Its SHA-256 is recorded at the build and compared before every start, so a file changed in between is refused.
 - It always ends: on the stop, when the script's finally closes it, when its input pipe breaks, and when the script's process is gone (it waits on that process's handle).
 - A watch that never says it is ready, or that dies during a case, makes that case's connection row VOID, never a pass. The row names what made the largest gap: the measured sleep before it, the table read that ended it, and the watch's own collections. It reads the TCP table with `GetExtendedTcpTable` (IPv4 and IPv6, with the owning process; about 3 ms a read, and it matched `Get-NetTCPConnection` row for row on this laptop). It reads every 50 ms, from the program's start to the moment its tree is closed, and counts any connection of the main process to an address that is not loopback, an attempt (SynSent) included.
+- The watch reads its commands as UTF-8 and skips a byte-order mark, so the console the check is started from does not matter (from input code page 65001 every connection row was VOID with 0 samples, 2026-12-26). A command it cannot read, or a target that never came, makes the row VOID and is named there, instead of a gap.
 - A gap over 500 ms anywhere, the start included, or a program that ended early, makes the case VOID, not passed.
 - A connection that opens and closes within one 50 ms gap can be missed. The dry suite records whether its 10 ms connection was caught.
 
