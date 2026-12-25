@@ -360,7 +360,8 @@ export function howPage(lang, ctx) {
   const s = (k) => tx(lang, k, ctx);
   const path = PATHS[lang].how;
   const features = FEATURE_IDS
-    .map((i) => `        <h3>${s(`f${i}_h`)}</h3>\n        <p>${s(`f${i}_p`)}</p>`).join("\n");
+    // the third card says Paws can visit the chat: it links to the story in which Paws drops by (Vinh, 2026-12-25)
+    .map((i) => `        <h3>${s(`f${i}_h`)}</h3>\n        <p>${s(`f${i}_p`)}${i === 3 ? ` <a href="${PATHS[lang].story2}">${s("sb2_next")}</a>` : ""}</p>`).join("\n");
   const gestures = [1, 2, 3, 8, 9, 4, 5, 7, 6]
     .map((i) => `          <tr><th>${s(`g${i}_a`)}</th><td>${s(`g${i}_b`)}</td></tr>`).join("\n");
   const sections = STRINGS[lang].hw_sections
