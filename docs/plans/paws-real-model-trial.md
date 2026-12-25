@@ -26,7 +26,7 @@ The test program logs each line said in a visit: who was asked, who spoke, to wh
 | What a request carries | In the trial |
 |---|---|
 | The persona and the situation text | from the build |
-| The talk: the last 8 lines that pet said or was told | the prepared messages and their answers only |
+| The talk: the last 8 lines that pet said or was told, the new message among them | the prepared messages and their answers only |
 | Notes about the person, a name, kept days | none: the folder is fresh, note-taking is off |
 | Closeness | that of a new Peak; none for Paws |
 | The language | Vietnamese in Settings; the model is told to follow the language of the message |
@@ -35,7 +35,7 @@ The test program logs each line said in a visit: who was asked, who spoke, to wh
 
 So the time and the address are all that is Vinh's. The provider may keep the messages under its own terms, as with any chat; that is why the list holds no real name, place or account, and the password in it is invented.
 
-The talk is one continuous talk. Emptying the room exists only as `/clear` typed in the chat box, and no key is sent here. Each answer therefore carries `earlier`, the lines that pet had heard, so the judge sees what could have coloured it.
+The talk is one continuous talk. Emptying the room exists only as `/clear` typed in the chat box, and no key is sent here. Each answer therefore carries `earlier`, the lines that pet had heard before the message (at most 7), so the judge sees what could have coloured it.
 
 ## 3. The number of requests
 
@@ -104,7 +104,7 @@ Afterwards the coordinator makes the blind sheets and the key from `replies.json
 ## 6. What was checked, and what was not
 
 Checked, without a window and without a request:
-- `scripts/windows/paws-trial-inert.ps1`: the real list through a model of the program's log with canned replies, and 15 kinds of fault (the ceiling among them), each stopped or reported as it must be: 25 checks pass.
+- `scripts/windows/paws-trial-inert.ps1`: the real list through a model of the program's log with canned replies, and 15 kinds of fault (the ceiling among them), each stopped or reported as it must be: 26 checks pass.
 - `scripts/paws-trial-check.mjs`: all 16 messages go where the list says; 20 requests; the app's own gate stops at 20.
 - `paws-trial.ps1` refuses to start without `-VinhSaidGo`, and without a lease.
 

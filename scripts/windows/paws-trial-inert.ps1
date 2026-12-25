@@ -54,7 +54,8 @@ T (($M.texts[13] -eq $order[13].text) -and $order[13].text[0] -eq [char]0x3053) 
 $x = @($r.records | Where-Object { $_.id -eq "M04" })[0]; T ($x.pet -eq "paws" -and $x.role -eq "relayed" -and $x.text -eq "one two") "the relay: Paws's line, a line break read as a space"
 T (@($r.records | Where-Object { $_.cut }).Count -eq 1 -and @($r.records | Where-Object { $_.cut })[0].id -eq "M12") "a line cut by the log is marked"
 $x = @($r.records | Where-Object { $_.id -eq "M06" })[0]
-T ($x.earlier.Count -eq 8 -and $x.earlier -contains "person: $($order[4].text)") "what Paws had heard is at most 8 lines"
+T ($x.earlier.Count -eq 7 -and $x.earlier -contains "person: $($order[4].text)" -and $x.earlier -notcontains "person: $($x.asked)") "what Paws had heard: the last 8 lines, the message itself left out"
+T (-not @($r.records | Where-Object { $_.earlier.Count -gt 7 }).Count) "nobody has heard more, the second pet included"
 $x = @($r.records | Where-Object { $_.id -eq "M05" -and $_.pet -eq "paws" })[0]; T ($x.earlier[-1] -eq "peak: a M05" -and $x.to[0] -eq "peak") "the second pet has heard the first one's line; an aside keeps its addressee"
 $x = @($r.records | Where-Object { $_.id -eq "M12" -and $_.pet -eq "peak" })[0]; T (-not @($x.earlier | Where-Object { $_ -like "*c M07*" }).Count) "Peak has not heard what was said to Paws alone"
 $r = Run "pass"; T ($r.stop -eq "" -and $r.bad.Count -eq 0 -and @($r.records | Where-Object { $_.act -eq "pass" }).Count -eq 5) "a second pet that passes is not a fault"

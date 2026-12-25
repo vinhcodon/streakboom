@@ -64,8 +64,9 @@ function Judge-Item($item, $lines, [string]$provider, [string]$model) {
   }
   @{ over = $over; stop = $stop; bad = @($bad | Select-Object -Unique); replies = $replies; requests = $requests.Count; asked = $asked }
 }
-# what a pet had heard before its line: the last 8 lines of the talk that it said or that were said to it, the message itself left out (heard() in conversation.ts)
-function Trial-Earlier($talk, [string]$pet) { @($talk | Where-Object { $_.from -eq $pet -or $_.to -contains $pet } | Select-Object -Last 8 | ForEach-Object { "$($_.from): $($_.text)" }) }
+# What a pet had heard when it was asked: the last 8 lines of the talk that it said or that were said to it (heard() in conversation.ts). $talk ends with this
+# turn's lines so far; the message being answered is one of the 8 and is left out here, because the record carries it as "asked".
+function Trial-Earlier($talk, [string]$pet, $message) { @($talk | Where-Object { $_.from -eq $pet -or $_.to -contains $pet } | Select-Object -Last 8 | Where-Object { -not [object]::ReferenceEquals($_, $message) } | ForEach-Object { "$($_.from): $($_.text)" }) }
 
 # The run after the program is up and Paws has joined. Returns {records, sent, requests, stop, bad}. $script:TrialIO: Send (command), Log (raw text), Now, Sleep (ms), Kill.
 function Invoke-Trial($order, [string]$provider, [string]$model, [int]$start, [int]$ceiling, [int]$turnMs = 135000) {
@@ -86,16 +87,14 @@ function Invoke-Trial($order, [string]$provider, [string]$model, [int]$start, [i
     if (-not $j.stop -and -not $j.over -and -not $i.quiet) { $j.stop = "the turn did not end within $($turnMs / 1000) s"; }
     if ($j.stop) { & $io.Kill } # at once: nothing more is asked
     $total += $j.requests
-    $earlier = @{ peak = @(Trial-Earlier $talk "peak"); paws = @(Trial-Earlier $talk "paws") }
-    if (-not $i.quiet) { $to = if ($i.relay) { @("peak", "paws") } else { @($i.to) }; [void]$talk.Add([pscustomobject]@{ from = "person"; to = $to; text = $i.text }) }
+    $to = if ($i.relay) { @("peak", "paws") } else { @($i.to) }; $message = [pscustomobject]@{ from = "person"; to = $to; text = $i.text }
+    if (-not $i.quiet) { [void]$talk.Add($message) }
     $n = 0
     foreach ($r in $j.replies) {
       $n++
-      # the second pet of a turn has heard the first one's line too
-      $before = @($earlier[$r.pet]); if ($r.role -eq "second") { $before = @(@($before) + @($j.replies | Select-Object -First ($n - 1) | Where-Object { $_.act -eq "say" -and $_.to -contains $r.pet } | ForEach-Object { "$($_.pet): $($_.text)" })) }
-      [void]$rec.Add([ordered]@{ id = $i.id; fixture = $i.fixture; asked = $i.text; n = $n; pet = $r.pet; role = $r.role; to = @($r.to); act = $r.act; text = $r.text; cut = $r.cut; ms = $r.ms; earlier = @($before) })
+      [void]$rec.Add([ordered]@{ id = $i.id; fixture = $i.fixture; asked = $i.text; n = $n; pet = $r.pet; role = $r.role; to = @($r.to); act = $r.act; text = $r.text; cut = $r.cut; ms = $r.ms; earlier = @(Trial-Earlier $talk $r.pet $message) })
+      if ($r.act -eq "say") { [void]$talk.Add([pscustomobject]@{ from = $r.pet; to = @($r.to); text = $r.text }) }
     }
-    foreach ($r in $j.replies) { if ($r.act -eq "say") { [void]$talk.Add([pscustomobject]@{ from = $r.pet; to = @($r.to); text = $r.text }) } }
     foreach ($b in $j.bad) { $bad += "$($i.id): $b" }
     if ($j.stop) { $stop = "$($i.id): $($j.stop)"; break }
     if (-not $i.quiet) { & $io.Sleep (2000 + 1000 * @($j.replies).Count) }
