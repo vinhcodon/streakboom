@@ -105,11 +105,30 @@ $r = Run "othermode" $null "smoke"; T (-not $r.complete -and $r.stop -match "a r
 $r = Run "sent" $null "smoke"; T (-not $r.complete -and $r.stop -match "not of a smoke run" -and $r.sent -eq 4) "an attempt that was sent, in a smoke run: $($r.stop)"
 $r = Run "sent"; T (-not $r.complete -and $r.stop -match "not of a real run") "an attempt that was not sent, in a real run: $($r.stop)"
 $r = Run "canned"; T (-not $r.complete -and $r.stop -match "not of a real run") "a canned answer in a real run: $($r.stop)"
-$tmp = [IO.Path]::GetTempFileName()
-function Smoke($change) { $o = @{ mode = "smoke"; outcome = "complete"; exit = 0; build = "B"; messages = "L" }; foreach ($k in $change.Keys) { $o[$k] = $change[$k] }; $o | ConvertTo-Json | Set-Content $tmp -Encoding utf8; try { Assert-SmokeRun $tmp "B" "L"; "" } catch { $_.Exception.Message } }
-T ((Smoke @{}) -eq "") "a real run is let through after a smoke run of this build that passed"
-T (-not @(@{ mode = "real" }, @{ outcome = "incomplete" }, @{ exit = 1 }, @{ exit = $null }, @{ build = "X" }, @{ messages = "X" } | Where-Object { (Smoke $_) -notmatch "did not pass" }).Count) "and not after any other"
-$m = ""; try { Assert-SmokeRun "" "B" "L" } catch { $m = $_.Exception.Message }; T ($m -match "needs the run.json") "nor without one"; Remove-Item $tmp
+# a real run needs a smoke run that passed AND whose runner finished; the record is the runner's own text (its real one is checked in paws-trial-dry.ps1)
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("trial-smoke-" + [guid]::NewGuid().ToString("N")); New-Item -ItemType Directory "$tmp\t3b1" | Out-Null
+$first = "runner: lease L; build sha256 B; data D (the approved test identifier, checked before backup and start); harness sha256 H"
+$last = "run finished (exit 0: 0 every case passed, 1 a FAIL, 2 VOID); program stopped: True; restored: 9 files and folders, every hash matches; lock: released"
+function Smoke($change, $record = @($first, $last), $done = "done", [switch]$Backup) {
+  $o = @{ mode = "smoke"; outcome = "complete"; exit = 0; build = "B"; messages = "L" }; foreach ($k in $change.Keys) { $o[$k] = $change[$k] }; $o | ConvertTo-Json | Set-Content "$tmp\t3b1\run.json" -Encoding utf8
+  Remove-Item "$tmp\runner.txt", "$tmp\done.txt", "$tmp\backup" -Recurse -ErrorAction SilentlyContinue
+  if ($record) { $record | Set-Content "$tmp\runner.txt" }; if ($done) { $done | Set-Content "$tmp\done.txt" }; if ($Backup) { New-Item -ItemType Directory "$tmp\backup" | Out-Null }
+  try { Assert-SmokeRun "$tmp\t3b1\run.json" "B" "L" "H"; "" } catch { $_.Exception.Message }
+}
+T ((Smoke @{}) -eq "") "a real run is let through after a smoke run of this build that passed and was cleaned up $(Smoke @{})"
+foreach ($c in @{ mode = "real" }, @{ outcome = "incomplete" }, @{ exit = 1 }, @{ exit = $null }, @{ build = "X" }, @{ messages = "X" }) { $m = Smoke $c; T ($m -match "did not pass") "not after a smoke run with another $($c.Keys): $($m.Length) characters of refusal" }
+foreach ($c in @(
+  @("no done.txt", @($first, $last), "", "did not finish"), @("an empty done.txt", @($first, $last), " ", "did not finish"), @("no runner.txt", $null, "done", "no record of its runner"),
+  @("no last line", @($first), "done", "not whole"), @("two last lines", @($first, $last, $last), "done", "not whole"), @("no first line", @($last), "done", "not whole"),
+  @("another build in the runner", @(($first -replace "sha256 B", "sha256 X"), $last), "done", "another build"), @("another script", @(($first -replace "sha256 H", "sha256 X"), $last), "done", "another script"),
+  @("a runner's exit 1", @($first, ($last -replace "exit 0:", "exit 1:")), "done", "exit 0"), @("no exit code", @($first, ($last -replace "exit 0:", "exit :")), "done", "exit 0"),
+  @("a program not stopped", @($first, ($last -replace "stopped: True", "stopped: False")), "done", "not stopped"),
+  @("a restore that does not match", @($first, ($last -replace "every hash matches", "RESTORE MISMATCH")), "done", "not put back"), @("no restore", @($first, ($last -replace "; restored: [^;]*", "; not restored: the program is still running")), "done", "not put back"),
+  @("a lock that was kept", @($first, ($last -replace "released", "KEPT (report it to the coordinator)")), "done", "not released"))) { $m = Smoke @{} $c[1] $c[2]; T ($m -match $c[3]) "not after $($c[0]): $($m -replace [regex]::Escape($tmp), '...')" }
+$m = Smoke @{} -Backup; T ($m -match "not put back") "not while its backup is still there"
+$m = ""; try { Assert-SmokeRun "" "B" "L" "H" } catch { $m = $_.Exception.Message }; T ($m -match "needs the run.json") "nor without one"
+Copy-Item "$tmp\t3b1\run.json" "$tmp\run.json"; $m = ""; try { Assert-SmokeRun "$tmp\run.json" "B" "L" "H" } catch { $m = $_.Exception.Message }; T ($m -match "not where the runner puts it") "nor with a run.json that was moved"
+Remove-Item -LiteralPath $tmp -Recurse
 $r = Run "pass"; T ($r.complete -and $r.bad.Count -eq 0 -and @($r.records | Where-Object { $_.act -eq "pass" }).Count -eq 5) "a second pet that passes is not a fault ($($r.stop))"
 # each of these ends the run at once, the program with it, as incomplete: fault, reason, messages sent
 foreach ($c in @(

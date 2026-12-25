@@ -1,6 +1,6 @@
 # The trial of Paws with a real model: the method
 
-**Status:** prepared 2026-12-25, reworked 2026-12-26 after Codex returned ead461e and 1afc601 (Claude, C2). **Nothing has been run:** no program was started for it, no request was sent and nobody opened the key store. The run needs Codex's acceptance, Vinh's own go and a booked slot (V-261). The messages and the judging belong to Voice (C4): `docs/plans/paws-real-model-trial-voice.md` on branch `claude/paws-real-trial-voice`. Statements about the code are from reading the source.
+**Status:** prepared 2026-12-25, reworked 2026-12-26 after Codex returned ead461e, 1afc601 and 990faa9 (Claude, C2). **Nothing has been run:** no program was started for it, no request was sent and nobody opened the key store. The run needs Codex's acceptance, Vinh's own go and a booked slot (V-261). The messages and the judging belong to Voice (C4): `docs/plans/paws-real-model-trial-voice.md` on branch `claude/paws-real-trial-voice`. Statements about the code are from reading the source.
 
 In short: 16 prepared messages to Gemini's automatic model (`gemini-3.1-flash-lite`, Vinh's choice of 2026-12-25), **20 requests of the app at most, each one POST**, about 10 minutes with hands off the machine, on a build made only for this. That build refuses every request that is not the next one of the plan, before the key is read. Everything for it stays on `claude/paws-real-model-trial`; it is not proposed for `main` without Vinh's decision.
 
@@ -95,7 +95,7 @@ What it needs first:
 
 **The slot has two stages, with the same exe:**
 1. **Smoke** (`-Mode smoke`): the whole way with the real windows, the command file, the Vietnamese and Japanese messages, the trace, Quiet and the restore. In the place of the POST the program gives a canned answer. No key is read and nothing is sent. The first line of the trace names the mode, and the script accepts only the one it asked for.
-2. **Real** (`-Mode real`): only with Vinh's go, and only when `run.json` of a smoke run of this very build says that everything was as it must be.
+2. **Real** (`-Mode real`): only with Vinh's go, and only after a smoke run of this very build, list and script in which everything was as it must be, and whose runner finished too: the program stopped, the test data back to the byte, the lease released (`-SmokeRun` checks `run.json`, `runner.txt` and `done.txt`).
 
 A smoke run says nothing about Gemini: neither the request itself, nor the time it takes, nor whether a key is stored. Its answers are kept in `smoke-replies.jsonl`, never for the judges.
 
@@ -128,11 +128,11 @@ Afterwards the coordinator makes the blind sheets and the key from `replies.json
 ## 6. What was checked, and what was not
 
 Checked, without a window and without a request:
-- `scripts/windows/paws-trial-inert.ps1`: the real list through a model of the trace with canned replies, then the faults, in the real and in the smoke mode: 65 checks.
-- `scripts/windows/paws-trial-dry.ps1`: the path guard, the record of the backup, and the restore after an early end, with the child stopped, left to the runner, or not to be stopped; a hidden file and folder in the data; an output folder already there or redirected: 23 checks.
+- `scripts/windows/paws-trial-inert.ps1`: the real list through a model of the trace with canned replies, then the faults, in the real and in the smoke mode, and the record a real run asks for: 86 checks.
+- `scripts/windows/paws-trial-dry.ps1`: the path guard, the record of the backup, and the restore after an early end, with the child stopped, left to the runner, or not to be stopped; a hidden file and folder in the data; an output folder already there or redirected; the runner's own record of a smoke run: 25 checks.
 - `scripts/paws-trial-check.mjs`: all 16 messages go where the list says; 20 requests; the app's own gate stops at 20.
 - `app/src/lib/trial-build.test.ts`: with the switch off the page's functions behave as if the trial's lines were not there.
-- the guard's own Rust tests (`trial.rs`, 10 of them, a made-up key among them), the one with a stand-in for the credential store, and all others, compiled as an ordinary and as the trial build: 204 pass in each. None of them reaches the network.
+- the guard's own Rust tests (`trial.rs`, 11 of them, a made-up key and a watched POST among them), the one with a stand-in for the credential store, and all others, compiled as an ordinary and as the trial build: 205 pass in each. None of them reaches the network.
 - `paws-trial.ps1` refuses to start without `-VinhSaidGo`, and without a lease.
 
 Not checked (V-261):

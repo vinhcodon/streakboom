@@ -1,5 +1,6 @@
 # A stand-in for paws-trial.ps1 in paws-trial-dry.ps1: on scratch folders only it does what the real one does to the data and to a child process, then ends early.
 # STREAKBOOM_TRIAL_FAKE: stopped (the child is ended here), left (the child is left to the runner), abort (ends before the folder is emptied),
+# smokeok (as a smoke run that passed: writes its run.json and exits 0),
 # spoilt (the backup is changed meanwhile, in a hidden file only, so the restore cannot match).
 param([string]$Exe, [string]$Out, [string]$Data, [string]$Lease, [string]$LockFile, [switch]$Dry)
 $ErrorActionPreference = "Stop"
@@ -10,6 +11,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $root = Split-Path -Parent $Out
 Assert-RunPaths $Data $root; Assert-BackupRecord $root $Data $Lease
 if ($env:STREAKBOOM_TRIAL_FAKE -eq "abort") { exit 2 }
+if ($env:STREAKBOOM_TRIAL_FAKE -eq "smokeok") { @{ mode = "smoke"; outcome = "complete"; exit = 0; build = "dry"; messages = "L" } | ConvertTo-Json | Set-Content (Join-Path $Out "run.json") -Encoding utf8; exit 0 }
 Get-ChildItem -LiteralPath $Data -Force | Remove-Item -Recurse -Force
 Set-Content (Join-Path $Data "trial-trace.jsonl") "{}" -Encoding ascii; Set-Content (Join-Path $Data "pet.json") "changed" -Encoding ascii
 $p = Start-Process powershell -ArgumentList "-NoProfile", "-Command", "Start-Sleep 60" -WindowStyle Hidden -PassThru

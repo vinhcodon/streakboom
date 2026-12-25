@@ -33,7 +33,7 @@ try {
   if (Get-Process "streakboom*" -ErrorAction SilentlyContinue) { throw "a streakboom program is running" }
   if ((Get-Date).Hour -eq 23) { throw "the app's daily count starts again at midnight: not run in the last hour of the day" }
   if ((Get-TrialHash $list) -ne $ListHash) { throw "paws-trial-messages.json is not the approved list" }
-  if ($Mode -eq "real") { Assert-SmokeRun $SmokeRun $ApprovedSha256 $ListHash }
+  if ($Mode -eq "real") { Assert-SmokeRun $SmokeRun $ApprovedSha256 $ListHash (Get-FileHash -LiteralPath $MyInvocation.MyCommand.Path -Algorithm SHA256).Hash }
   $items = @(([IO.File]::ReadAllText($list, $utf8) | ConvertFrom-Json).items)
   $planned = @($items | ForEach-Object { Trial-Asks $_ }).Count
   if ($items.Count -ne 16 -or $planned -ne $script:TrialMost) { throw "the list plans $planned requests in $($items.Count) messages, wanted $($script:TrialMost) in 16" }

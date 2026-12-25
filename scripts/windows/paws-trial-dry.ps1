@@ -2,7 +2,7 @@
 # folders with a scratch lock and a hidden stand-in process. No Streakboom program, no window, no key, no request, no app data. Exit 0 all pass, 1 a failure.
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $here "live-lock.ps1"); . (Join-Path $here "lib\path-guard.ps1"); . (Join-Path $here "lib\run-backup.ps1")
+. (Join-Path $here "live-lock.ps1"); . (Join-Path $here "lib\path-guard.ps1"); . (Join-Path $here "lib\run-backup.ps1"); . (Join-Path $here "paws-trial-lib.ps1")
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("trial-dry-" + [guid]::NewGuid().ToString("N")); New-Item -ItemType Directory $scratch | Out-Null
 $fails = 0; $n = 0; $lock = Join-Path $scratch "lock.json"
 function T([bool]$ok, [string]$what) { $script:n++; if (-not $ok) { $script:fails++; Write-Host "FAIL  $what" } else { Write-Host "PASS  $what" } }
@@ -27,6 +27,11 @@ try {
     $child = if (Test-Path "$d\root\child.txt") { Get-Process -Id ([int](Get-Content "$d\root\child.txt")) -ErrorAction SilentlyContinue }
     T ($code -eq 2 -and (Get-FolderHash "$d\data") -eq $before -and (Get-Content "$d\data\hidden.txt" -Force) -eq "h" -and (Test-Path "$d\data\hiddenfolder\y.txt") -and -not $child -and -not (Test-Path "$d\root\backup") -and -not (Test-Path $lock) -and (Test-Path "$d\root\backup.json")) "ended early ($c): exit $code, data restored with its hidden file and folder, no child left, lock released"
   }
+  # what the real runner writes down is what a real run asks for afterwards; and one step short of it is not enough
+  $d = Fresh "smokeok"; $env:STREAKBOOM_TRIAL_FAKE = "smokeok"; $code = Run-Runner $d "L-smokeok" "$d\root"
+  $h = (Get-FileHash (Join-Path $here "trial-fakeharness.ps1") -Algorithm SHA256).Hash
+  $m = ""; try { Assert-SmokeRun "$d\root\t3b1\run.json" "dry" "L" $h } catch { $m = $_.Exception.Message }; T ($code -eq 0 -and $m -eq "") "the record of a finished smoke run, as the runner writes it, is accepted: exit $code $m"
+  Remove-Item "$d\root\done.txt"; $m = ""; try { Assert-SmokeRun "$d\root\t3b1\run.json" "dry" "L" $h } catch { $m = $_.Exception.Message }; T ($m -match "did not finish") "the same without done.txt is not"
   $d = Fresh "spoilt"; $env:STREAKBOOM_TRIAL_FAKE = "spoilt"; $code = Run-Runner $d "L-spoilt" "$d\root"
   T ($code -ne 0 -and (Test-Path "$d\root\backup") -and (Test-Path $lock) -and (Get-Content "$d\root\runner.txt" -Raw) -match "RESTORE MISMATCH" -and -not (Test-Path "$d\root\done.txt")) "a restore that differs in a hidden file only: exit $code, backup and lock kept"
   $h1 = Get-FolderHash "$scratch\stopped\data"; Set-Content "$scratch\stopped\data\hiddenfolder\y.txt" "z" -Encoding ascii; T ((Get-FolderHash "$scratch\stopped\data") -ne $h1) "the digest sees a change in a hidden folder"

@@ -821,7 +821,11 @@ pub fn forget_retired_keys() {
 
 pub fn load_key(p: Provider) -> Option<String> {
     #[cfg(streakboom_trial)]
-    if crate::trial::is_smoke() { return (p == Provider::Gemini).then(|| "smoke: no key was read".to_string()); } // no request is made with it
+    match crate::trial::key_source(p == Provider::Gemini) {
+        crate::trial::KeyFrom::Store => {} // a real run; `entry` below asks once more
+        crate::trial::KeyFrom::StandIn => return Some("smoke: no key was read".to_string()), // no request is made with it
+        crate::trial::KeyFrom::Nowhere => return None, // no run, or a guard that cannot be read
+    }
     entry(p.key_user(), false)
         .and_then(|e| e.get_password())
         .ok()

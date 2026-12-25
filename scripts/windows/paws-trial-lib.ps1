@@ -12,11 +12,25 @@ function Get-TrialHash([string]$file) {
   $sha = [System.Security.Cryptography.SHA256]::Create()
   try { [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.File]::ReadAllText($file, [Text.Encoding]::UTF8).Replace("`r`n", "`n")))) -replace "-", "" } finally { $sha.Dispose() }
 }
-# Throws unless $file is the run.json of a smoke run of this build and this list in which everything was as it must be
-function Assert-SmokeRun([string]$file, [string]$build, [string]$list) {
+# Throws unless $file is the run.json of a smoke run of this build, this list and this script in which everything was as it must be, and unless the runner around it
+# finished too: the program stopped, the test data back to the byte, the lease released. run.json alone is written before that. $harness: SHA-256 of paws-trial.ps1.
+function Assert-SmokeRun([string]$file, [string]$build, [string]$list, [string]$harness) {
   if (-not $file -or -not (Test-Path -LiteralPath $file)) { throw "a real run needs the run.json of the smoke run of this build (-SmokeRun)" }
-  try { $s = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json } catch { throw "$file does not read" }
+  $full = [IO.Path]::GetFullPath($file); $out = Split-Path -Parent $full; $root = Split-Path -Parent $out
+  if ((Split-Path -Leaf $full) -ne "run.json" -or (Split-Path -Leaf $out) -ne "t3b1") { throw "$file is not where the runner puts it (<run folder>\t3b1\run.json)" }
+  try { $s = Get-Content -LiteralPath $full -Raw -Encoding UTF8 | ConvertFrom-Json } catch { throw "$file does not read" }
   if (-not $build -or $s.mode -cne "smoke" -or $s.outcome -cne "complete" -or $s.exit -isnot [int] -or $s.exit -ne 0 -or $s.build -ne $build -or $s.messages -ne $list) { throw "the smoke run in $file did not pass, or was of another build or list" }
+  $done = Join-Path $root "done.txt"; $rec = Join-Path $root "runner.txt"
+  if (-not (Test-Path -LiteralPath $done) -or ([IO.File]::ReadAllText($done)).Trim() -cne "done") { throw "the runner of the smoke run did not finish (no done.txt in $root)" }
+  if (-not (Test-Path -LiteralPath $rec)) { throw "the smoke run has no record of its runner ($rec)" }
+  $lines = @([IO.File]::ReadAllLines($rec) | Where-Object { $_.Trim() })
+  $start = @($lines | Where-Object { $_ -clike "runner: lease *" }); $end = @($lines | Where-Object { $_ -clike "run finished *" })
+  if ($start.Count -ne 1 -or $end.Count -ne 1) { throw "the record of the smoke run's runner is not whole ($rec)" }
+  if (-not $harness -or $start[0] -notmatch "; build sha256 $([regex]::Escape($build)); " -or $start[0] -notmatch "; harness sha256 $([regex]::Escape($harness))($|;)") { throw "the runner of the smoke run ran another build or another script" }
+  if ($end[0] -cnotmatch '^run finished \(exit 0: ') { throw "the runner of the smoke run did not end with exit 0" }
+  if ($end[0] -cnotmatch '; program stopped: True; ') { throw "the program of the smoke run was not stopped" }
+  if ($end[0] -cnotmatch '; restored: \d+ files and folders, every hash matches; ' -or (Test-Path -LiteralPath (Join-Path $root "backup"))) { throw "the test data was not put back exactly after the smoke run" }
+  if ($end[0] -cnotmatch '; lock: released$') { throw "the lease of the smoke run was not released" }
 }
 function Trial-Asks($item) { if ($item.quiet) { @() } elseif ($item.relay) { @([string]$item.relay) } else { @($item.to) } }
 function Trial-PlanText($items) { (@($items) | ForEach-Object { "$($_.id)|$($_.text)|$(@($_.to) -join '+')|$($_.relay)|$([bool]$_.quiet)" }) -join "`n" }

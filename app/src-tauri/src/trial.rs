@@ -128,7 +128,11 @@ impl Guard {
 /// The key never comes back in a reply; if a text ever held it, it would not be written or shown.
 fn scrub(text: &str, key: &str) -> String { if key.is_empty() { text.to_string() } else { text.replace(key, "[key]") } }
 
-struct Run { guard: Guard, smoke: bool, out: Box<dyn Write + Send>, seq: u64, broken: bool, now: fn() -> u64 }
+/// What a run may do in the place of the POST. Real must be known for certain: nothing takes it as a default.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode { Smoke, Real }
+
+struct Run { guard: Guard, mode: Mode, out: Box<dyn Write + Send>, seq: u64, broken: bool, now: fn() -> u64 }
 
 impl Run {
     /// One line of the trace, handed to Windows whole when this returns true. After a failed write nothing more goes out.
@@ -143,7 +147,7 @@ impl Run {
     fn refused(&mut self, what: &str, why: &str) { self.write("refused", json!({ "what": what, "why": why })); }
     fn start(&mut self, run: &str) -> bool {
         let plan: Value = serde_json::from_str(PLAN).unwrap_or(Value::Null);
-        self.write("start", json!({ "guard": MARKER, "run": run, "mode": if self.smoke { "smoke" } else { "real" }, "provider": "gemini", "model": MODEL, "most": MOST, "version": env!("CARGO_PKG_VERSION"), "plan": plan }))
+        self.write("start", json!({ "guard": MARKER, "run": run, "mode": if self.mode == Mode::Real { "real" } else { "smoke" }, "provider": "gemini", "model": MODEL, "most": MOST, "version": env!("CARGO_PKG_VERSION"), "plan": plan }))
     }
     fn send(&mut self, text: &str, quiet: bool) -> bool {
         match self.guard.send(text, quiet) {
@@ -157,9 +161,10 @@ impl Run {
             Err(why) => { self.refused("request", &why); Err(no()) }
         }
     }
-    fn attempt(&mut self, p: Provider, model: &str) -> Result<u32, AiError> {
+    /// The attempt and the mode it is made in, admitted and written in one step.
+    fn attempt(&mut self, p: Provider, model: &str) -> Result<(u32, Mode), AiError> {
         match self.guard.attempt(p, model) {
-            Ok(n) => if self.write("attempt", json!({ "n": n, "sent": !self.smoke })) { Ok(n) } else { Err(no()) },
+            Ok(n) => if self.write("attempt", json!({ "n": n, "sent": self.mode == Mode::Real })) { Ok((n, self.mode)) } else { Err(no()) },
             Err(why) => { self.refused("attempt", &why); Err(no()) }
         }
     }
@@ -181,16 +186,23 @@ fn canned(n: u32) -> String {
     };
     format!("[smoke] {words} ({n})")
 }
-/// Which entry of the credential store may be opened: the shared Gemini one, to read it, in a real run. `run`: the mode of the run, None when none was started.
-fn store_may(run: Option<bool>, shared: bool, write: bool) -> bool { run == Some(false) && shared && !write }
+/// Where a key comes from. `run`: the mode of the run; None when none was started or the guard cannot be read, and then there is no key.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum KeyFrom { Nowhere, StandIn, Store }
+fn key_from(run: Option<Mode>, shared: bool) -> KeyFrom {
+    match (run, shared) { (Some(Mode::Real), true) => KeyFrom::Store, (Some(Mode::Smoke), true) => KeyFrom::StandIn, _ => KeyFrom::Nowhere }
+}
+/// Which entry of the credential store may be opened: the shared Gemini one, to read it, in a real run.
+fn store_may(run: Option<Mode>, shared: bool, write: bool) -> bool { !write && key_from(run, shared) == KeyFrom::Store }
 fn no() -> AiError { AiError::new(Kind::Network, "trial: refused") }
 
-/// The mode has no default: exactly one of the two words. True for a smoke run.
-fn mode(word: Option<&str>) -> Option<bool> { match word { Some("smoke") => Some(true), Some("real") => Some(false), _ => None } }
+/// The mode has no default: exactly one of the two words. 
+fn mode(word: Option<&str>) -> Option<Mode> { match word { Some("smoke") => Some(Mode::Smoke), Some("real") => Some(Mode::Real), _ => None } }
 
 static RUN: OnceLock<Mutex<Run>> = OnceLock::new();
 /// The guard of this process; before its start, or after a panic inside it, nothing is allowed.
-fn with<T>(f: impl FnOnce(&mut Run) -> T) -> Option<T> { RUN.get().and_then(|r| r.lock().ok().map(|mut r| f(&mut r))) }
+fn with<T>(f: impl FnOnce(&mut Run) -> T) -> Option<T> { with_in(RUN.get(), f) }
+fn with_in<T>(run: Option<&Mutex<Run>>, f: impl FnOnce(&mut Run) -> T) -> Option<T> { run.and_then(|r| r.lock().ok().map(|mut r| f(&mut r))) }
 
 /// A request that did not come from the talk (a note, a check of a key, the list of models): never, and the run is over.
 pub fn refuse(what: &str) -> AiError {
@@ -198,17 +210,23 @@ pub fn refuse(what: &str) -> AiError {
     no()
 }
 pub fn call(a: &Ask) -> Result<(), AiError> { with(|r| r.call(a)).unwrap_or_else(|| Err(no())) }
-pub fn is_smoke() -> bool { with(|r| r.smoke).unwrap_or(false) }
+/// Asked before a key is read (brain.rs); `shared`: the shared Gemini one.
+pub fn key_source(shared: bool) -> KeyFrom { key_from(with(|r| r.mode), shared) }
 /// Asked by the one function that opens the credential store (brain.rs). An attempt to change it also ends the run.
 pub fn store_open(shared: bool, write: bool) -> bool {
     if write { refuse("a change of a stored key"); }
-    store_may(with(|r| r.smoke), shared, write)
+    store_may(with(|r| r.mode), shared, write)
 }
-/// The one place where a POST is made: counted and written before it, its outcome after it.
-pub fn once(p: Provider, key: &str, model: &str, post: impl FnOnce() -> Result<String, AiError>) -> Result<String, AiError> {
-    let n = with(|r| r.attempt(p, model)).unwrap_or_else(|| Err(no()))?;
-    let out = if is_smoke() { std::thread::sleep(std::time::Duration::from_millis(400)); Ok(canned(n)) } else { post() }; // not under the lock: the page goes on writing to the trace meanwhile
-    with(|r| r.answered(n, out, key)).unwrap_or_else(|| Err(no()))
+/// The one place where a POST is made: counted and written before it, its outcome after it. `post` runs only for an attempt that was admitted as a real one.
+pub fn once(p: Provider, key: &str, model: &str, post: impl FnOnce() -> Result<String, AiError>) -> Result<String, AiError> { once_in(RUN.get(), p, key, model, post) }
+fn once_in(run: Option<&Mutex<Run>>, p: Provider, key: &str, model: &str, post: impl FnOnce() -> Result<String, AiError>) -> Result<String, AiError> {
+    // the number and the mode come out of one step under the lock; the mode is not asked again, and without an answer nothing is posted
+    let (n, mode) = with_in(run, |r| r.attempt(p, model)).unwrap_or_else(|| Err(no()))?;
+    let out = match mode { // not under the lock: the page goes on writing to the trace meanwhile
+        Mode::Real => post(),
+        Mode::Smoke => { std::thread::sleep(std::time::Duration::from_millis(400)); Ok(canned(n)) }
+    };
+    with_in(run, |r| r.answered(n, out, key)).unwrap_or_else(|| Err(no()))
 }
 /// The page's own log lines, whole, in the same numbering.
 pub fn log_line(line: &str) { with(|r| r.write("log", json!({ "t": line }))); }
@@ -226,12 +244,12 @@ mod build {
     /// An error ends the program before it does anything, so a second start in the same run has no budget of its own.
     pub fn start(identifier: &str) -> Result<(), String> {
         if !crate::duo::is_test_build(identifier) { return Err("the trial build runs with the test identifier only".into()); }
-        let smoke = mode(std::env::var("STREAKBOOM_TRIAL_MODE").ok().as_deref()).ok_or("no mode was named")?;
+        let mode = mode(std::env::var("STREAKBOOM_TRIAL_MODE").ok().as_deref()).ok_or("no mode was named")?;
         let dir = PathBuf::from(std::env::var_os("APPDATA").ok_or("no data folder")?).join(identifier);
         let run = std::env::var("STREAKBOOM_TRIAL_RUN").ok().filter(|r| r.len() >= 8 && r.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).ok_or("the trial build is started by its harness only")?;
         let guard = Guard::new(PLAN)?;
         let file = fs::OpenOptions::new().write(true).create_new(true).open(dir.join(TRACE_FILE)).map_err(|_| "a run was already started in this data folder")?;
-        let mut r = Run { guard, smoke, out: Box::new(file), seq: 0, broken: false, now };
+        let mut r = Run { guard, mode, out: Box::new(file), seq: 0, broken: false, now };
         if !r.start(&run) { return Err("the trace could not be written".into()); }
         RUN.set(Mutex::new(r)).map_err(|_| "started twice".to_string())
     }
@@ -259,7 +277,7 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
     }
     impl Mem { fn text(&self) -> String { String::from_utf8(self.0.lock().unwrap().clone()).unwrap() } }
-    fn run() -> (Run, Mem) { let m = Mem::default(); (Run { guard: Guard::new(PLAN).unwrap(), smoke: false, out: Box::new(m.clone()), seq: 0, broken: false, now: || 7 }, m) }
+    fn run() -> (Run, Mem) { let m = Mem::default(); (Run { guard: Guard::new(PLAN).unwrap(), mode: Mode::Real, out: Box::new(m.clone()), seq: 0, broken: false, now: || 7 }, m) }
     fn turn(text: &str) -> Vec<Turn> { vec![Turn { role: "user".into(), text: text.into() }] }
     fn ask<'a>(pet: &'a str, h: &'a [Turn], relay: bool) -> Ask<'a> {
         Ask { pet: Some(pet), duo: true, provider: Provider::Gemini, model: MODEL, lang: "vi", gentle: false, history: h, situation: if relay { "The person asked Peak to ask you something, and Peak has turned to you." } else { "The person is talking to you." }, extras: false }
@@ -269,7 +287,7 @@ mod tests {
         let (mut r, m) = run();
         for i in r.guard.items.clone().iter().take(n) {
             assert!(r.send(&i.text, i.quiet));
-            for p in i.asks() { r.call(&ask(p, &turn(&i.text), i.relay.is_some())).unwrap(); let k = r.attempt(Provider::Gemini, MODEL).unwrap(); r.answered(k, Ok("ok".into()), "").unwrap(); }
+            for p in i.asks() { r.call(&ask(p, &turn(&i.text), i.relay.is_some())).unwrap(); let k = r.attempt(Provider::Gemini, MODEL).unwrap().0; r.answered(k, Ok("ok".into()), "").unwrap(); }
         }
         (r, m)
     }
@@ -332,7 +350,7 @@ mod tests {
     fn the_first_failure_ends_it_and_the_second_pet_is_not_asked() {
         for k in [Kind::Server, Kind::Network, Kind::Model, Kind::RateLimit, Kind::InvalidKey, Kind::Empty] {
             let (mut r, _) = run(); let t = r.guard.items[0].text.clone(); r.send(&t, false);
-            r.call(&ask("peak", &turn(&t), false)).unwrap(); let n = r.attempt(Provider::Gemini, MODEL).unwrap();
+            r.call(&ask("peak", &turn(&t), false)).unwrap(); let n = r.attempt(Provider::Gemini, MODEL).unwrap().0;
             assert!(r.answered(n, Err(AiError::new(k, "x")), "").is_err());
             assert!(r.call(&ask("paws", &turn(&t), false)).is_err()); assert_eq!((r.guard.calls, r.guard.attempts), (1, 1));
         }
@@ -350,7 +368,7 @@ mod tests {
         const KEY: &str = "AIzaMADEUP-not-a-real-key-0123456789";
         for out in [Ok(format!("here is {KEY} for you")), Err(AiError::new(Kind::InvalidKey, format!("transport: https://example.test/v1?key={KEY} x-goog-api-key: {KEY}")))] {
             let (mut r, m) = run(); assert!(r.start("test-run-1")); let t = r.guard.items[0].text.clone(); r.send(&t, false);
-            r.call(&ask("peak", &turn(&t), false)).unwrap(); let n = r.attempt(Provider::Gemini, MODEL).unwrap();
+            r.call(&ask("peak", &turn(&t), false)).unwrap(); let n = r.attempt(Provider::Gemini, MODEL).unwrap().0;
             let back = match r.answered(n, out, KEY) { Ok(t) => t, Err(e) => e.message };
             assert!(!back.contains(KEY));
             for bad in [KEY, "MADEUP", "x-goog", "https://", "transport"] { assert!(!m.text().contains(bad), "{bad}"); }
@@ -358,16 +376,43 @@ mod tests {
     }
     #[test]
     fn a_smoke_run_says_so_and_only_a_real_one_may_read_the_shared_key() {
-        assert_eq!((mode(Some("smoke")), mode(Some("real")), mode(Some("")), mode(Some("Real")), mode(None)), (Some(true), Some(false), None, None, None));
-        for (run, shared, write, want) in [(Some(false), true, false, true), (Some(false), true, true, false), (Some(false), false, false, false), (Some(true), true, false, false), (None, true, false, false), (None, true, true, false)] {
-            assert_eq!(store_may(run, shared, write), want, "{run:?} {shared} {write}");
+        assert_eq!((mode(Some("smoke")), mode(Some("real")), mode(Some("")), mode(Some("Real")), mode(None)), (Some(Mode::Smoke), Some(Mode::Real), None, None, None));
+        for (run, shared, from) in [(Some(Mode::Real), true, KeyFrom::Store), (Some(Mode::Real), false, KeyFrom::Nowhere), (Some(Mode::Smoke), true, KeyFrom::StandIn), (Some(Mode::Smoke), false, KeyFrom::Nowhere), (None, true, KeyFrom::Nowhere), (None, false, KeyFrom::Nowhere)] {
+            assert_eq!(key_from(run, shared), from, "{run:?} {shared}");
+            assert_eq!(store_may(run, shared, false), from == KeyFrom::Store); assert!(!store_may(run, shared, true));
         }
         for smoke in [true, false] {
-            let (mut r, m) = run(); r.smoke = smoke; assert!(r.start("test-run-1"));
+            let (mut r, m) = run(); r.mode = if smoke { Mode::Smoke } else { Mode::Real }; assert!(r.start("test-run-1"));
             let t = r.guard.items[0].text.clone(); r.send(&t, false); r.call(&ask("peak", &turn(&t), false)).unwrap(); r.attempt(Provider::Gemini, MODEL).unwrap();
             assert!(m.text().contains(if smoke { "\"mode\":\"smoke\"" } else { "\"mode\":\"real\"" }) && m.text().contains(if smoke { "\"sent\":false" } else { "\"sent\":true" }));
         }
         assert!((1..=20).all(|n| canned(n).starts_with("[smoke] ") && canned(n).split_whitespace().count() <= 40) && canned(3).chars().count() > 200);
+    }
+    #[test]
+    fn a_post_is_made_only_for_an_attempt_admitted_as_a_real_one() {
+        use std::cell::Cell;
+        let posted = Cell::new(0);
+        let post = || { posted.set(posted.get() + 1); Ok("a real answer".to_string()) };
+        let ready = |mode| { let (mut r, m) = run(); r.mode = mode; let t = r.guard.items[0].text.clone(); r.send(&t, false); r.call(&ask("peak", &turn(&t), false)).unwrap(); (Mutex::new(r), m) };
+        // the spy itself works: a real run posts, once
+        let (r, m) = ready(Mode::Real);
+        assert_eq!(once_in(Some(&r), Provider::Gemini, "made-up-key-123", MODEL, post).unwrap(), "a real answer"); assert_eq!(posted.get(), 1); assert!(m.text().contains("\"sent\":true"));
+        assert!(once_in(Some(&r), Provider::Gemini, "made-up-key-123", MODEL, post).is_err()); assert_eq!(posted.get(), 1, "a second attempt");
+        // a smoke run never does
+        let (r, m) = ready(Mode::Smoke);
+        assert!(once_in(Some(&r), Provider::Gemini, "made-up-key-123", MODEL, post).unwrap().starts_with("[smoke] ")); assert_eq!(posted.get(), 1); assert!(m.text().contains("\"sent\":false"));
+        // no guard, and a guard that cannot be read: no post, no key, no entry of the store, in either mode
+        assert!(once_in(None, Provider::Gemini, "made-up-key-123", MODEL, post).is_err()); assert_eq!(posted.get(), 1);
+        for mode in [Mode::Real, Mode::Smoke] {
+            let (r, m) = ready(mode);
+            std::thread::scope(|s| { assert!(s.spawn(|| { let _held = r.lock().unwrap(); panic!("poisons the guard, on purpose") }).join().is_err()); });
+            let before = m.text();
+            assert!(once_in(Some(&r), Provider::Gemini, "made-up-key-123", MODEL, post).is_err()); assert_eq!((posted.get(), m.text()), (1, before));
+            let seen = with_in(Some(&r), |r| r.mode); assert_eq!((seen, key_from(seen, true), store_may(seen, true, false)), (None, KeyFrom::Nowhere, false));
+        }
+        // the trace cannot be written: no post either
+        let (r, m) = ready(Mode::Real); *m.1.lock().unwrap() = true;
+        assert!(once_in(Some(&r), Provider::Gemini, "made-up-key-123", MODEL, post).is_err()); assert_eq!(posted.get(), 1);
     }
     #[test]
     fn a_plan_over_the_limit_is_no_plan() {
@@ -378,6 +423,6 @@ mod tests {
     fn before_its_start_the_guard_allows_nothing() {
         assert!(call(&ask("peak", &turn("Chào hai bạn, hôm nay trời lạnh ghê."), false)).is_err());
         assert!(once(Provider::Gemini, "k", MODEL, || panic!("no POST")).is_err());
-        assert!(!is_smoke() && !store_open(true, false) && !store_open(true, true));
+        assert!(key_source(true) == KeyFrom::Nowhere && !store_open(true, false) && !store_open(true, true));
     }
 }
