@@ -3,7 +3,8 @@
 Release notes of every version of Streakboom, newest first. **GitHub keeps the latest release and the one right before it** (installer and update manifest; the previous one is a way back if the newest is bad); when a new version is published, anything older is deleted together with its tag and its notes stay here (ADR-0028). The git history keeps every commit.
 
 ## 0.12.0 (2026-12-25)
-- **Paws, Peak's dog, can come to visit.** Choose Invite Paws in from the tray menu, or type call Paws (gọi Paws, Pawsを呼んで) as a whole message. Paws joins the chat box beside Peak and talks with the brain and the key you already set for Peak; without a key it says a few scripted lines. Peak introduces Paws once, the first time. Paws goes home when you choose See Paws out or type Paws go home (Paws về, Paws帰って), and the chat box stays until you close it.
+- **Paws, Peak's dog, can come to visit.** Choose Invite Paws in from the tray menu, or type call Paws (gọi Paws, Pawsを呼んで) as a whole message: Paws joins the chat box beside Peak and talks with the brain and the key you already set for Peak.
+- Without a key Paws says a few scripted lines. Peak introduces Paws once, the first time. Paws goes home when you choose See Paws out or type Paws go home (Paws về, Paws帰って), and the chat box stays until you close it.
 - Peak and Paws share one count of chats a day: 60, or 120 on a day when Paws has joined. If you never invite Paws, the limit stays 60.
 - During a visit, when the AI cannot be reached, Peak or Paws now tells you in words: no internet, a key that no longer works, or a problem to try again later.
 - The tray menu has an item to invite Paws and no Show / Hide item any more. A click on the tray icon still shows or hides Peak while the chat box is closed; with the box open, the click hides the box first.
