@@ -34,11 +34,11 @@ test("Chapter 2 exists in English, Vietnamese and Japanese; the scene's own word
   }
 });
 
-test("it says it is a story and not a feature, and Peak the only desktop character; no promise of Paws in the app, no illustration claimed", () => {
+test("it says it is a story from an experiment, and that since 0.12.0 Paws can visit the chat when invited; no illustration claimed", () => {
   const en = text(page(b, "/story/chapter-2/").html), vi = text(page(b, "/vi/story/chapter-2/").html), ja = text(page(b, "/ja/story/chapter-2/").html);
-  assert.match(ja, /お知らせではなく、物語です。Pawsはアプリには入っていませんし、デスクトップにいるキャラクターは今もPeakだけです/);
-  assert.match(en, /not an announcement: Paws is not part of the app, and Peak is still the only desktop character/);
-  assert.match(vi, /không phải thông báo: Paws không nằm trong ứng dụng, và Peak vẫn là nhân vật duy nhất/);
+  assert.match(ja, /アプリの説明ではなく、物語です。0\.12\.0からは、招くとPawsがチャットに遊びに来ます/);
+  assert.match(en, /not a description of the app; since version 0\.12\.0, Paws can visit the chat when you invite it/);
+  assert.match(vi, /không phải mô tả ứng dụng; từ bản 0\.12\.0, Paws có thể ghé khung chat khi bạn mời/);
   // C4 gate G4: Paws never judges the person's speed; the old line about the same paragraph is gone
   assert.doesNotMatch(en, /same paragraph as last time|It was\. I finished/); assert.doesNotMatch(vi, /vẫn là cái đoạn lần trước|Đúng là cái đoạn lần trước|mình tới đúng lúc/);
   // Vinh's rewrite of Peak's two sections: Peak teases Paws and the bug, never the person; the old lines are gone

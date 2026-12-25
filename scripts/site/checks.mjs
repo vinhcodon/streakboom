@@ -66,7 +66,7 @@ const OUTDATED = [
   [/the left mouse button|nút trái chuột|マウスの左ボタン/, "'the left mouse button' (since 0.3.0 the app reads the primary button, the one you click with)"],
   [/(are|is) in English and Vietnamese\b(?! and)|are in English and Vietnamese only|bằng tiếng Anh và tiếng Việt\.|英語とベトナム語です/, "'English and Vietnamese only' (the app has spoken Japanese since 0.3.0)"],
   [/quiet hours|chattiness|giờ yên tĩnh|mức nói nhiều|静かな時間帯|おしゃべり度/i, "'quiet hours' or 'chattiness' (0.3.2 removed both settings: Peak decides, and it is quiet at night)"],
-  [/(Gemini, Claude (or|and) OpenAI)|(Gemini、Claude、OpenAI)|(Gemini, Claude hoặc OpenAI)|(three (AI )?brains)/i, "three brains (Groq is the fourth since 0.3.0)"],
+  [/Gemini(, |、)Groq|(four (AI )?brains)/i, "Groq as a brain (0.12.0 removed it)"],
   // 0.4.0 (ADR-0056, ADR-0057, ADR-0059): Peak is not a character who needs you, and nothing here is a health claim
   [/\blonel(y|iness)\b|cô đơn|さみし|寂し|さびし/i, "'lonely' (0.4.0: your absence costs nothing; there is no lonely state; no claim about loneliness)"],
   [/\bstreaks?\b|chuỗi ngày|連続/i, "a streak (0.4.0 removed streaks and the counting of days)"],
@@ -482,7 +482,7 @@ export function check({ ctx, pages, files, out }) {
   if (!files["llms.txt"].includes(PATHS.feed)) bad("llms.txt does not mention the changelog feed");
 
   for (const f of ["llms.txt", "llms-full.txt"]) {
-    for (const word of ["Japanese", "Gemini, Groq, Claude, OpenAI", "Free tiers with limits: Gemini and Groq"]) {
+    for (const word of ["Japanese", "Gemini, Claude, OpenAI", "Free tiers with limits: Gemini. Paid"]) {
       if (!files[f].includes(word)) bad(`${f}: does not state "${word}"`);
     }
   }

@@ -122,9 +122,9 @@ test("outdated wording in Japanese (the app is not in Japanese)", () => fails((c
   const p = page(c, "/ja/");
   p.html = p.html.replace("</main>", "<p>アプリの画面とPeakのセリフは英語とベトナム語です。</p></main>");
 }, /English and Vietnamese only/));
-test("three brains in llms.txt", () => fails((c) => {
-  c.files["llms.txt"] += "\nAn optional AI brain (Gemini, Claude or OpenAI).\n";
-}, /Groq is the fourth/));
+test("Groq as a brain in llms.txt", () => fails((c) => {
+  c.files["llms.txt"] += "\nAn optional AI brain (Gemini, Groq, Claude or OpenAI).\n";
+}, /0\.12\.0 removed it/));
 test("old wording may stay in the release notes of the changelog page", () => {
   const c = clone();
   const p = page(c, "/changelog/");
@@ -346,10 +346,10 @@ test("the absence promise says it costs nothing, and the page says Made for adul
   assert.match(page(c, "/how-it-works/").html, /Who is Streakboom for\?/);
   assert.match(c.files["llms-full.txt"], /made for adults \(18\+\)/i);
 });
-test("the right click pushes, the left click pokes, and the tray icon holds the menu", () => {
+test("the right click asks to step aside, the left click pokes, and the tray icon holds the menu", () => {
   const how = page(clone(), "/how-it-works/").html;
   assert.match(how, /<th>Left-click once<\/th>/);
-  assert.match(how, /<th>Right-click it<\/th><td>A push away from the pointer/);
+  assert.match(how, /<th>Right-click it<\/th><td>It looks at the pointer/);
   assert.match(how, /<th>The tray icon<\/th><td>A click shows or hides Peak/);
 });
 test("the research is a link to GitHub on the privacy pages, labelled as evidence, with no page of its own", () => {
