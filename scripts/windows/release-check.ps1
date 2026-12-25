@@ -35,7 +35,7 @@ param(
   [string]$OwnLocal = "$env:LOCALAPPDATA\com.streakboom.releasecheck",
   [string]$LockFile = "D:\Claude\projects\streakboom-live.lock", [ValidateSet("", "Gate")][string]$NoProviderBy = "",
   [string]$GateCommit = "", [string]$ApprovedSha256 = "", [double]$RunSec = 90, [string]$Cases = "plain,flags,upgrade-0.10.0,upgrade-0.11.11,invite,invite-flags",
-  [string]$SavedShortcutCase = "upgrade-0.11.11", [switch]$Dry, [string]$Fault = "none", [string]$FaultCase = "", [string]$DryConnections = "", [switch]$DryHotkeyTaken, [int]$DryStallMs = 0
+  [string]$SavedShortcutCase = "upgrade-0.11.11", [switch]$Dry, [string]$Fault = "none", [string]$FaultCase = "", [string]$DryConnections = "", [ValidateSet("", "silent", "die")][string]$DryWatchFault = "", [switch]$DryHotkeyTaken, [int]$DryStallMs = 0
 )
 $ErrorActionPreference = "Stop"
 $caseList = @($Cases -split "[,\s]+" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -56,6 +56,7 @@ $identitySec = [Math]::Min(20, $RunSec * 0.5) # the program must have written in
 
 function Refuse([string]$Why) { if ($Root -and (Test-Path $Root)) { Add-Content (Join-Path $Root "runner.txt") "REFUSED: $Why" }; Write-Output "REFUSED: $Why"; exit 2 }
 
+$watch = $null
 # ---- preflight: nothing is started or written to the data folder before all of it passes
 if (-not $Root) { Refuse "no -Root" }
 if (Test-Path -LiteralPath $Root) { Refuse "-Root $Root exists: give a new folder" }
@@ -114,8 +115,9 @@ try {
     $isFault = $Dry -and $case -eq $FaultCase
     $f = if ($isFault) { $Fault } else { "none" }
     $dc = if ($isFault) { $DryConnections } else { "" }
-    $watch = Start-ConnWatch -DryFile $dc -EveryMs $sampleMs -StallMs $(if ($isFault -or $FaultCase -eq "") { $DryStallMs } else { 0 })
-    Start-Sleep -Milliseconds 300 # the watch's thread is up and waiting before the program starts
+    $watchStartError = ""
+    try { $watch = Start-ConnWatch -Dir $Root -DryFile $dc -EveryMs $sampleMs -StallMs $(if ($isFault -or $FaultCase -eq "") { $DryStallMs } else { 0 }) -Fault $(if ($isFault -or $FaultCase -eq "") { $DryWatchFault } else { "" }) }
+    catch { $watch = $null; $watchStartError = $_.Exception.Message } # the case goes on; its connection row is VOID
     $job = New-PerfJob
     $startUtc = [DateTime]::UtcNow # just before the process is created: the gap to the first sample is counted from here (no Get-Process in between)
     $rootPid = if ($Dry) {
@@ -144,7 +146,7 @@ try {
       if (-not $probed) { $hot = Get-HotkeysHeld; $probed = $true }
     }
     $alive = [bool](Get-Process -Id $rootPid -ErrorAction SilentlyContinue)
-    $w = Stop-ConnWatch $watch
+    $w = Stop-ConnWatch $watch $watchStartError; $watch = $null
     $conns = $w.conns; $samples = $w.samples; $maxGap = $w.maxGap
     Close-PerfJob $job # ends the whole tree
     Start-Sleep -Milliseconds 500
@@ -166,7 +168,7 @@ try {
       Result $case "shortcut unset" (PassFail ($keyBox -eq "")) $(if ($keyBox) { "duo-keys.json holds '$keyBox' on fresh data" } else { "no shortcut saved" })
     }
     $watchDetail = "{0} samples, largest gap {1:N0} ms at {3:N0} ms after the start (start to first sample included; that gap: {4}){2}" -f $samples, $maxGap, $(if ($w.error) { "; the watch stopped: $($w.error)" } else { "" }), $w.maxGapAt, $w.why
-    $connOutcome = if ($conns.Count) { "FAIL" } elseif ($maxGap -gt $maxGapMs -or $w.error -or -not $w.finished -or $samples -lt 2) { "VOID" } else { "pass" }
+    $connOutcome = Get-ConnOutcome $w $maxGapMs
     Result $case "no remote connection" $connOutcome $(if ($conns.Count) { ((@($conns | Select-Object -Unique)) -join " ") + "; $watchDetail" } else { $watchDetail })
     if ($old) {
       foreach ($k in @("pet", "memory")) {
@@ -183,6 +185,7 @@ try {
     Remove-Item -LiteralPath $Data -Recurse -Force
   }
 } finally {
+  Close-ConnWatch $watch # a case cut short by an error leaves no watch behind
   Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | ForEach-Object { Remove-Item "env:$($_.Name)" }
   foreach ($k in $saved.Keys) { Set-Item "env:$k" $saved[$k] }
   if (Test-Path -LiteralPath (Join-Path $Data ".releasecheck-seeded")) { Remove-Item -LiteralPath $Data -Recurse -Force -ErrorAction SilentlyContinue }

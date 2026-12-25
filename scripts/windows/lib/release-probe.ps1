@@ -128,19 +128,24 @@ namespace ReleaseProbe {
 $script:WatchMainCs = @'
 
 namespace ReleaseProbe {
-  // The watch as a process of its own (connwatch.exe, compiled by Start-ConnWatch): stdin "target <pid> <utc ticks>", then "stop"; stdout "ready" once
-  // warm, then the result lines and "end". Started before the program, at above-normal priority.
+  // The watch as a process of its own (rcwatch-<hash>.exe, compiled by Start-ConnWatch into the run's folder): arguments dry file, every ms, stall ms,
+  // the script's pid, and a dry fault; stdin "target <pid> <utc ticks>", then "stop"; stdout "ready" once warm, then the result lines and "end".
+  // It always ends: on "stop", when its stdin closes (the script ended or was killed, so the pipe broke), and when the script's process is gone
+  // (waited on by handle, so a reused pid cannot keep it alive).
   public static class WatchMain {
     static string F(double v) { return v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture); }
     public static int Main(string[] a) {
       try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
+      try { var parent = Process.GetProcessById(int.Parse(a[3])); var pw = new Thread(() => { parent.WaitForExit(); Environment.Exit(3); }); pw.IsBackground = true; pw.Start(); }
+      catch { return 3; } // the script is already gone
+      string fault = a.Length > 4 ? a[4] : "";
       var w = new Watch(a[0] == "-" ? "" : a[0], int.Parse(a[1]), int.Parse(a[2]));
       w.Begin(); w.Warm.WaitOne(10000);
-      Console.WriteLine("ready"); Console.Out.Flush();
+      if (fault != "silent") { Console.WriteLine("ready"); Console.Out.Flush(); } // dry: "silent" never says ready
       string line;
       while ((line = Console.ReadLine()) != null) {
         var p = line.Split(' ');
-        if (p[0] == "target") w.Target(int.Parse(p[1]), long.Parse(p[2]));
+        if (p[0] == "target") { w.Target(int.Parse(p[1]), long.Parse(p[2])); if (fault == "die") { Thread.Sleep(1000); Environment.Exit(4); } } // dry: "die" ends in the case
         else if (p[0] == "stop") break;
       }
       long stopAt = DateTime.UtcNow.Ticks;
@@ -181,25 +186,47 @@ function Get-RemoteConnections([int[]]$Pids, [string]$DryFile = "") {
 # collection made a 281 ms gap. The first case follows the preflight's work (the build's hash, the real folders' listing), so its first collection is
 # likely the largest; that is an inference, not seen. In its own small process the watch shares no heap with this script. Whatever still holds it
 # (the machine itself, the disk, a scan) is now named in the row, and still makes the case VOID.
-function Get-ConnWatchExe([string]$Dir = [IO.Path]::GetTempPath()) {
+# Its name does not start with "streakboom" (C1 c1-c3-live-84), so no check for a running Peak (Get-Process "streakboom*") can take it for the program,
+# and no runner can stop it as the program under test. It is compiled into the run's own folder (a new folder each run, never %TEMP%), and its SHA-256
+# is recorded at the build and compared before every start: a file changed in between is refused, never run.
+$script:WatchExe = $null
+function Get-ConnWatchExe([Parameter(Mandatory = $true)][string]$Dir) {
+  if ($script:WatchExe -and $script:WatchExe.dir -eq $Dir) {
+    if ((Get-FileHash -LiteralPath $script:WatchExe.path -Algorithm SHA256).Hash -ne $script:WatchExe.sha) { throw "the watch program in $Dir changed after it was built: refused" } # [check:watch-hash]
+    return $script:WatchExe.path
+  }
   $src = $script:ProbeCs + "`n" + $script:WatchMainCs
-  $h = [BitConverter]::ToString((New-Object Security.Cryptography.SHA256Managed).ComputeHash([Text.Encoding]::UTF8.GetBytes($src))).Replace("-", "").Substring(0, 12)
-  $exe = Join-Path $Dir "streakboom-connwatch-$h.exe"
-  if (-not (Test-Path -LiteralPath $exe)) { Add-Type -TypeDefinition $src -OutputAssembly $exe -OutputType ConsoleApplication }
+  $exe = Join-Path $Dir ("rcwatch-{0}.exe" -f [guid]::NewGuid().ToString("N").Substring(0, 8))
+  Add-Type -TypeDefinition $src -OutputAssembly $exe -OutputType ConsoleApplication
+  $script:WatchExe = @{ dir = $Dir; path = $exe; sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash }
   $exe
 }
-function Start-ConnWatch([string]$DryFile = "", [int]$EveryMs = 50, [int]$StallMs = 0) {
-  $psi = New-Object Diagnostics.ProcessStartInfo (Get-ConnWatchExe)
-  $psi.Arguments = '"{0}" {1} {2}' -f $(if ($DryFile) { $DryFile } else { "-" }), $EveryMs, $StallMs
+function Start-ConnWatch([Parameter(Mandatory = $true)][string]$Dir, [string]$DryFile = "", [int]$EveryMs = 50, [int]$StallMs = 0, [string]$Fault = "") {
+  $psi = New-Object Diagnostics.ProcessStartInfo (Get-ConnWatchExe $Dir)
+  $psi.Arguments = '"{0}" {1} {2} {3} "{4}"' -f $(if ($DryFile) { $DryFile } else { "-" }), $EveryMs, $StallMs, $PID, $Fault
   $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.CreateNoWindow = $true
   $p = [Diagnostics.Process]::Start($psi)
   $r = $p.StandardOutput.ReadLineAsync()
-  if (-not $r.Wait(20000) -or $r.Result -ne "ready") { try { $p.Kill() } catch {}; throw "the connection watch did not start" }
+  if (-not $r.Wait(20000) -or $r.Result -ne "ready") { try { $p.Kill() } catch {}; throw "the connection watch did not say it was ready within 20 s" }
   [pscustomobject]@{ p = $p }
 }
-function Set-ConnWatchTarget($W, [int]$ProcessId, [DateTime]$StartUtc) { $W.p.StandardInput.WriteLine("target $ProcessId $($StartUtc.ToUniversalTime().Ticks)"); $W.p.StandardInput.Flush() }
-function Stop-ConnWatch($W) {
-  $o = [pscustomobject]@{ conns = @(); samples = 0; maxGap = [double]::MaxValue; maxGapAt = 0.0; why = ""; error = ""; finished = $false }
+function Set-ConnWatchTarget($W, [int]$ProcessId, [DateTime]$StartUtc) {
+  if (-not $W) { return }
+  try { $W.p.StandardInput.WriteLine("target $ProcessId $($StartUtc.ToUniversalTime().Ticks)"); $W.p.StandardInput.Flush() } catch { } # a dead watch is judged at the stop
+}
+# Ends the watch's process whatever state it is in (the check's finally calls it too).
+function Close-ConnWatch($W) { if ($W -and $W.p -and -not $W.p.HasExited) { try { $W.p.Kill(); [void]$W.p.WaitForExit(2000) } catch { } } }
+# What the row says: FAIL on any connection seen; VOID when the watch did not work (did not start, died, stopped early, fewer than two samples) or missed
+# more than the limit; pass otherwise.
+function Get-ConnOutcome($W, [double]$MaxGapMs) {
+  if (@($W.conns).Count) { return "FAIL" }
+  $broken = [bool]$W.error -or -not $W.finished -or $W.samples -lt 2 # [check:watch-broken]
+  if ($broken -or $W.maxGap -gt $MaxGapMs) { return "VOID" }
+  "pass"
+}
+function Stop-ConnWatch($W, [string]$StartError = "") {
+  $o = [pscustomobject]@{ conns = @(); samples = 0; maxGap = 0.0; maxGapAt = 0.0; why = ""; error = ""; finished = $false }
+  if (-not $W) { $o.error = "the watch did not start: $StartError"; return $o }
   $conns = New-Object System.Collections.ArrayList
   try {
     $W.p.StandardInput.WriteLine("stop"); $W.p.StandardInput.Flush()
@@ -216,7 +243,7 @@ function Stop-ConnWatch($W) {
       }
     }
   } catch { $o.error = "the watch process failed: $($_.Exception.Message)" }
-  finally { if (-not $W.p.WaitForExit(2000)) { try { $W.p.Kill() } catch {} } }
+  finally { if (-not $W.p.WaitForExit(2000)) { Close-ConnWatch $W } }
   $o.conns = @($conns | Select-Object -Unique)
   $o
 }

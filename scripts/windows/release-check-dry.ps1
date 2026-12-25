@@ -103,12 +103,12 @@ foreach ($m in @(@("readback-before", "readback-focus-lost"), @("readback-same",
 # its own process, without a long gap; the old arrangement (the same watch on a thread of this process) shows the gap (the mutation)
 $gcProbe = Join-Path $Scratch "gc-probe.ps1"
 Set-Content -LiteralPath $gcProbe -Encoding ascii -Value @'
-param([string]$Lib, [switch]$InProcess)
+param([string]$Lib, [string]$Dir, [switch]$InProcess)
 . $Lib
 Add-Type -TypeDefinition 'public static class GcHeap { public static object[] Keep; public static void Fill(int n) { Keep = new object[n]; for (int i = 0; i < n; i++) Keep[i] = new int[4]; } }'
 [GcHeap]::Fill(15000000)
 if ($InProcess) { $w = New-Object ReleaseProbe.Watch("", 50, 0); $w.Begin(); [void]$w.Warm.WaitOne(10000); $w.Target($PID, [DateTime]::UtcNow.Ticks) }
-else { $w = Start-ConnWatch; Set-ConnWatchTarget $w $PID ([DateTime]::UtcNow) }
+else { $w = Start-ConnWatch -Dir $Dir; Set-ConnWatchTarget $w $PID ([DateTime]::UtcNow) }
 Start-Sleep -Milliseconds 300
 $t = [Diagnostics.Stopwatch]::StartNew(); [GC]::Collect(2, [GCCollectionMode]::Forced, $true); $gc = $t.ElapsedMilliseconds
 Start-Sleep -Milliseconds 300
@@ -116,11 +116,51 @@ if ($InProcess) { [void]$w.Halt(5000); $gap = $w.MaxGap } else { $gap = (Stop-Co
 "{0} {1}" -f $gc, [int]$gap
 '@
 $probeLib = Join-Path $here "lib\release-probe.ps1"
-$iso = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $gcProbe -Lib $probeLib 2>&1 | Select-Object -Last 1) -split " "
+$iso = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $gcProbe -Lib $probeLib -Dir $Scratch 2>&1 | Select-Object -Last 1) -split " "
 $inp = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $gcProbe -Lib $probeLib -InProcess 2>&1 | Select-Object -Last 1) -split " "
 $meaningful = $iso.Count -eq 2 -and $inp.Count -eq 2 -and [int]$inp[0] -ge 150
 Check ($meaningful -and [int]$iso[1] -lt [int]$iso[0] / 2) "the watch in its own process is not held by the script's garbage collection: a $($iso[0]) ms full collection, largest gap $($iso[1]) ms"
 Check ($meaningful -and [int]$inp[1] -ge [int]$inp[0] * 0.8) "mutation: the same watch on a thread of the script's process is held by it: a $($inp[0]) ms collection, largest gap $($inp[1]) ms"
+
+# the watch always ends and is never taken for a pass when it does not work (C1 c1-c3-live-84)
+foreach ($wf in @("silent", "die")) {
+  $r = Invoke-Check "watch-$wf" @("-DryWatchFault", $wf) @("plain")
+  $row = @($r.rows | Where-Object { $_.check -eq "no remote connection" }) | Select-Object -First 1
+  Check ($r.code -eq 2 -and ((@(NotPass $r)) -join " ") -eq "plain/no remote connection=VOID" -and $row.detail -match $(if ($wf -eq "silent") { "did not start" } else { "did not answer|stopped" })) "a watch that $(if ($wf -eq 'silent') { 'never says it is ready' } else { 'dies during the case' }) gives VOID, not a pass; got exit $($r.code): $((NotPass $r) -join ' '); $($row.detail)"
+  Check (@(Get-Process -Name "rcwatch-*" -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Scratch*" }).Count -eq 0) "no watch process is left after the $wf case"
+}
+$okW = [pscustomobject]@{ conns = @(); samples = 300; maxGap = 80.0; error = ""; finished = $true }
+$fixW = [ordered]@{
+  "clean" = @($okW, "pass")
+  "a connection" = @([pscustomobject]@{ conns = @("1.2.3.4:443 SynSent"); samples = 300; maxGap = 80.0; error = ""; finished = $true }, "FAIL")
+  "never started" = @([pscustomobject]@{ conns = @(); samples = 0; maxGap = 0.0; error = "the watch did not start: x"; finished = $false }, "VOID")
+  "died in the case" = @([pscustomobject]@{ conns = @(); samples = 20; maxGap = 60.0; error = "the watch process did not answer"; finished = $false }, "VOID")
+  "a long gap" = @([pscustomobject]@{ conns = @(); samples = 300; maxGap = 528.0; error = ""; finished = $true }, "VOID")
+}
+$judgeW = { param([string]$Src) $bad = @(); . ([scriptblock]::Create($Src)); foreach ($k in $fixW.Keys) { $got = Get-ConnOutcome $fixW[$k][0] 500; if ($got -ne $fixW[$k][1]) { $bad += "${k}: $got" } }; $bad }
+$coSrc = [regex]::Match([IO.File]::ReadAllText($probeLib), '(?s)function Get-ConnOutcome.*?
+}
+').Value
+Check ($coSrc -and @(& $judgeW $coSrc).Count -eq 0) "the connection row: a connection FAIL; a watch that never started, died, or missed over 500 ms VOID; a clean watch pass"
+Check (@(& $judgeW (($coSrc -split "`n" | Where-Object { $_ -notmatch [regex]::Escape("[check:watch-broken]") }) -join "`n")).Count -ge 2) "mutation: without [watch-broken], a watch that never started or died passes"
+$hd = Join-Path $Scratch "watch-hash"; New-Item -ItemType Directory -Force $hd | Out-Null
+$hashOut = & powershell -NoProfile -ExecutionPolicy Bypass -Command "& { . '$probeLib'; `$e = Get-ConnWatchExe '$hd'; Add-Content -LiteralPath `$e -Value 'x'; try { [void](Get-ConnWatchExe '$hd'); 'reused' } catch { 'refused' } }" 2>&1
+Check ("$hashOut" -match "refused") "a watch program changed after its build is refused, never run; got: $hashOut"
+$gsrc = [IO.File]::ReadAllText($probeLib); $gmut = Join-Path $Scratch "probe-nohash.ps1"
+[IO.File]::WriteAllText($gmut, (($gsrc -split "`n" | Where-Object { $_ -notmatch [regex]::Escape("[check:watch-hash]") }) -join "`n"))
+$hd2 = Join-Path $Scratch "watch-hash2"; New-Item -ItemType Directory -Force $hd2 | Out-Null
+$hashMut = & powershell -NoProfile -ExecutionPolicy Bypass -Command "& { . '$gmut'; `$e = Get-ConnWatchExe '$hd2'; Add-Content -LiteralPath `$e -Value 'x'; try { [void](Get-ConnWatchExe '$hd2'); 'reused' } catch { 'refused' } }" 2>&1
+Check ("$hashMut" -match "reused") "mutation: without [watch-hash], the changed program is reused; got: $hashMut"
+# the script killed: its watch ends by itself (the script's process gone, its stdin closed)
+$kd = Join-Path $Scratch "watch-kill"; New-Item -ItemType Directory -Force $kd | Out-Null; $kf = Join-Path $kd "pid.txt"
+$host1 = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"& { . '$probeLib'; `$w = Start-ConnWatch -Dir '$kd'; Set-ConnWatchTarget `$w `$PID ([DateTime]::UtcNow); Set-Content -LiteralPath '$kf' `$w.p.Id; Start-Sleep 60 }`""
+$t = [DateTime]::UtcNow; while (-not (Test-Path $kf) -and ([DateTime]::UtcNow - $t).TotalSeconds -lt 30) { Start-Sleep -Milliseconds 200 }
+$wpid = if (Test-Path $kf) { [int](Get-Content $kf) } else { 0 }
+Stop-Process -Id $host1.Id -Force # the script that started the watch, killed (ours)
+$t = [DateTime]::UtcNow; while ($wpid -and (Get-Process -Id $wpid -ErrorAction SilentlyContinue) -and ([DateTime]::UtcNow - $t).TotalSeconds -lt 5) { Start-Sleep -Milliseconds 100 }
+$left = $wpid -and [bool](Get-Process -Id $wpid -ErrorAction SilentlyContinue)
+if ($left) { Stop-Process -Id $wpid -Force -ErrorAction SilentlyContinue }
+Check ($wpid -and -not $left) "a watch whose script is killed ends by itself within 5 s (watch pid $wpid)"
 
 # the upgrade compare (C1 c1-c3-live-79): its tests pass, and with each exactness check weakened in a copy, a test fails (a real loss would pass)
 $cmpDir = Join-Path $Scratch "compare-mut"; $upDir = Join-Path $cmpDir "scripts\upgrade"; $fxDir = Join-Path $cmpDir "app\src\lib\fixtures"
