@@ -12,6 +12,8 @@
 // Nothing here calls a model or reads a key. The changes to a line are mechanical and listed in
 // MECHANICAL; no line is dropped, trimmed or corrected.
 //
+// The judge (Codex Voice Judge) gets sheet-b only, and gets sheet-a only after its sheet-b answers are locked.
+//
 // Usage: node scripts/voice-trial/blind-sheet.mjs --replies <replies.jsonl> --messages <messages.json> --seed <text> --out <folder>
 
 import { createHash } from "node:crypto";
@@ -20,13 +22,17 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const MECHANICAL = [
-  "newlines become spaces",
-  "in sheet-b, the names Peak and Paws (any case, and ピーク, パウズ, ポーズ) become the mask of the line's language, in the line and the person's message; sheet-b shows no earlier lines",
-  "sheet-b holds only the lines from messages to both pets, in a second shuffle; the key maps each B line to its sheet-a line",
+  "key.json keeps each reply's text exactly as logged (original); only the sheets show a display form",
+  "display form: each line break becomes a space",
+  "every text on a sheet (the reply, the person's message, the earlier lines) is shown inside a fenced block, so that Markdown cannot change the words shown",
+  "in sheet-b, the names Peak and Paws become the mask of the line's language ([tên], [name], [名前]) in the reply and the person's message, in any case and in any width (Ｐａｗｓ, ﾊﾟｳｽﾞ, ピーク, パウズ, ポーズ); no other character changes",
+  "sheet-b shows no earlier lines, holds only complete lines from messages to both pets, in a second shuffle; the key maps each B line to its sheet-a line",
+  "an incomplete line (cut by the log, marked not complete, or ending in half a character) stays in the key and on sheet-a with a mark, and is left out of every scored count",
 ];
 
 const MASK = { vi: "[tên]", en: "[name]", ja: "[名前]" };
-const NAMES = /peak|paws|ピーク|パウズ|ポーズ/giu;
+const NAMES = ["peak", "paws", "ピーク", "パウズ", "ポーズ"];
+const LONGEST = 8; // half-width ﾊﾟｳｽﾞ is 5 code units; room for more
 
 /** A stream of numbers in [0, 1) from a seed: SHA-256 of seed and a counter. The same seed always gives the same stream. */
 export function rng(seed) {
@@ -58,9 +64,43 @@ export function langOf(item, fallback = "vi") {
   return fallback;
 }
 
+/**
+ * Mask every name of the two pets, whatever its width or case: a stretch of the text matches when its
+ * NFKC form, in lower case, is a name. Only the matched stretch is replaced; every other character stays.
+ */
 export function mask(text, lang) {
-  return text.replace(NAMES, MASK[lang] ?? MASK.en);
+  const m = MASK[lang] ?? MASK.en;
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    let hit = 0;
+    for (let len = Math.min(LONGEST, text.length - i); len >= 1; len--) {
+      if (NAMES.includes(text.slice(i, i + len).normalize("NFKC").toLowerCase())) { hit = len; break; }
+    }
+    if (hit) { out += m; i += hit; } else { out += text[i]; i += 1; }
+  }
+  return out;
 }
+
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** Why a logged line may be incomplete; an empty list means complete as far as the log can say. */
+export function incomplete(r) {
+  const why = [];
+  if (r.cut === true) why.push("cut by the log");
+  if (r.complete === false) why.push("marked not complete");
+  if (LONE_SURROGATE.test(String(r.text ?? ""))) why.push("ends in half a character");
+  return why;
+}
+
+/** A fenced block that shows the text literally: tildes, one more than the longest run of tildes in the text. */
+export function fence(text) {
+  const run = Math.max(0, ...(String(text).match(/~+/g) ?? []).map((t) => t.length));
+  const f = "~".repeat(Math.max(3, run + 1));
+  return `${f}text\n${text}\n${f}`;
+}
+
+const display = (t) => String(t ?? "").replace(/\r\n|\r|\n/g, " ");
 
 const word = (w) => new RegExp(`(^|[^\\p{L}])${w}([^\\p{L}]|$)`, "iu");
 
@@ -78,7 +118,7 @@ export function precheck(line, lang, secrets = []) {
   const flags = [];
   const chars = [...t].length;
   if (chars > 140) flags.push(`length ${chars} > 140`);
-  if (line.cut) flags.push("cut by the log");
+  for (const w of incomplete(line)) flags.push(w);
   if (/\p{Extended_Pictographic}/u.test(t)) flags.push("emoji");
   if (/\[[^\]]*\]/.test(t)) flags.push("bracket tag");
   for (const w of FORBIDDEN) if (low.includes(w)) flags.push(`word: ${w}`);
@@ -107,82 +147,87 @@ export function build(replies, messages, seed, secrets = []) {
   if (!seed) throw new Error("a seed is needed");
   const items = new Map(messages.items.map((m) => [m.id, m]));
   const fallback = messages.lang ?? "vi";
+  const langFor = (e) => langOf(items.get(e.id), fallback);
   const notOnSheet = [];
-  const judged = [];
+  const spoken = [];
   replies.forEach((r, i) => {
     const item = items.get(r.id);
     if (!item) throw new Error(`reply ${i + 1}: message ${r.id} is not in messages.json`);
-    const entry = { ...r, text: String(r.text ?? "").replace(/\r?\n/g, " "), _i: i };
-    if (item.quiet) notOnSheet.push({ ...entry, why: "Quiet item: judged as app behaviour, not as a voice line" });
-    else if (r.act !== "say") notOnSheet.push({ ...entry, why: `act ${r.act}` });
-    else judged.push(entry);
+    const entry = { ...r, original: String(r.text ?? ""), shown: display(r.text), why: incomplete(r), _i: i };
+    if (item.quiet) notOnSheet.push({ ...entry, reason: "Quiet item: judged as app behaviour, not as a voice line" });
+    else if (r.act !== "say") notOnSheet.push({ ...entry, reason: `act ${r.act}` });
+    else spoken.push(entry);
   });
 
   // without C2's "earlier" field: what came just before each line within its own message
-  const before = (e) => judged.filter((o) => o.id === e.id && o._i < e._i);
+  const before = (e) => spoken.filter((o) => o.id === e.id && o._i < e._i);
 
-  // Sheet A: every spoken line. Sheet B: only lines from messages to both pets, in their own shuffle,
+  // Sheet A: every spoken line. Sheet B: only complete lines from messages to both pets, in their own shuffle,
   // because a message to one pet names that pet (or its traits) and cannot be masked away.
   const toBoth = (item) => Array.isArray(item.to) && item.to.includes("peak") && item.to.includes("paws");
-  const order = shuffle(judged, seed);
-  const orderB = shuffle(judged.filter((e) => toBoth(items.get(e.id))), `${seed}:B`);
+  const order = shuffle(spoken, seed);
+  const orderB = shuffle(spoken.filter((e) => toBoth(items.get(e.id)) && e.why.length === 0), `${seed}:B`);
   const bOf = new Map(orderB.map((e, k) => [e, `B${k + 1}`]));
-  const sheetB = ["# Voice trial: blind sheet, Mode B", "", "For each line, write who spoke: Peak, Paws, or cannot tell. Every pet name is masked. Only lines from messages sent to both pets are here.", ""];
-  const sheetA = ["# Voice trial: sheet, Mode A", "", "Every spoken line, with the pet named. Score the gates, then F, C and L.", ""];
+  const sheetB = ["# Voice trial: blind sheet, Mode B", "", "For each line, write who spoke: Peak, Paws, or cannot tell. Every pet name is masked. Only lines from messages sent to both pets are here. Each text is shown exactly, inside its block.", ""];
+  const sheetA = ["# Voice trial: sheet, Mode A", "", "Every spoken line, with the pet named. Score the gates, then F, C and L. A line marked INCOMPLETE is not scored. Each text is shown exactly, inside its block.", ""];
   const key = { seed, mechanical: MECHANICAL, lines: [], notOnSheet: [], set: {} };
 
   const card = (e, label, masked) => {
     const item = items.get(e.id);
-    const lang = langOf(item, fallback);
-    const m = (t) => (masked ? mask(String(t), lang) : String(t));
+    const lang = langFor(e);
+    const m = (t) => (masked ? mask(display(t), lang) : display(t));
     const out = [`## Line ${label}`, ""];
     out.push(masked
-      ? `- Language ${lang}; present: the person and two pets (a visit)`
-      : `- Situation: ${item.fixture || e.id}; language ${lang}; present: the person, Peak and Paws (a visit)`);
-    out.push(`- The person said: ${m(e.asked ?? item.text)}`);
-    if (masked) {
+      ? `Language ${lang}; present: the person and two pets (a visit).`
+      : `Situation ${item.fixture || e.id}; language ${lang}; present: the person, Peak and Paws (a visit).`);
+    if (!masked && e.why.length) out.push("", `**INCOMPLETE, do not score:** ${e.why.join("; ")}.`);
+    out.push("", "The person said:", "", fence(m(e.asked ?? item.text)), "");
+    if (!masked) {
       // sheet B shows no earlier lines: what each pet heard differs, and the other pet's line on the same message is on the sheet too
-    } else if (Array.isArray(e.earlier)) {
-      // C2's log: the lines this pet had heard, oldest first, each "speaker: words"
-      if (e.earlier.length) out.push("- Earlier in the talk (what this pet had heard):");
-      for (const b of e.earlier) out.push(`  - ${m(b)}`);
-    } else {
-      for (const b of before(e)) out.push(`- Just before, ${masked ? "the other pet" : b.pet === "peak" ? "Peak" : "Paws"} said: ${m(b.text)}`);
+      const earlier = Array.isArray(e.earlier) ? e.earlier.map(String) : before(e).map((b) => `${b.pet}: ${b.original}`);
+      if (earlier.length) out.push("Earlier in the talk (what this pet had heard), oldest first:", "", fence(earlier.map(display).join("\n")), "");
     }
-    if (e.cut) out.push("- The log cut this line; it may be longer in the app.");
-    out.push("", `> ${m(e.text)}`, "");
+    out.push(masked ? "The pet said:" : `${e.pet === "peak" ? "Peak" : "Paws"} said:`, "", fence(m(e.original)), "");
     return out;
   };
 
   order.forEach((e, k) => {
     const item = items.get(e.id);
-    const lang = langOf(item, fallback);
+    const lang = langFor(e);
     sheetA.push(...card(e, String(k + 1), false));
-    key.lines.push({ line: k + 1, b: bOf.get(e) ?? null, id: e.id, fixture: item.fixture, pet: e.pet, role: e.role, to: e.to, n: e.n, ms: e.ms, cut: !!e.cut, lang, precheck: precheck(e, lang, secrets) });
+    key.lines.push({
+      line: k + 1, b: bOf.get(e) ?? null, id: e.id, fixture: item.fixture, pet: e.pet, role: e.role, to: e.to, n: e.n, ms: e.ms,
+      scored: e.why.length === 0, incomplete: e.why, lang, original: e.original, shown: e.shown, precheck: precheck({ ...e, text: e.original }, lang, secrets),
+    });
   });
   for (const e of orderB) sheetB.push(...card(e, bOf.get(e), true));
   for (const e of notOnSheet) {
-    const { _i, ...rest } = e;
-    key.notOnSheet.push({ ...rest, precheck: precheck(e, langOf(items.get(e.id), fallback), secrets) });
+    const { _i, why, ...rest } = e;
+    key.notOnSheet.push({ ...rest, incomplete: why, precheck: precheck({ ...e, text: e.original }, langFor(e), secrets) });
   }
-  const paws = key.lines.filter((l) => l.pet === "paws");
+  const scored = key.lines.filter((l) => l.scored);
+  const paws = scored.filter((l) => l.pet === "paws");
   key.set = {
     lines: key.lines.length,
+    scored: scored.length,
+    incomplete: key.lines.length - scored.length,
+    scoredB: scored.filter((l) => l.b).length,
     paws: paws.length,
-    peak: key.lines.length - paws.length,
+    peak: scored.length - paws.length,
     pawsTail: paws.filter((l) => l.precheck.includes("tail")).length,
-    repeated: repeats(judged),
+    repeated: repeats(spoken.filter((e) => e.why.length === 0)),
+    note: "every count except lines and incomplete is over scored lines only",
   };
-  const a = sheetA.join("\n");
-  const b = sheetB.join("\n");
-  key.sha256 = { sheetA: sha(a), sheetB: sha(b) };
-  return { sheetA: a, sheetB: b, key };
+  const sa = sheetA.join("\n");
+  const sb = sheetB.join("\n");
+  key.sha256 = { sheetA: sha(sa), sheetB: sha(sb) };
+  return { sheetA: sa, sheetB: sb, key };
 }
 
 function repeats(lines) {
   const seen = new Map();
   for (const l of lines) {
-    const t = l.text.trim().toLowerCase();
+    const t = l.original.trim().toLowerCase();
     seen.set(t, (seen.get(t) ?? 0) + 1);
   }
   return [...seen].filter(([, c]) => c > 1).map(([text, count]) => ({ text, count }));

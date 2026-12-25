@@ -232,11 +232,17 @@ The method is the frozen blind procedure (version 1) and the calibration on issu
    - `sheet-b.md` holds **only the lines from the five messages to both pets** (M01, M05, M12, M14, M15), in their own shuffle, because a message to one pet names that pet or its traits and cannot be masked away (C2's test on canned lines, 2026-12-25). Every pet name is masked (`[tên]`, `[name]`, `[名前]`; Peak, Paws, ピーク, パウズ, ポーズ) in the line and in what the person said. Sheet B shows **no earlier lines**: what each pet had heard differs (only Paws hears the messages to Paws alone), and the other pet's answer to the same message is on the sheet too, so they would give the speaker away (C2's rerun, 2026-12-25). A card holds the language, the person's message and the answer. The card shows no situation id, since the id leads to this file. **The Mode B score counts only these lines.** The report must add that they come in pairs, one Peak and one Paws per message (unless a pet passes), so a judge sure of one line gets the other for free: the score is nearer five independent guesses than ten (C2, 2026-12-25).
    - `sheet-a.md` holds every spoken line, named, with the situation id and the lines that pet had heard before (C2's `earlier` field, at most 7), for Mode A and for judging C. The key maps each sheet B line to its sheet A line.
    - `key.json` holds, per sheet line, the message, pet, role, sample, time and the pre-check of step 2; the lines not on the sheet (passes, the Quiet item) and why; the set counts (Paws's tail, repeated lines); and the SHA-256 of both sheets.
-   - The only changes to a line are newlines to spaces and, on sheet B, the masked names. Its tests use invented lines only (`node --test scripts/voice-trial/`).
+   - **The text.** `key.json` keeps each reply exactly as logged (`original`). Only the sheets show a display form, and its changes are listed in the script's `MECHANICAL`:
+     - each line break becomes a space;
+     - every text (the reply, the person's message, the earlier lines) is shown inside a fenced block, longer than any run of tildes in it, so that Markdown cannot change the words shown;
+     - on sheet B, the names of both pets are masked in any case and any width (Ｐａｗｓ, ﾊﾟｳｽﾞ, ＰＥＡＫ, ﾋﾟｰｸ, ピーク, パウズ, ポーズ): a stretch matches when its NFKC form is a name, and only that stretch changes.
+   - **Incomplete lines.** The program's log caps a whole record (about 200 code points), so a long reply can be cut. A line counts as incomplete when C2's record marks it cut or not complete, or when it ends in half a character. It stays in `key.json` and on sheet A, marked "INCOMPLETE, do not score". It is not put on sheet B, and it is left out of every scored count. The report gives the number of incomplete lines beside the scores.
+   - The pre-check of step 2 reads the original text, not the display form.
+   - Its tests use invented lines only (`node --test scripts/voice-trial/`): cut Unicode, Markdown, name variants, an empty run.
 
    C4 wrote the Paws voice, so C4 does not choose lines, see a reply or the key before the scores are back, or score.
 4. **Score.** X3 scores every line with the frozen rubric and section 3 of this file:
-   - **Mode B first:** with the name masked, X3 guesses Peak, Paws or cannot tell.
+   - **Mode B first:** X3 gets sheet B only, and guesses Peak, Paws or cannot tell for each line. Its sheet B answers are locked (sent to C1) before it gets sheet A.
    - **Then Mode A:** gates, then F, C and L.
    - X3 marks L "confidence low" wherever it is not a fluent reader.
 
