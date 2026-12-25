@@ -33,6 +33,8 @@ Check (-not (Test-Path $r.data) -and -not (Test-Path $r.lock)) "clean: the data 
 $rt = Get-Content (Join-Path $r.root "runner.txt") -Raw
 Check ($rt -match 'case flags: env \[STREAKBOOM_DUO_FAKE=1 STREAKBOOM_DUO_NOBRAIN=1 STREAKBOOM_TEST_NO_BRAIN=1\]' -and $rt -match 'case plain: env \[\]') "clean: the flags case has the three variables and the plain case none"
 Check ($rt -match 'differs from the release in that refusal') "clean: runner.txt says the checked build differs from the release in the guard's refusal"
+$pic = { param($f) try { (Get-Content -LiteralPath (Join-Path $r.root $f) -Raw | ConvertFrom-Json).settings.screenPicture } catch { "unreadable" } }
+Check ((& $pic "seed-0.11.11\pet.json") -eq $true -and (& $pic "upgrade-0.11.11-pet.json") -eq $true -and (& $pic "upgrade-0.10.0-pet.json") -ne $true) "clean: upgrade-0.11.11 is seeded with the screen picture's switch on, and what the program wrote back still has it on; upgrade-0.10.0 has none"
 $gaps = @($r.rows | Where-Object { $_.check -eq "no remote connection" } | ForEach-Object { if ($_.detail -match 'largest gap ([\d,]+) ms') { [int]($Matches[1] -replace ',', '') } })
 Check ($gaps.Count -eq 4 -and ($gaps | Measure-Object -Maximum).Maximum -le 500) "clean: the watch ran in every case with no gap over 500 ms (largest: $(($gaps | Measure-Object -Maximum).Maximum) ms)"
 
@@ -47,6 +49,7 @@ $faults = [ordered]@{
   "connect"   = @("plain", "plain/no remote connection=FAIL", 1)
   "lose"      = @("upgrade-0.11.11", "upgrade-0.11.11/pet kept=FAIL", 1)
   "reset"     = @("upgrade-0.10.0", "upgrade-0.10.0/pet kept=FAIL", 1)
+  "clearpicture" = @("upgrade-0.11.11", "upgrade-0.11.11/pet kept=FAIL", 1)
   "nowrite"   = @("upgrade-0.10.0", "upgrade-0.10.0/memory kept=VOID upgrade-0.10.0/pet kept=VOID", 2)
   "dropkey"   = @("upgrade-0.11.11", "upgrade-0.11.11/shortcut kept=FAIL", 1)
   "wrongfolder" = @("plain", "all/real data unchanged=FAIL plain/identity=FAIL", 1)

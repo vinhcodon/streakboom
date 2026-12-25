@@ -47,6 +47,7 @@ if ($Fault -notin @("nowrite", "silent")) {
     $o = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
     if ($k -eq "pet" -and $Fault -eq "lose") { $o.PSObject.Properties.Remove("closeness") } # a build that drops a field the old one stored
     if ($k -eq "pet" -and $Fault -eq "reset" -and $o.settings) { $o.settings.lang = "auto" } # a build that resets a kept value
+    if ($k -eq "pet" -and $Fault -eq "clearpicture") { $o.settings.screenPicture = $false } # a Stable build that clears the choice made in a Preview (ADR-0207)
     $o | Add-Member -NotePropertyName standinAdded -NotePropertyValue 1 -Force
     if ($k -eq "pet" -and $o.PSObject.Properties["lastSeen"]) { $o.lastSeen = [long]$o.lastSeen + 1000 }
     [IO.File]::WriteAllText($p, ($o | ConvertTo-Json -Depth 20))
