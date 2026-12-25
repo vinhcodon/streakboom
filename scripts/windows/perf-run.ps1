@@ -47,7 +47,8 @@ if ($Dry) {
   if ($LockFile -eq $script:LiveLockDefault) { throw "a dry run needs a scratch -LockFile, never the live lock" }
 } else {
   if ($TimeScale -ne 1) { throw "-TimeScale is for dry runs only" }
-  if ($DryPower -or $DryPowerEvents -or $DryHost) { throw "-DryPower, -DryPowerEvents and -DryHost are for dry runs only" }
+  if ($DryPower -or $DryPowerEvents) { throw "-DryPower and -DryPowerEvents are for dry runs only" }
+  if ($DryHost) { throw "-DryHost is for dry runs only" }
   # live: only the one shared lock of ADR-0190 (Codex on #9), checked before anything else
   if ([System.IO.Path]::GetFullPath($LockFile) -ne [System.IO.Path]::GetFullPath($script:LiveLockDefault)) { throw "a live run uses only the live lock $script:LiveLockDefault, not $LockFile. Refused, nothing was written" }
 }

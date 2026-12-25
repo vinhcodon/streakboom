@@ -244,6 +244,8 @@ $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lea
 Check ($r -match "expired" -and $r -notmatch "on battery power" -and -not (Test-Path $f.root)) "with -AllowBattery a start on battery passes the power check (and is stopped here by an expired lease)"
 $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock -DryPower $pf 2>&1 }
 Check ($r -match "-DryPower and -DryPowerEvents are for dry runs only" -and -not (Test-Path $f.root)) "refused: -DryPower in a live run"
+$r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe "C:\dry\streakboom.exe" -Root $f.root -Plan ($small -join ",") -Data $f.data -LockFile $f.lock -DryHost "C:\dry\host.exe" 2>&1 }
+Check ($r -match "-DryHost is for dry runs only" -and -not (Test-Path $f.root)) "refused: -DryHost in a live run"
 $psm = Import-Csv (Join-Path (Join-Path $Scratch "pass") "run\samples.csv")
 $pm = Get-Content -Raw (Join-Path (Join-Path $Scratch "pass") "run\meta.json") | ConvertFrom-Json
 Check (@($psm | Where-Object { $_.power -ne "AC" -or $_.plan -ne "dry" }).Count -eq 0 -and $pm.power -eq "AC" -and $pm.powerPlan -eq "dry") "pass: every sample and meta.json carry the power (AC) and the plan"
