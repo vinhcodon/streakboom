@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { CALL_PARTICLES, SEND_IN_PARTICLES, addressees, duoCommandFor, foldAtPaws, isDuoCommand, isInvitation, parseDuoCommand, sendsPawsIn, summons, typedCall } from "./duo-command.ts";
+import { CALL_PARTICLES, SEND_IN_PARTICLES, addressees, duoCommandFor, foldAtPaws, isDuoCommand, isInvitation, leadingMentions, parseDuoCommand, sendsPawsIn, summons, typedCall } from "./duo-command.ts";
 import { SendQueue } from "./send-queue.ts";
 import { BOX_UI } from "./chatbox-ui.ts";
 import { UI } from "./ui.ts";
@@ -55,9 +55,9 @@ test("ADR-0177 points 5 and 6: capitals, closing marks, unaccented Vietnamese, N
   for (const m of ["GỌI PAWS", "Call PAWS!", "gọi Paws.", "goi paws ra", "Ｇｏｉ　Ｐａｗｓ", "ＣＡＬＬ　ｐａｗｓ", "Ｐａｗｓを呼んで！", "パウズを呼んでね", "Pawsを呼んで。"])
     assert.ok(typedCall(m), m);
   assert.ok(typedCall("gọi Paws"), "a decomposed diacritic (NFD) reads as composed");
-  assert.deepEqual(summons("＠Ｐａｗｓ hi", solo), ["paws"]);
-  assert.deepEqual(summons("@パウズ こんにちは", solo), ["paws"]);
-  assert.deepEqual(summons("＠パウズ", solo), ["paws"]);
+  assert.deepEqual(leadingMentions("＠Ｐａｗｓ hi"), ["paws"]);
+  assert.deepEqual(leadingMentions("@パウズ こんにちは"), ["paws"]);
+  assert.deepEqual(leadingMentions("＠パウズ"), ["paws"]);
 });
 
 test("ADR-0165 and ADR-0177: @paws only at the start; negatives and mentions are ordinary messages", () => {
@@ -187,7 +187,7 @@ async function outcome(text: string, pawsIn: boolean): Promise<string> {
   if (r.ev.some((e) => e.startsWith("ENTRY"))) return "ENTRY";
   if (r.ev.some((e) => e.startsWith("duo_command peak"))) return "PEAK";
   assert.equal(r.handled, false, `${text}: handled with no effect (${r.ev.join(" | ")})`);
-  return summons(text, { peak: true, paws: pawsIn }, true).includes("paws") ? "MENTION" : "SAID"; // ADR-0200: never MENTION now
+  return summons(text, { peak: true, paws: pawsIn }).includes("paws") ? "MENTION" : "SAID"; // ADR-0200: never MENTION now
 }
 /** [message, at f659444 with Paws not in, and in; now with Paws not in, and in]; the 50 wordings of the review, then 8 more */
 const SEND_IN_TABLE: [string, string, string, string, string][] = [
@@ -288,7 +288,7 @@ test("ADR-0179 point 3: one meaning in the queue, the filters and the page; an i
 /** The send filter as written in a page, run with the real functions: with both pets in, only what passes goes on */
 function sendFilter(file: string): (text: string) => boolean {
   const src = readFileSync(new URL(file, import.meta.url), "utf8");
-  const m = /if \(!(out|anyOut)[^\n]*?(!isDuoCommand\(text, pawsMode === "chat"\) && !parseCallMe\(text\) && summons\(text, (out|presence), pawsMode === "chat"\)\.length === 0)\) return;/.exec(src);
+  const m = /if \(!(out|anyOut)[^\n]*?(!isDuoCommand\(text, pawsMode === "chat"\) && !parseCallMe\(text\) && summons\(text, (out|presence)\)\.length === 0)\) return;/.exec(src);
   assert.ok(m, `${file}: the send filter found`);
   const cond = new Function("isDuoCommand", "parseCallMe", "summons", "text", "pawsMode", "out", "presence", `return ${m[2]};`);
   const none = { peak: false, paws: false };
@@ -379,8 +379,8 @@ test("ADR-0179 point 3: a message that starts with @Paws in any accepted form is
     for (const f of filters) assert.equal(f(m), false, `${m}: ADR-0200, the mention calls nobody: with no pet out the filter lets nothing go`);
     const a = await routers.absent(m);
     assert.ok(!a.handled && a.ev.length === 0, `${m}, Paws not in the group: the page acts on nothing (${a.ev.join(" ")})`);
-    assert.deepEqual(summons(m, solo, true), [], `${m}: ADR-0200 decision 1, the mention calls nobody out`);
-    assert.deepEqual(summons(m, solo), ["paws"], `${m}: the older Paws modes still read it as a call`);
+    assert.deepEqual(summons(m, solo), [], `${m}: ADR-0200 decision 1, the mention calls nobody out`);
+    assert.deepEqual(leadingMentions(m), ["paws"], `${m}: read as a mention of Paws`);
     assert.equal(isInvitation(m, solo), false, `${m}: not an invitation (ADR-0200)`);
     const p = await routers.present(m);
     assert.ok(!p.handled && p.ev.length === 0, `${m}, Paws in the group: the page acts on nothing (${p.ev.join(" ")})`);
@@ -423,7 +423,7 @@ test("ADR-0181 point 1: a run of two leading mentions that includes Paws, in eve
       const out = { peak: true, paws: pawsIn };
       assert.equal(isInvitation(m, out), false, `${m} (Paws in: ${pawsIn}): never an invitation (ADR-0200 decision 1)`);
     }
-    assert.ok(summons(m, { peak: false, paws: false }).includes("paws"), `${m}: the run names Paws`);
+    assert.ok(leadingMentions(m).includes("paws"), `${m}: the run names Paws`);
     n++;
   }
   assert.equal(n, 2 * names.length * (peaks.length * 2 + 1) * seps.length * MENTION_BODIES.length);
@@ -443,7 +443,7 @@ test("ADR-0182: @everyone, @all and @both end the run; Paws's name after @ in ev
     const a = await routers.absent(m), p = await routers.present(m);
     return JSON.stringify({
       cmd: duoCommandFor(m, true), filters: filters.map((f) => f(m)), absent: [a.handled, a.ev], present: [p.handled, p.ev],
-      invAbsent: isInvitation(m, solo), invPresent: isInvitation(m, group), summons: summons(m, { peak: false, paws: false }),
+      invAbsent: isInvitation(m, solo), invPresent: isInvitation(m, group), summons: summons(m, { peak: false, paws: false }), names: leadingMentions(m),
     });
   };
   let n = 0;
@@ -462,7 +462,7 @@ test("ADR-0182: @everyone, @all and @both end the run; Paws's name after @ in ev
       const m = `${g} ${p} send Peak in`;
       assert.equal(duoCommandFor(m, true), null, m);
       assert.equal(isInvitation(m, solo), false, `${m}: not an invitation`);
-      assert.deepEqual(summons(m, { peak: false, paws: false }), [], `${m}: ${g} ends the run`);
+      assert.deepEqual(leadingMentions(m), [], `${m}: ${g} ends the run`);
       assert.deepEqual(addressees(`${g} ${p} hi`, group), ["peak", "paws"], `${g} ${p} hi: to both pets out`);
     }
     assert.deepEqual(duoCommandFor(`${g} send Peak in`, true), { target: "peak", act: "in" }, `${g} send Peak in: Peak's command, unchanged (ADR-0181 point 2)`);
@@ -497,4 +497,50 @@ test("ADR-0185 and ADR-0177 point 2: the box's empty field shows the plain line 
   assert.ok(card.indexOf("{ui.shortcutsIntro}") > 0 && card.indexOf("{ui.shortcutInvite}") > card.indexOf("{ui.shortcutsIntro}"), "the line follows the card's introduction, inside the experiment-only card");
   const page = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
   assert.ok(page.includes('!isDuoCommand(text, pawsMode === "chat")'), "the page's filter too");
+});
+
+// ---------------------------------------------------------------- T6: `@paws` calls nobody from the first moment, before the program has said how Paws appears
+
+/** The page's own tryTalkFromChat as written, up to the point where the message would go to the model. */
+async function talkRoute(text: string, s: { pawsMode: string; peakIn: boolean; accept?: boolean }) {
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const a = src.indexOf("  async function tryTalkFromChat("), b = src.indexOf("\n    const to = addressees(text, out);", a);
+  assert.ok(a > 0 && b > a, "tryTalkFromChat found");
+  const ev: string[] = [];
+  const out = { peak: !s.peakIn, paws: true };
+  const env: Record<string, unknown> = {
+    duoOn: true, canChat: true, duoFake: false, noBrain: false, quiet: false, busy: false, pawsMode: s.pawsMode, ui: { callBusy: ["BUSY LINE"] },
+    summons, addressees, parseRelay: () => null, addTurn: (room: unknown) => ({ room }), talk: { room: {}, notePerson: () => {} },
+    outNow: () => ({ ...out }), refreshPawsOut: async () => {}, lt: () => {}, pause: async () => {}, syncLog: () => {}, supersede: () => {},
+    enter: (p: string) => ev.push(`enter ${p}`), closePanel: () => ev.push("closePanel"), enterChatVisit: async () => { ev.push("ENTRY"); return { outcome: "failed", g: 1 }; },
+    entries: { takeHeld: () => false }, wordsLog: () => {}, sayAs: async (pet: string, line: string) => { ev.push(`${pet}: ${line}`); },
+    invoke: async (cmd: string, args?: { target?: string }) => {
+      if (cmd !== "duo_command") return false;
+      ev.push(`call ${args?.target}`);
+      if (s.accept !== false && args?.target === "peak") out.peak = true;
+      return s.accept !== false;
+    },
+  };
+  const fn = new Function("env", `with (env) { ${stripTypeScriptTypes(src.slice(a, b) + "\n    return 'on to the talk';\n  }")}; return tryTalkFromChat; }`)(env);
+  return { r: await fn(text), ev };
+}
+
+test("T6, ADR-0200 decision 1: `@paws` calls nobody and enters nothing, also before the program has answered how Paws appears", async () => {
+  for (const pawsMode of ["walk", "chat"]) for (const m of ["@paws hi", "＠Ｐａｗｓ hi", "@Paws @peak hi"]) {
+    const { ev } = await talkRoute(m, { pawsMode, peakIn: false });
+    assert.deepEqual(ev, [], `${m} (${pawsMode})`);
+  }
+  for (const f of ["../routes/+page.svelte", "../routes/chatbox/+page.svelte"]) {
+    const src = readFileSync(new URL(f, import.meta.url), "utf8");
+    const calls = [...src.matchAll(/summons\(([^;]*?)\)(?=\)|\.| )/g)].map((x) => x[1]);
+    assert.ok(calls.length >= 2, f);
+    for (const c of calls) assert.ok(!c.includes("pawsMode"), `${f}: summons(${c}) does not wait for the mode`);
+  }
+});
+
+test("T6: `@peak` while Peak is in still calls it out, and a refused call is still answered with the busy line", async () => {
+  for (const pawsMode of ["walk", "chat"]) {
+    assert.deepEqual(await talkRoute("@peak hi", { pawsMode, peakIn: true }), { r: "on to the talk", ev: ["call peak"] });
+    assert.deepEqual(await talkRoute("@peak hi", { pawsMode, peakIn: true, accept: false }), { r: true, ev: ["call peak", "paws: BUSY LINE"] });
+  }
 });

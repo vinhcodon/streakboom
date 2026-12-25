@@ -463,14 +463,14 @@ test("lossless returns (note 2): applied once per id, retried with the same id w
   assert.deepEqual(box.apply(draft, id, "first"), { draft, applied: false });
 });
 
-test("the page and Rust: both invitation paths re-check the committed visit after their awaits; reasons end the entry, Quiet and a touch do not; truthful native effects", () => {
+test("the page and Rust: the one invitation path re-checks the committed visit after its awaits; reasons end the entry, Quiet and a touch do not; truthful native effects", () => {
   const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8");
   const box = readFileSync(new URL("../routes/chatbox/+page.svelte", import.meta.url), "utf8");
   const rust = readFileSync(new URL("../../src-tauri/src/duo.rs", import.meta.url), "utf8");
   assert.ok(src.includes("return entryTurn(entries, text, entryHost(text), {"));
   assert.ok(src.includes("return nativeEntryHost({"), "the page's host is the library's");
-  assert.equal((src.match(/const entry = await enterChatVisit\(text\);\s*await refreshPawsOut\(\);[\s\S]{0,260}if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) return true;/g) ?? []).length, 1, "the mention path");
-  assert.match(src, /const entry = await enterChatVisit\(words \?\? "", !wasOpen\);\s*await refreshPawsOut\(\);[\s\S]{0,400}if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) \{/, "the one entry re-checks the same way");
+  assert.equal((src.match(/await enterChatVisit\(/g) ?? []).length, 1, "one way in: the mention path ended with ADR-0200 (T6)");
+  assert.match(src, /const entry = await enterChatVisit\(words \?\? "", !wasOpen\);\s*await refreshPawsOut\(\);[\s\S]{0,400}if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) \{/, "and it re-checks");
   assert.ok(/function cancelTalk\(reason: "quiet" \| "touch" \| "clear" \| "visit-end"[^)]*\) \{\s*if \(reason === "clear" \|\| reason === "visit-end"\) endEntry\(reason\);/.test(src));
   assert.ok(src.includes('cancelTalk("clear");') && src.includes('cancelTalk("visit-end");') && src.includes('cancelTalk("quiet");') && src.includes('cancelTalk("touch");'));
   assert.ok(!/cancelTalk\(\);/.test(src), "every call names its reason");
@@ -699,7 +699,7 @@ test("the page wires these: both command tucks use tuckPaws; Quiet disarms and d
   assert.ok(src.includes('if (c.target === "paws" && c.act === "in" && pawsMode === "chat") { closePanel(); if ((await sendPawsHome("typed")) === "left")'));
   assert.ok(src.includes('await (a.act === "in" ? sendPawsHome("box") : invitePaws("typed", null))'));
   assert.ok(src.includes("const ok = await tuckPaws(endEntry, membership);"), "Paws goes home through tuckPaws");
-  assert.equal((src.match(/if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) return true;/g) ?? []).length, 1);
+  assert.equal((src.match(/if \(entry\.outcome !== "committed" \|\| !entries\.takeHeld\(entry\.g\)\) \{/g) ?? []).length, 1);
   assert.ok(/cancelTalk\("quiet"\);\s*void invoke\("duo_entry_disarm"\)[\s\S]{0,300}if \(entries\.dropHeld\(\) !== null\) \{ restorer\.give\(sendQueue\.takeAll\(\)\);/.test(src));
   assert.ok(/boxComposing = typeof said === "boolean" \? said : said\.active;\s*if \(boxComposing\) void invoke\("duo_entry_disarm"\)/.test(src));
   assert.ok(src.includes('cleanups.push(await win.listen<{ g: number; ok: boolean }>("duo-entry-focused", (e) => focusWaiters.get(e.payload.g)?.(e.payload.ok)));'));

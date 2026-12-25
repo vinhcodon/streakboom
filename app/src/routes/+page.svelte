@@ -2927,38 +2927,21 @@
   }
   async function tryTalkFromChat(text: string): Promise<boolean> {
     if (!duoOn) return false;
-    const brain = (canChat || duoFake) && !noBrain; // without a brain a mention still calls the pet, and Paws greets in its own authored words (issue 15, AC4; #17)
-    // without a brain: a mention still invites, and a message for Paws when it is a member gets an honest offline line (#17); anything else goes the old way
-    if (!brain && summons(text, outNow(), pawsMode === "chat").length === 0 && !(outNow().paws && addressees(text, outNow()).includes("paws"))) return false;
+    const brain = (canChat || duoFake) && !noBrain; // without a brain an @peak still calls Peak out
+    // without a brain: a mention of Peak still calls it, and a message for Paws when it is a member gets an honest offline line (#17); anything else goes the old way
+    if (!brain && summons(text, outNow()).length === 0 && !(outNow().paws && addressees(text, outNow()).includes("paws"))) return false;
     await refreshPawsOut();
-    const called: PetId[] = [];
     // an @ mention at the start calls a pet that is in out first (ADR-0157), as `/call` does; the message then goes to it. If the call changes nothing (busy), the message goes as before, to whoever is out
     let callFailed = false;
-    for (const p of summons(text, outNow(), pawsMode === "chat")) {
-      if (p === "paws" && pawsMode === "chat") {
-        // T2a: the invitation enters through the entry; nothing is requested before it commits (note 1), and a refused entry is terminal
-        const entry = await enterChatVisit(text);
-        await refreshPawsOut();
-        // failed, closed or committed in Quiet: entryTurn has done all of it; and a clear, a close or the end of the visit during these awaits ends the
-        // committed visit before its words are sent (R3): nothing is requested
-        if (entry.outcome !== "committed" || !entries.takeHeld(entry.g)) return true; // the held words go once, and not after Quiet came meanwhile
-        lt("command_duo target=paws act=out ok=true from=mention (entry committed)");
-        called.push(p);
-        continue;
-      }
+    for (const p of summons(text, outNow())) {
       const ok = await invoke<boolean>("duo_command", { target: p, act: "out" }).catch(() => false);
       lt(`command_duo target=${p} act=out ok=${ok} from=mention`);
       if (!ok) { callFailed = true; continue; }
       for (let i = 0; i < 60 && (await invoke<boolean>("duo_busy").catch(() => false)); i++) await pause(100); // the pet walks in before it speaks: wait for the walk, not a fixed time (ADR-0158)
       await refreshPawsOut();
-      called.push(p);
-      if (p === "paws") enter("nod");
     }
     const out = outNow();
     const present = (["peak", "paws"] as PetId[]).filter((p) => out[p]);
-    // ADR-0164 point 6: while a visit is open Peak's bubble stays quiet and the talk is the box's. An invitation by @mention (the typed call closes it above) left Peak's
-    // chat panel open in the bubble, which then drew the talk log beside the box.
-    if (called.includes("paws") && pawsMode === "chat") closePanel();
     if (callFailed && present.length > 0) {
       // the call changed nothing (busy): a pet that is out says so, in one line, instead of nothing (ADR-0158)
       const line = ui.callBusy[Math.floor(Math.random() * ui.callBusy.length)];
@@ -2973,12 +2956,6 @@
       if (quiet) return true; // Quiet: the membership changes, silently (#17)
       const pick = (a: string[]) => a[Math.floor(Math.random() * a.length)];
       const lines: string[] = [];
-      if (called.includes("paws")) {
-        if (pawsMode === "chat") {
-          // one small moment that shows they know each other, from what Peak is really doing (#17 r1, point 2): asleep, tucked in, or awake
-          lines.push(pick(!out.peak ? ui.pawsHi.tucked : isDozing(pose) ? ui.pawsHi.asleep : ui.pawsHi.awake));
-        } else lines.push(pick(ui.pawsHello)); // the portrait of #15 keeps its greeting
-      }
       // a question for Paws with no brain: say so honestly, never pass a greeting off as its answer (#17 r1, point 2)
       const rest = text.replace(/^\s*(?:@(?:peak|paws|everyone|all|both)(?![\p{L}\p{N}_])[\s,]*)+/iu, "").trim();
       if (rest && addressees(text, out).includes("paws")) lines.push(pick(ui.pawsOffline));
@@ -3515,10 +3492,10 @@
       await refreshPawsOut();
       const out = outNow();
       // with both pets in only a local command goes on; anything else is not sent (ADR-0145)
-      if (!out.peak && !out.paws && !isDuoCommand(text, pawsMode === "chat") && !parseCallMe(text) && summons(text, out, pawsMode === "chat").length === 0) return; // an @ mention calls the pet out (ADR-0157); the commands as ADR-0177 reads them
+      if (!out.peak && !out.paws && !isDuoCommand(text, pawsMode === "chat") && !parseCallMe(text) && summons(text, out).length === 0) return; // an @ mention calls the pet out (ADR-0157); the commands as ADR-0177 reads them
       const rel = out.peak && out.paws ? parseRelay(text) : null;
       const eff = { ...out }; // a mention calls the pet out first (ADR-0157): the turn is filed for the pet that will answer, not for whoever is out now
-      for (const p of summons(text, out, pawsMode === "chat")) eff[p] = true;
+      for (const p of summons(text, out)) eff[p] = true;
       talk.notePerson(text, rel ? [rel.via, rel.target] : addressees(text, eff).length > 0 ? addressees(text, eff) : ["peak"]);
       syncLog();
     }

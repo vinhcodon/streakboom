@@ -82,7 +82,7 @@ Where each statement was checked (`claude/t4-integration` at `f16b820`):
 | `duo.json`, `memory.pawsIntroduced` | `src-tauri/src/duo.rs` (the `duo.json` path); `lib/memory.ts` (`pawsIntroduced`) |
 | The cap: 60, 120 on the day Paws joined, the date in `pet.json` | `lib/state.ts` `chatCap`, `AI_CHAT_DAILY_CAP_PAWS = 120`, the new field `ai.pawsDay` (saved with the rest of `pet.json`) |
 | Test notes in the test build only | `src-tauri/src/duo.rs` `test_build`; ADR-0205 point 5. Proven by tests; **not seen in a build with a release identifier (V-255)**, so the bullet says "belong to", not that it was seen. |
-| Without a key: scripted lines | `ui.ts` `pawsHello`, `pawsOffline`, `pawsHi` (lines without a brain, issues 15 and 17) |
+| Without a key: scripted lines | `ui.ts` `pawsOffline` (a line without a brain, issue 17); `pawsHello` and `pawsHi` were removed by T6 after 0.12.0, because nothing said them since ADR-0200 |
 
 **Changed on the re-read at `f16b820`:** the cap is built, so the bullet now names the date it keeps in `pet.json`, and the sentence on the test notes is added. Everything else held.
 
