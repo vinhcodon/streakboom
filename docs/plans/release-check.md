@@ -118,6 +118,22 @@ Exit 1, with 4 FAIL and 3 VOID. The evidence is in `D:\Claude\projects\streakboo
 - **Both upgrades** kept every field and value of the synthetic files. The real data did not change.
 - **Seen with it:** the build wrote `pet.json` and `memory.json` within a case, and WebView2's folder is `%LOCALAPPDATA%\com.streakboom.releasecheck`.
 
+## The screen picture in a Stable build (ADR-0207): to run on the release build
+The app changed after `af09432`, so the runs above say nothing about this. No script does these steps yet.
+
+**1. No picture is taken.** A picture leaves no file, no log line in Stable and no connection. One thing can be seen from outside: for each picture the program marks its own visible windows as left out of a capture (`SetWindowDisplayAffinity`, `platform/windows.rs`) for a little over 60 ms, and takes the mark off again. Any program can read that mark with `GetWindowDisplayAffinity`.
+- Seed: the returning user, with `settings.screenPicture: true` in `pet.json`.
+- Watch: read the mark of Peak's window every 10 ms for the usual 90 s, on its own thread, and record the largest gap. A gap over 50 ms anywhere makes the row VOID. No key, no click; Peak visible and awake, and nothing in full screen (a picture is not taken then in any build).
+- Pass: the mark is never set.
+- **The control comes first.** The same watch and the same seed on a developer build of the same commit (cargo feature `terrain-overlay`) must see the mark at least once. Without that, "never set" shows nothing, and the row is VOID. The mark has not been watched live, so whether the control sees it is not known.
+- Limit: this shows that the program's one way of taking the picture did not run. It does not show that no other code read the screen; that is read in the source by the tests (`picture.rs`: the gate comes before the capture, and no other command captures).
+
+**2. The choice is kept.** After the run `pet.json` still holds `screenPicture: true`.
+
+**3. No checkbox.** By hand, because the script never opens Settings: open Settings, Privacy, and look. The switch "Let Peak look at where windows are before it moves" is there; no switch and no note about a grey picture is. Look only: the key entry is shared with the real app.
+
+If step 1 cannot be run, the claim rests on the tests alone: the rule for even and odd versions, the order of gate and capture, and the page's rules.
+
 ## Not shown, and why
 - **A real failure of a request.** The network line was seen because the test guard refuses the request. A real network cut, a rejected key and a rate limit were not tried (V-256).
 - **Whether WebView2's processes stay in the job on another machine.** They did on this one (the invitation passed). If they break away, the focused field is not counted as the program's and the invitation is VOID every time; it never passes by that. Peak on a second screen gives VOID too.
