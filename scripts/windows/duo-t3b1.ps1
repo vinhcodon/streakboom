@@ -446,7 +446,6 @@ function PeakUnderCursor([IntPtr]$h, [int]$x, [int]$y) { $c = & $script:PeakIO.C
 function DoubleClickPeak([IntPtr]$h) {
   if ($h -eq [IntPtr]::Zero) { return "Peak's window was not found" }
   $io = $script:PeakIO
-  if ((& $io.Named) -gt 1) { return "the program has more than one visible window titled like Peak (Settings): nothing clicked" } # [check:one-peak]
   $r = & $io.Rect $h; $was = & $io.Cursor
   $x = [int](($r[0] + $r[2]) / 2); $found = $false
   foreach ($f in @(0.65, 0.75, 0.55)) {
@@ -458,6 +457,8 @@ function DoubleClickPeak([IntPtr]$h) {
   if (-not $found) { $why = "no point of Peak's window takes the pointer: nothing clicked" }
   else {
     foreach ($n in 1, 2) {
+      # read before each click: the pointer search above can take a few seconds, and Settings may open meanwhile
+      if ((& $io.Named) -gt 1) { $why = "the program has more than one visible window titled like Peak (Settings): $($n - 1) click(s) sent"; break } # [check:one-peak]
       if (-not (PeakUnderCursor $h $x $y)) { $why = "the point left Peak (or the pointer was moved): $($n - 1) click(s) sent"; break } # [check:peak-again]
       $sent = & $io.Click
       if (-not $sent) { $why = "SendInput did not send click ${n}: $($n - 1) click(s) sent"; break } # [check:click-sent]
