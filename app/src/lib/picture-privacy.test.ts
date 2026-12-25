@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DEFAULT_SETTINGS, defaultData, parse } from "./state.ts";
+import { pictureInUse } from "./picture.ts";
 
 const src = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
 
@@ -58,7 +59,45 @@ test("the page asks for the picture only when a switch is on", () => {
   // the readers of the picture are called only behind pictureOn
   assert.ok(/async function settleNow[\s\S]{0,400}readScene\(\)/.test(page));
   assert.ok(page.includes("if (!pictureOn || settleOff || flying) return false;"), "clearAside and clearOutOfLane check the switch");
-  assert.ok(/pictureOn = pictureTray \|\| user;/.test(page), "the switch is the person's choice or the tray of a test build");
+  assert.ok(page.includes("pictureOn = pictureInUse(pictureBuild, user, pictureTray);"), "the switch is the person's choice or the tray, in a build that has the picture");
+});
+
+test("in a Stable build the clear-place rules are off and get no grid, whatever is saved (ADR-0207)", () => {
+  for (const user of [false, true]) for (const tray of [false, true]) {
+    assert.equal(pictureInUse(false, user, tray), false, `Stable user=${user} tray=${tray}`);
+    assert.equal(pictureInUse(true, user, tray), user || tray, `Preview user=${user} tray=${tray}`);
+  }
+  const page = src("../routes/+page.svelte");
+  assert.ok(page.includes("let pictureBuild = false;"), "no until Rust answers");
+  assert.ok(page.includes('invoke<boolean>("picture_available").then((v) => { pictureBuild = v === true; syncPicture(); })'), "Rust says it, and the saved choice is read again then");
+  assert.equal([...page.matchAll(/pictureBuild = /g)].length, 2, "nothing else sets it");
+  assert.equal([...page.matchAll(/pictureOn = /g)].length, 2, "the start and syncPicture only");
+  // every place that asks for a grid is behind pictureOn: the overlay's timer, and readScene, whose callers all check it
+  assert.equal([...page.matchAll(/"screen_grid"/g)].length, 2);
+  assert.ok(/if \(pictureOn\) \{\s*const grid = await invoke<[^\n]*>\("screen_grid"\)/.test(page), "the overlay's timer");
+  assert.equal([...page.matchAll(/await readScene\(\)/g)].length, 3, "settleNow, clearOutOfLane and clearAside");
+  assert.equal([...page.matchAll(/if \(!pictureOn \|\| settleOff \|\| flying\) return false;/g)].length, 2, "clearOutOfLane and clearAside");
+  const settles = page.split("\n").map((l, i, a) => [l, a[i - 1], a[i - 2]].join("\n")).filter((l) => /void settleNow\(/.test(l.split("\n")[0]));
+  assert.equal(settles.length, 2);
+  for (const l of settles) assert.ok(/if \(pictureOn && /.test(l), `settleNow is called behind the switch: ${l}`);
+});
+
+test("Settings shows the switch and its note only when Rust says the build has the picture (ADR-0207)", () => {
+  const settings = src("../routes/settings/+page.svelte");
+  assert.ok(settings.includes("let pictureOffered = $state(false);"), "hidden until Rust answers");
+  assert.ok(settings.includes('invoke<boolean>("picture_available").then((v) => (pictureOffered = v === true)).catch(() => {})'));
+  assert.equal([...settings.matchAll(/pictureOffered = /g)].length, 2, "nothing else sets it");
+  const block = settings.match(/\{#if pictureOffered\}([\s\S]*?)\{\/if\}/)?.[1] ?? "";
+  for (const part of ["s?.screenPicture", 'patch("screenPicture"', "ui.screenPictureLabel", "ui.screenPictureNote"]) {
+    assert.ok(block.includes(part), `${part} is inside the block`);
+    assert.equal(settings.split(part).length, 2, `${part} is nowhere else`);
+  }
+});
+
+test("the choice made in a Preview stays in pet.json when a Stable build reads and writes it (ADR-0207)", () => {
+  const kept = parse(JSON.stringify(parse('{"settings":{"screenPicture":true}}', 0)), 0);
+  assert.equal(kept.settings.screenPicture, true);
+  assert.ok(!/screenPicture\s*[:=]\s*false/.test(src("../routes/+page.svelte")), "the page never clears it");
 });
 
 test("the fine sampler of the pointer (ADR-0135) is a test build only, keeps its ring in memory and writes only fixed numbers", () => {

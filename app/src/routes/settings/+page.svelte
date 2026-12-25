@@ -6,6 +6,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { getVersion } from "@tauri-apps/api/app";
   import { channelOf } from "$lib/channel";
+  import { comboFromEvent } from "$lib/chatbox";
   import { describeDate } from "$lib/remind";
   import { emitTo } from "@tauri-apps/api/event";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -126,6 +127,8 @@
   let confirmTimer: ReturnType<typeof setTimeout> | undefined;
   let waitingForReturn = false;
 
+  let pictureOffered = $state(false); // the screen picture is in Preview and developer builds only; Rust says so (ADR-0207)
+
   // about and updates
   let version = $state("");
   let updatesOn = $state(false);
@@ -225,14 +228,9 @@
   }
 
 
-  // what the pet remembers: the drafts follow the stored names when those change
-  let petDraft = $state("");
+  // what the pet remembers: the draft follows the stored name when it changes (the pet itself is not named by the person, ADR-0143)
   let meDraft = $state("");
-  const storedPet = $derived(snap?.memory.petName ?? "");
   const storedMe = $derived(snap?.memory.callMe ?? "");
-  $effect(() => {
-    petDraft = storedPet;
-  });
   $effect(() => {
     meDraft = storedMe;
   });
@@ -427,8 +425,34 @@
     }
   }
 
+  // The global shortcut (ADR-0142, ADR-0159, ADR-0205): none until the person presses one here; the button under it clears it again.
+  type KeyView = { combo: string; ok: boolean; error: string | null };
+  let duoOn = $state(false);
+  let keys = $state<{ box: KeyView; all: KeyView } | null>(null);
+  let capturing = $state<"box" | "all" | null>(null);
+  let keyMsg = $state("");
+  async function loadKeys() {
+    keys = await invoke<{ box: KeyView; all: KeyView } | null>("duo_keys_get").catch(() => null);
+  }
+  function captureKey(e: KeyboardEvent) {
+    if (!capturing) return;
+    e.preventDefault();
+    if (e.key === "Escape") { capturing = null; keyMsg = ""; return; }
+    const combo = comboFromEvent(e);
+    if (!combo) { keyMsg = ui.shortcutNeeds; return; }
+    const which = capturing;
+    capturing = null;
+    invoke<{ box: KeyView; all: KeyView }>("duo_keys_set", { which, combo }).then((v) => { keys = v; keyMsg = ""; }).catch((err) => { keyMsg = `${combo}: ${err}`; });
+  }
+  async function resetKeys() {
+    keys = await invoke<{ box: KeyView; all: KeyView }>("duo_keys_reset").catch(() => keys);
+    keyMsg = "";
+  }
+
   onMount(() => {
     const cleanups: Array<() => void> = [];
+    void invoke<boolean>("picture_available").then((v) => (pictureOffered = v === true)).catch(() => {});
+    void invoke<boolean>("duo_enabled").then((v) => { duoOn = v; if (v) void loadKeys(); }).catch(() => {});
     const onFocus = () => {
       if (waitingForReturn) {
         waitingForReturn = false;
@@ -472,6 +496,11 @@
     <section id="sec-general" class="card">
       <h2>{ui.sectionGeneral}</h2>
       <div class="row">
+        <span class="lbl">{ui.memCallMe}</span>
+        <input class="txt" maxlength="20" placeholder={ui.memNone} bind:value={meDraft} onkeydown={(e) => e.key === "Enter" && saveName("callMe", meDraft)} />
+        <button class="seg" disabled={meDraft.trim() === (snap?.memory.callMe ?? "")} onclick={() => saveName("callMe", meDraft)}>{ui.memSave}</button>
+      </div>
+      <div class="row">
         <span class="lbl">{ui.language}</span>
         {#each [["auto", ui.auto], ["vi", "Tiếng Việt"], ["en", "English"], ["ja", "日本語 (beta)"]] as [v, label]}
           <button class="seg" class:on={s.lang === v} onclick={() => patch("lang", v as Settings["lang"])}>{label}</button>
@@ -489,6 +518,25 @@
         {/each}
       </div>
       <p class="muted">{s.updates === "auto" ? (ownChannel === "preview" ? ui.updatesNoteAutoPreview : ui.updatesNoteAuto) : s.updates === "off" ? ui.updatesNoteOff : ui.updatesNoteAsk}</p>
+    </section>
+    {/if}
+
+    {#if page === "general" && duoOn && keys}
+    <section id="sec-shortcuts" class="card">
+      <h2>{ui.shortcutsTitle}</h2>
+      <p class="muted">{ui.shortcutsIntro}</p>
+      <p class="muted">{ui.shortcutInvite}</p> <!-- ADR-0177: the help's line on inviting Paws -->
+      {#each [["box", ui.shortcutBox]] as [id, label] (id)} <!-- one shortcut (ADR-0159) -->
+        {@const k = id === "box" ? keys.box : keys.all}
+        <div class="row">
+          <span class="lbl">{label}</span>
+          <button class="seg" onkeydown={captureKey} onclick={() => { capturing = id === "box" ? "box" : "all"; keyMsg = ""; }} onblur={() => { if (capturing === id) capturing = null; }}>{capturing === id ? ui.shortcutPress : k.combo || ui.shortcutNone}</button>
+        </div>
+        {#if !k.ok}<p class="muted help">{k.combo} {ui.shortcutNotActive}: {k.error}</p>{/if}
+      {/each}
+      {#if keyMsg}<p class="muted help">{keyMsg}</p>{/if}
+      <div class="row"><button class="seg" onclick={resetKeys}>{ui.shortcutReset}</button></div>
+      <p class="muted">{ui.shortcutInBox}</p>
     </section>
     {/if}
 
@@ -606,16 +654,6 @@
         <input type="checkbox" checked={snap.memory.learn} onchange={(e) => setLearn(e.currentTarget.checked)} />
         {ui.memLearn}
       </label>
-      <div class="row">
-        <span class="lbl">{ui.memPetName}</span>
-        <input class="txt" maxlength="20" placeholder={ui.memNone} bind:value={petDraft} onkeydown={(e) => e.key === "Enter" && saveName("petName", petDraft)} />
-        <button class="seg" disabled={petDraft.trim() === snap.memory.petName} onclick={() => saveName("petName", petDraft)}>{ui.memSave}</button>
-      </div>
-      <div class="row">
-        <span class="lbl">{ui.memCallMe}</span>
-        <input class="txt" maxlength="20" placeholder={ui.memNone} bind:value={meDraft} onkeydown={(e) => e.key === "Enter" && saveName("callMe", meDraft)} />
-        <button class="seg" disabled={meDraft.trim() === snap.memory.callMe} onclick={() => saveName("callMe", meDraft)}>{ui.memSave}</button>
-      </div>
       {#if snap.memory.days > 0 || snap.memory.marks.length > 0}
         <div class="row"><span class="lbl">{ui.memDays}</span><b>{snap.memory.days}</b></div>
         {#if snap.memory.usualPart}
@@ -682,8 +720,10 @@
       <p class="muted">{ui.consentNote}</p>
       <label class="chk"><input type="checkbox" checked={s?.groundMap ?? false} onchange={(e) => patch("groundMap", e.currentTarget.checked)} /> {ui.groundMapLabel}</label>
       <p class="muted">{ui.groundMapNote}</p>
+      {#if pictureOffered}
       <label class="chk"><input type="checkbox" checked={s?.screenPicture ?? false} onchange={(e) => patch("screenPicture", e.currentTarget.checked)} /> {ui.screenPictureLabel}</label>
       <p class="muted">{ui.screenPictureNote}</p>
+      {/if}
       {#if snap.consent === "on"}
         <div class="row">
           <span class="lbl">{ui.dailyLabel}</span>

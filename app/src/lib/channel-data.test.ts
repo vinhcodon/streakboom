@@ -88,3 +88,27 @@ test("a damaged or empty file is still safe", () => {
   assert.doesNotThrow(() => parseMemory("[1,2,3]"));
   assert.equal(parse(null, NOW).mood, defaultData(NOW).mood);
 });
+
+test("ADR-0200 decision 2c: pawsIntroduced is added with a default; an older memory.json reads as not introduced, and a true value is kept", () => {
+  assert.equal(defaultMemory().pawsIntroduced, false);
+  const old = JSON.parse(JSON.stringify(defaultMemory())) as Record<string, any>;
+  delete old.pawsIntroduced;
+  assert.equal(parseMemory(JSON.stringify(old)).pawsIntroduced, false, "a file from before the field");
+  assert.equal(parseMemory(JSON.stringify({ ...old, pawsIntroduced: "yes" })).pawsIntroduced, false, "only true counts");
+  const m = parseMemory(JSON.stringify({ ...old, pawsIntroduced: true }));
+  assert.equal(m.pawsIntroduced, true);
+  assert.deepEqual(parseMemory(JSON.stringify(m)), m, "read back the same");
+});
+
+test("ai.pawsDay is add-only: a file without it, or with a wrong type, reads as never joined, and it is kept when written back", () => {
+  const d = JSON.parse(JSON.stringify(defaultData(NOW))) as Record<string, any>;
+  delete d.ai.pawsDay;
+  assert.equal(parse(JSON.stringify(d), NOW).ai.pawsDay, "");
+  d.ai.pawsDay = 7;
+  assert.equal(parse(JSON.stringify(d), NOW).ai.pawsDay, "");
+  d.ai.pawsDay = "2026-11-14";
+  d.ai.chat = 70;
+  const p = parse(JSON.stringify(d), NOW);
+  assert.equal(p.ai.pawsDay, "2026-11-14");
+  assert.equal(p.ai.chat, 70);
+});

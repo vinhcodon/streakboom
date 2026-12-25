@@ -1,0 +1,25 @@
+{
+  "name": "t5-duo",
+  "build": "t5",
+  "about": "T5 (ADR-0165, #9) on the T4 build (claude/t4-integration, ADR-0200: the box stays after Paws leaves), canned replies, no key. Solo idle; Paws invited by the tray's path (pawsinvite); the visit idle and talking; Paws sent home by the tray's path (pawsleave) with the box left open as Peak's chat, a state of its own; the person's close (boxclose), the closed box still kept (5a) and, after a gap that holds ADR-0203's destroy 45 s after the close, after its destroy (5b; called so only if the build's \"box destroyed after 45 s hidden\" fell in the gap, destroy.csv); five whole visits in a row, the first of them re-creating the box (\"box built\"), the others reusing a box closed for less than 45 s; the last 60 s of teardown. The developer commands and their log lines are C2's (duo.rs on claude/t4-integration@c342179): recheck them on the final T4 pin.",
+  "env": { "STREAKBOOM_DUO": "1", "STREAKBOOM_DUO_FAKE": "1", "STREAKBOOM_PAWS_CHAT": "1" },
+  "warmupSec": 30,
+  "commandGapSec": 5,
+  "seedPet": "returning",
+  "startLine": "^panel log on$",
+  "sampleSec": 1,
+  "phases": [
+    { "name": "1_solo_idle", "intervals": 4, "intervalSec": 15 },
+    { "name": "2_visit_idle", "commands": [{ "cmd": "pawsinvite", "expect": "^paws joined the chat", "timeoutMs": 10000 }], "settleSec": 10, "intervals": 4, "intervalSec": 15 },
+    { "name": "3_visit_talk", "during": ["type:how are you both", "type:one word each", "type:a short one"], "intervals": 4, "intervalSec": 15 },
+    { "name": "4_box_open_paws_gone", "commands": [{ "cmd": "pawsleave", "expect": "^paws left the chat", "timeoutMs": 10000 }], "settleSec": 10, "intervals": 4, "intervalSec": 15 },
+    { "name": "5a_closed_kept", "commands": [{ "cmd": "boxclose", "expect": "^box session ends", "timeoutMs": 5000 }], "settleSec": 5, "intervals": 2, "intervalSec": 15 },
+    { "name": "5b_after_destroy", "settleSec": 20, "intervals": 2, "intervalSec": 15 },
+    { "group": "6_repeated_visits", "repeat": 5, "phases": [
+      { "name": "6a_repeat_visit", "commands": [{ "cmd": "pawsinvite", "expect": "^paws joined the chat", "timeoutMs": 10000 }], "settleSec": 8, "during": ["type:hello again"], "intervals": 1, "intervalSec": 15 },
+      { "name": "6b_repeat_paws_gone", "commands": [{ "cmd": "pawsleave", "expect": "^paws left the chat", "timeoutMs": 10000 }], "settleSec": 5, "intervals": 1, "intervalSec": 15 },
+      { "name": "6c_repeat_after_close", "commands": [{ "cmd": "boxclose", "expect": "^box session ends", "timeoutMs": 5000 }], "settleSec": 10, "intervals": 1, "intervalSec": 15 }
+    ] },
+    { "name": "7_teardown", "settleSec": 60, "intervals": 4, "intervalSec": 15 }
+  ]
+}

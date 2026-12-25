@@ -160,19 +160,39 @@ mod tests {
         for bad in FORBIDDEN.iter().filter(|b| **b != "append_trace").chain(["emit", "emit_to"].iter()) {
             assert!(!body.contains(bad), "screen_grid must not use {bad}");
         }
-        assert!(body.contains("picture_allowed"), "screen_grid asks the gate first");
+        let gate = body.find("!picture_allowed(&app)").expect("screen_grid asks the gate");
+        assert!(gate < body.find("capture_gray").expect("the capture"), "the gate comes before the capture");
+        assert!(gate < body.find("set_capture_exclusion").expect("the exclusion"), "and before our windows are touched");
+        assert_eq!(before_tests(lib).matches("capture_gray(").count(), body.matches("capture_gray(").count(), "no other command takes a picture");
         assert!(body.contains("busy_now"), "no capture while the person is in a full-screen program, presenting or away");
     }
 
     #[test]
-    fn the_picture_is_taken_only_on_the_persons_switch_or_the_test_switch_of_a_test_build() {
-        use crate::picture_gate;
-        assert!(!picture_gate(false, false, false), "nothing on: no picture");
-        assert!(!picture_gate(false, true, false), "the tray switch alone does nothing in a Stable build");
-        assert!(picture_gate(true, false, false), "the person's switch works in a Stable build");
-        assert!(picture_gate(false, true, true), "the tray switch works in a test build");
-        assert!(!picture_gate(false, false, true), "a test build is off until a switch is on");
-        assert!(picture_gate(true, false, true));
+    fn a_stable_version_takes_no_picture_whatever_is_saved_and_a_preview_one_needs_a_switch() {
+        use crate::{picture_gate, test_build_of};
+        // (version, the person's saved switch, the tray's switch, is a picture taken) (ADR-0207)
+        for (version, user, tray, taken) in [
+            ("0.12.0", false, false, false),
+            ("0.12.0", true, false, false), // pet.json holds screenPicture: true from a Preview
+            ("0.12.0", false, true, false),
+            ("0.12.0", true, true, false),
+            ("0.10.0", true, false, false),
+            ("1.0.0", true, false, false),
+            ("0.11.11", false, false, false),
+            ("0.11.11", true, false, true),
+            ("0.11.11", false, true, true),
+            ("0.13.0", true, false, true),
+        ] {
+            assert_eq!(picture_gate(user, tray, test_build_of(version, false)), taken, "{version} user={user} tray={tray}");
+        }
+        // a developer build (cargo feature `terrain-overlay`) has it with any number
+        assert!(picture_gate(true, false, test_build_of("0.12.0", true)));
+        assert!(!picture_gate(false, false, test_build_of("0.12.0", true)));
+    }
+
+    #[test]
+    fn this_build_answers_the_pages_by_the_same_rule() {
+        assert_eq!(crate::picture_available(), crate::test_build_of(env!("CARGO_PKG_VERSION"), cfg!(feature = "terrain-overlay")));
     }
 
     /// PS-10: what one picture costs. `cargo test --release the_capture_costs -- --ignored --nocapture` takes the real screen 30 times and prints

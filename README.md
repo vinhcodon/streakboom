@@ -22,16 +22,16 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-> **Status: first official release line (v0.10.0), Windows 10/11 only.** Earlier 0.1.x builds were development builds and have been withdrawn. The installer is not code-signed yet, so Windows SmartScreen will warn when you run it. The Claude and OpenAI brains have not yet been tried with real keys (Gemini and Groq have).
+> **Status: first official release line (v0.12.0), Windows 10/11 only.** Earlier 0.1.x builds were development builds and have been withdrawn. The installer is not code-signed yet, so Windows SmartScreen will warn when you run it. The Claude and OpenAI brains have not yet been tried with real keys (Gemini has).
 
-Peak lives on top of your screen, reacts to being stroked, poked and carried, perches on the edges of your windows, says short lines in Vietnamese, English or Japanese (Japanese is a beta: written by Claude and not yet read by a native speaker), and keeps you company. It is a companion, not an assistant: it is lovable with no AI at all, and if you give it your own API key (Gemini, Groq, Claude or OpenAI) it can also chat and remember a few things about you.
+Peak lives on top of your screen, reacts to being stroked, poked and carried, perches on the edges of your windows, says short lines in Vietnamese, English or Japanese (Japanese is a beta: written by Claude and not yet read by a native speaker), and keeps you company. It is a companion, not an assistant: it is lovable with no AI at all, and if you give it your own API key (Gemini, Claude or OpenAI) it can also chat and remember a few things about you. If you invite it, Paws, Peak's dog, can visit the chat too.
 
 Streakboom is made for adults (18+). Peak is a small friend that makes the workday lighter; it is not a health product and makes no claim to treat or heal anything. If you need help now, please reach your local emergency number or a person you trust.
 
 ## Why it might interest you
 
 - **Local-first and bring-your-own-key.** No account, no server of ours, no hosted inference, no telemetry unless you opt in. Your API key stays in the Windows Credential Manager.
-- **A small, honest stack.** Tauri 2 (Rust) with SvelteKit and Svelte 5 in TypeScript, about 100 to 120 MB across its processes, the cat drawn as vector shapes in code with a spring-driven rig.
+- **A small, honest stack.** Tauri 2 (Rust) with SvelteKit and Svelte 5 in TypeScript, about 100 to 120 MB across its processes with Peak alone (about 180 MB while Paws visits), the cat drawn as vector shapes in code with a spring-driven rig.
 - **Behaviour you can read.** The pet is a deterministic model (mood, closeness, attention modes, a cost field over your windows) with no AI needed; every decision is a short record in [`docs/decisions/`](docs/decisions/README.md) and every behaviour has a spec in [`spec/`](spec).
 - **Built in the open with AI help.** The author works with Claude; the process, the evidence and the rules for contributors are all in the repository ([`docs/PROJECT.md`](docs/PROJECT.md)).
 
@@ -60,11 +60,12 @@ The short version of [`docs/charter.md`](docs/charter.md), which ranks what Peak
 ## Highlights
 
 - **Alive without any AI.** A mood and closeness model and 265 hand-written lines per language, with stages when you keep poking it, a sleepy night (23:00 to 07:00 it dozes and says nothing on its own), and "gentle tone" for those who prefer no sarcasm.
-- **Gestures, not buttons.** Sweep the cursor over its head to scratch it, over its belly to rub it (usually bliss, sometimes a trap), click to poke, drag to carry it, right-click to push it, double right-click (or type xê ra, move over, どいて) to ask it to step aside, double-click to chat.
+- **Gestures, not buttons.** Sweep the cursor over its head to scratch it, over its belly to rub it (usually bliss, sometimes a trap), click to poke, drag to carry it, right-click (or type xê ra, move over, どいて) to ask it to step aside, double right-click to send it to its usual place, double-click to chat.
 - **It lives on your desktop.** It wanders, hops between rows, hops onto and climbs the edges of your windows, looks over an edge, falls to the window below if its seat goes away, and gets out from under the Start menu.
 - **Bring your own brain.** Gemini has a free tier (with limits); Claude and OpenAI are paid. Daily caps keep it frugal; it answers in the language you write in.
+- **Paws can visit.** Invite Paws, Peak's dog, from the tray menu or by typing call Paws, and both pets talk in the chat box until you send Paws home. Nobody needs to: Peak alone is the same as ever.
 - **It remembers a little, and you control it.** Settings, Memory shows everything and can forget any part.
-- **Light on your computer.** About 100 to 120 MB of memory across its processes. Processor use, measured on one machine so far: about 4 to 6% of one core while it stands still and a median of about 9 to 11% in normal use; getting it lower is an open item.
+- **Light on your computer.** About 100 to 120 MB of memory across its processes with Peak alone. While Paws visits, or the chat box is open, about 180 MB, with short peaks up to about 215 MB; it comes back to Peak's range about a minute after the box is closed. Measured on one laptop. Processor use, measured on one machine so far: about 4 to 6% of one core while it stands still and a median of about 9 to 11% in normal use; getting it lower is an open item.
 - **Free and open source.** MIT licensed. Updates are signed; you choose to install automatically, to be asked (the default), or never.
 
 All of it in detail, with the gestures table and how to give it a brain: [`docs/features.md`](docs/features.md). What it reads, keeps and sends: [`docs/privacy.md`](docs/privacy.md).
@@ -86,7 +87,7 @@ More in [`docs/development.md`](docs/development.md) (layout, windows, release b
 
 ## Roadmap
 
-Released so far: **0.2** the naive pet, the key flow, memory, gestures, signed auto-update; **0.2.4 and 0.2.5** focus-safety and hops; **0.3.0** Japanese (beta) and Groq; **0.3.1 and 0.3.2** reactions, perching and climbing on windows, calmer behaviour; **0.4.0** aligned with the research in [`docs/foundation/`](docs/foundation/README.md) (your absence costs nothing, no streak, for adults, safety rules in chat); **0.4.1** one Peak at a time and a tray menu in your language; **0.4.2** the open-source licenses travel with the program, built in public CI; **0.6.0** the groundwork for how releases are built and updated; **0.8.0 and 0.8.1** you can send Peak away by a typed command (it walks to the edge and leaves for 20 minutes), and Peak stays still and quiet in full-screen programs; **0.10.0** you can ask Peak to step aside, a dismissal in the middle of a chat is taken as a joke, and the time of day is right in the model's own lines.
+Released so far: **0.2** the naive pet, the key flow, memory, gestures, signed auto-update; **0.2.4 and 0.2.5** focus-safety and hops; **0.3.0** Japanese (beta) and Groq; **0.3.1 and 0.3.2** reactions, perching and climbing on windows, calmer behaviour; **0.4.0** aligned with the research in [`docs/foundation/`](docs/foundation/README.md) (your absence costs nothing, no streak, for adults, safety rules in chat); **0.4.1** one Peak at a time and a tray menu in your language; **0.4.2** the open-source licenses travel with the program, built in public CI; **0.6.0** the groundwork for how releases are built and updated; **0.8.0 and 0.8.1** you can send Peak away by a typed command (it walks to the edge and leaves for 20 minutes), and Peak stays still and quiet in full-screen programs; **0.10.0** you can ask Peak to step aside, a dismissal in the middle of a chat is taken as a joke, and the time of day is right in the model's own lines; **0.12.0** Paws, Peak's dog, can visit the chat, Peak learns a usual place and keeps the days you ask it to, a right click asks it to step aside and Groq is no longer offered.
 
 Next (roadmap version 2): the checks that need other machines (the Claude and OpenAI brains with real keys, a lower-end computer, several monitors) and small steps on how Peak notices and answers. A closed alpha with a handful of observed adults, and an application for free code signing, come last, when the author calls them, and before anything public. The ordered plan is in [`docs/plans/roadmap.md`](docs/plans/roadmap.md), the stories in [`docs/plans/backlog.md`](docs/plans/backlog.md) and what is built but not yet checked in [`docs/plans/verification-debt.md`](docs/plans/verification-debt.md).
 

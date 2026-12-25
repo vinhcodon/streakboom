@@ -50,6 +50,12 @@ export interface UiStrings {
   removed: string;
   thinking: string;
   capHit: string[]; // in-character ways to say "enough for today"; one is picked at random
+  callBusy: string[];
+  pawsHi: { awake: string[]; asleep: string[]; tucked: string[] }; // Paws joins the chat with no brain (#17): one line from what Peak is really doing
+  pawsOffline: string[]; // a question for Paws with no brain: an honest line, not a pretend answer
+  /** [W] ADR-0206: what Paws says when the person's request failed and Peak is tucked in. Billing uses `err` (docs/plans/copy-0.12.0-paws.md 1e). */
+  pawsErr: { network: string; invalid_key: string; region: string; other: string };
+  pawsHello: string[]; // Paws arrives with no brain connected (issue 15): short, earnest, in its own voice (tôi in Vietnamese, ADR-0156); never asks for an answer // a pet that is out says it when a mention could not bring the other pet out (ADR-0158); no pronoun for the speaker, so that either pet can say it
   slowHint: string;
   copyStats: string;
   statsCopied: string;
@@ -64,8 +70,17 @@ export interface UiStrings {
   sectionMemory: string;
   memIntro: string;
   memLearn: string;
-  memPetName: string;
   memCallMe: string;
+  shortcutsTitle: string;
+  shortcutsIntro: string;
+  shortcutInvite: string; // ADR-0177: the help's one line on inviting Paws (the Shortcuts card)
+  shortcutBox: string;
+  shortcutPress: string;
+  shortcutReset: string;
+  shortcutNone: string;
+  shortcutInBox: string;
+  shortcutNeeds: string;
+  shortcutNotActive: string;
   memNone: string;
   memSave: string;
   memDays: string;
@@ -151,6 +166,21 @@ export interface UiStrings {
   traySettings: string;
   trayQuiet: string;
   trayQuit: string;
+  /** ADR-0200 decision 2a: the tray's Paws item, shown with the experiment only; one item whose words follow Paws's presence. The Vietnamese words are the
+   *  author's; the copy is C4's (`docs/plans/invite-paws-copy.md` section 2). */
+  trayInvitePaws: string;
+  traySendPawsHome: string;
+  /** The invite package's lines (C4's copy, sections 4, 5 and 7). [P] Peak in character, [S] system text, [W] Paws in character. */
+  pawsAccept: string[]; // [P] Peak's line in the bubble when an invitation is accepted, one at random, never the same twice in a row
+  pawsRowIn: string; // [S] the row when Paws arrives
+  pawsFirst: string[]; // [W] Paws's first line, one at random (not in Quiet)
+  pawsAlready: string[]; // [P] the tray's invite (or another route to the one path) while Paws is in
+  pawsNotIn: string; // [P] a typed send-away while Paws is not in
+  pawsRowOut: string; // [S] the row when Paws leaves while the box stays (C4's copy section 6)
+  pawsBye: string[]; // [W] Paws's last line, one at random (not in Quiet)
+  pawsInviteFailed: string; // [S] the invitation cannot happen; plain, never a joke, never blames the person
+  pawsIntro: string; // [P] Peak's one introduction of Paws, the first time Paws joins (ADR-0200 decision 2c)
+  pawsIntroHint: string; // [S] the hint after it
   /** "If you need help now" (spec 12 section 4): a static card, no numbers, no country. */
   helpTitle: string;
   helpText: string;
@@ -239,6 +269,16 @@ export const UI: Record<Lang, UiStrings> = {
     sure: "Sure?",
     removed: "Key removed. I'm back to my few words.",
     thinking: "…",
+    callBusy: ["Give it a moment, they are busy right now.", "They cannot come out just yet. Try again in a moment."],
+    pawsHi: { awake: ["Hello, Peak. I am in.", "Peak, I have arrived. Ears straight."], asleep: ["Shh. Let Peak sleep.", "Peak is asleep. I will whisper."], tucked: ["Peak is resting. I will keep watch.", "Peak is off duty. I am on."] },
+    pawsOffline: ["Without a brain I can only say hello. The question is noted, with respect.", "No AI is on, so I cannot answer that. I can sit here properly."],
+    pawsErr: {
+      network: "I can't reach the internet right now, so I can't answer this one.",
+      invalid_key: "The AI key no longer works. You can check it in Settings, under Brain.",
+      region: "This AI service isn't available in your region yet.",
+      other: "I couldn't answer this time. Please try again a little later.",
+    },
+    pawsHello: ["Present, as requested.", "Here. Posture correct.", "Arrived. Ears in order."],
     capHit: [
       "I've talked a lot today. Let's keep the rest for tomorrow.",
       "My voice is worn out for today. Come find me tomorrow?",
@@ -258,8 +298,17 @@ export const UI: Record<Lang, UiStrings> = {
     sectionMemory: "What the pet remembers",
     memIntro: "Everything the pet knows about you is here, and only here, on this computer. Nothing of it is sent anywhere.",
     memLearn: "Remember my habits (when I show up, how often I touch it)",
-    memPetName: "Pet's name",
-    memCallMe: "It calls me",
+    memCallMe: "Call me",
+    shortcutsTitle: "Shortcuts",
+    shortcutsIntro: "You can set one shortcut that opens the chat box from any program while Streakboom runs. None is set at first: click the button and press the keys (Esc cancels); “Remove the shortcut” clears it. Streakboom learns only that this combination was pressed, never any other key.",
+    shortcutInvite: "To invite Paws into the chat, type “call Paws” or choose “Invite Paws in” from the tray menu. In the chat box, @Paws speaks to Paws alone.",
+    shortcutBox: "Open the chat box",
+    shortcutPress: "Press the keys…",
+    shortcutReset: "Remove the shortcut",
+    shortcutNone: "Not set",
+    shortcutInBox: "In the chat box: Enter sends, Shift+Enter breaks the line, Esc clears the field and then hides the box, the up arrow brings back the last message, a name or @name in a message picks one pet (otherwise whoever is out hears), and / opens the commands.",
+    shortcutNeeds: "Hold Ctrl, Alt or Win and press a letter, a digit, F1 to F12 or Space.",
+    shortcutNotActive: "is not active",
     memNone: "(not set)",
     memSave: "Save",
     memDays: "Days together",
@@ -295,7 +344,7 @@ export const UI: Record<Lang, UiStrings> = {
         step3: "Copy the key and paste it below.",
         open: "Open Anthropic Console",
         age: "I am 18 or older (Anthropic requires this)",
-        cost: "Paid: Anthropic bills you per use and the account needs credit. A Claude Pro or Team subscription does not include the API. I keep answers short and cap daily use (60 chats, 6 unprompted lines). Tip: set a low monthly spend limit in the Console.",
+        cost: "Paid: Anthropic bills you per use and the account needs credit. A Claude Pro or Team subscription does not include the API. I keep answers short and cap daily use (60 chats, or 120 on a day Paws joins, and 6 unprompted lines). Tip: set a low monthly spend limit in the Console.",
         dataNote: "What you send me goes to Anthropic to be answered; see Anthropic's terms for how it handles API data. Don't tell me anything sensitive. I also jot down a few lasting facts from our chats; they stay on this computer and go to Anthropic with each chat (you can see, edit or turn this off in Memory).",
         keyNote: "Your key stays on this computer and is only sent to Anthropic. Tip: make a key just for me so it's easy to revoke.",
       },
@@ -308,7 +357,7 @@ export const UI: Record<Lang, UiStrings> = {
         step3: "Copy the key and paste it below.",
         open: "Open OpenAI Platform",
         age: "I am 18 or older (OpenAI requires this)",
-        cost: "Paid: OpenAI bills you per use. A ChatGPT Plus subscription does not include the API. I keep answers short and cap daily use (60 chats, 6 unprompted lines). Tip: set a low monthly spend limit in the platform's billing settings.",
+        cost: "Paid: OpenAI bills you per use. A ChatGPT Plus subscription does not include the API. I keep answers short and cap daily use (60 chats, or 120 on a day Paws joins, and 6 unprompted lines). Tip: set a low monthly spend limit in the platform's billing settings.",
         dataNote: "What you send me goes to OpenAI to be answered; see OpenAI's terms for how it handles API data. Don't tell me anything sensitive. I also jot down a few lasting facts from our chats; they stay on this computer and go to OpenAI with each chat (you can see, edit or turn this off in Memory).",
         keyNote: "Your key stays on this computer and is only sent to OpenAI. Tip: make a key just for me so it's easy to revoke.",
       },
@@ -389,6 +438,18 @@ export const UI: Record<Lang, UiStrings> = {
     traySettings: "Settings…",
     trayQuiet: "Quiet mode",
     trayQuit: "Quit",
+    trayInvitePaws: "Invite Paws in",
+    traySendPawsHome: "See Paws out",
+    pawsAccept: ["Fine. I'll shift over a little.", "All right. There's room. I can share.", "Called. It'll come trotting any second."],
+    pawsRowIn: "Paws came in",
+    pawsFirst: ["Hello. May I stand beside Peak?", "I'm here. I'll stand to attention in a corner.", "Paws, present. I'll take this spot, if I may."],
+    pawsAlready: ["It's already here. Right next to me.", "Paws is standing right there."],
+    pawsNotIn: "Paws isn't here.",
+    pawsRowOut: "Paws went home",
+    pawsBye: ["My shift is over. Goodbye, and goodbye, Peak.", "If you'll excuse me, I'll go home. Backing out the door."],
+    pawsInviteFailed: "Paws can't be invited right now.",
+    pawsIntro: "I have a dog. Its name is Paws. It only drops by when it's invited.",
+    pawsIntroHint: "Type “call Paws”, or choose “Invite Paws in” from the tray menu.",
     helpTitle: "If you need help now",
     helpText: "Peak is a small program, not a helper in a crisis. If you are in danger or thinking of harming yourself, please contact your local emergency number or a person you trust now. A directory of crisis lines by country: findahelpline.com",
     brainAdult: "The brain providers' terms require the key holder to be an adult (18+).",
@@ -485,6 +546,16 @@ export const UI: Record<Lang, UiStrings> = {
     sure: "Chắc chứ?",
     removed: "Đã xóa key. Mình lại chỉ biết vài câu.",
     thinking: "…",
+    callBusy: ["Chờ một chút nhé, bạn ấy đang bận chưa ra được.", "Bạn ấy chưa ra được lúc này. Thử lại sau một lát nhé."],
+    pawsHi: { awake: ["Chào Peak. Tôi vào rồi.", "Peak ơi, tôi đến rồi. Tai dựng thẳng."], asleep: ["Suỵt. Để Peak ngủ.", "Peak đang ngủ. Tôi nói khẽ thôi."], tucked: ["Peak đang nghỉ. Tôi trực thay.", "Peak nghỉ ca. Tôi vào ca."] },
+    pawsOffline: ["Chưa bật AI nên tôi chỉ chào được thôi. Câu hỏi tôi ghi nhận, trịnh trọng.", "Không có AI, tôi không trả lời được câu đó. Tôi ngồi ngay ngắn ở đây."],
+    pawsErr: {
+      network: "Tôi không kết nối được internet, nên câu này tôi chưa trả lời được.",
+      invalid_key: "Key AI không còn dùng được nữa. Bạn xem lại trong Cài đặt, mục Bộ não nhé.",
+      region: "Dịch vụ AI này chưa dùng được ở khu vực của bạn.",
+      other: "Lần này tôi không trả lời được. Bạn thử lại sau một lát nhé.",
+    },
+    pawsHello: ["Tôi có mặt rồi đây.", "Tôi đến rồi, tư thế chỉnh tề.", "Có mặt. Tai đã dựng thẳng."],
     capHit: [
       "Hôm nay mình nói nhiều rồi. Phần còn lại để mai nhé.",
       "Mình hết hơi rồi, mai gặp lại nhé?",
@@ -504,8 +575,17 @@ export const UI: Record<Lang, UiStrings> = {
     sectionMemory: "Pet nhớ gì",
     memIntro: "Mọi điều pet biết về bạn nằm ở đây và chỉ ở trên máy này. Không có gì được gửi đi đâu.",
     memLearn: "Nhớ thói quen của tôi (giờ tôi hay mở, số lần chạm)",
-    memPetName: "Tên của pet",
-    memCallMe: "Pet gọi tôi là",
+    memCallMe: "Hãy gọi tôi là",
+    shortcutsTitle: "Phím tắt",
+    shortcutsIntro: "Bạn có thể đặt một phím tắt để mở hộp chat từ mọi chương trình khi Streakboom đang chạy. Ban đầu chưa có phím nào: bấm vào nút rồi nhấn tổ hợp phím (Esc để hủy); “Bỏ phím tắt” để xóa. Streakboom chỉ biết tổ hợp này vừa được bấm, không biết phím nào khác.",
+    shortcutInvite: "Để mời Paws vào trò chuyện, gõ “gọi Paws” hoặc chọn “Mời Paws vào” trong menu khay. Trong khung trò chuyện, @Paws là để nói riêng với Paws.",
+    shortcutBox: "Mở hộp chat",
+    shortcutPress: "Nhấn tổ hợp phím…",
+    shortcutReset: "Bỏ phím tắt",
+    shortcutNone: "Chưa đặt",
+    shortcutInBox: "Trong hộp chat: Enter để gửi, Shift+Enter xuống dòng, Esc xóa ô rồi ẩn hộp, mũi tên lên gọi lại câu trước, gõ tên hoặc @tên trong tin để chọn một con (không thì con nào đang ở ngoài cũng nghe), và / mở danh sách lệnh.",
+    shortcutNeeds: "Giữ Ctrl, Alt hoặc Win rồi nhấn một chữ cái, một chữ số, F1 đến F12 hoặc Space.",
+    shortcutNotActive: "chưa hoạt động",
     memNone: "(chưa đặt)",
     memSave: "Lưu",
     memDays: "Số ngày bên nhau",
@@ -541,7 +621,7 @@ export const UI: Record<Lang, UiStrings> = {
         step3: "Sao chép key rồi dán vào ô bên dưới.",
         open: "Mở Anthropic Console",
         age: "Mình từ 18 tuổi trở lên (Anthropic yêu cầu)",
-        cost: "Trả phí: Anthropic tính tiền theo lượt dùng và tài khoản cần có tiền. Gói Claude Pro hay Team không bao gồm API. Mình giữ câu trả lời ngắn và giới hạn mỗi ngày (60 lượt chat, 6 câu tự nói). Mẹo: đặt giới hạn chi tiêu hằng tháng thấp trong Console.",
+        cost: "Trả phí: Anthropic tính tiền theo lượt dùng và tài khoản cần có tiền. Gói Claude Pro hay Team không bao gồm API. Mình giữ câu trả lời ngắn và giới hạn mỗi ngày (60 lượt chat, hoặc 120 vào ngày có Paws ghé, và 6 câu tự nói). Mẹo: đặt giới hạn chi tiêu hằng tháng thấp trong Console.",
         dataNote: "Những gì bạn gửi cho mình sẽ đến Anthropic để được trả lời; xem điều khoản của Anthropic về cách họ xử lý dữ liệu API. Đừng kể điều nhạy cảm nhé. Mình cũng ghi lại vài điều lâu dài từ các cuộc trò chuyện; chúng nằm trên máy này và được gửi cho Anthropic cùng mỗi lần chat (bạn xem, sửa hoặc tắt trong mục Trí nhớ).",
         keyNote: "Key chỉ nằm trên máy này và chỉ được gửi cho Anthropic. Mẹo: tạo một key riêng cho mình để dễ thu hồi.",
       },
@@ -554,7 +634,7 @@ export const UI: Record<Lang, UiStrings> = {
         step3: "Sao chép key rồi dán vào ô bên dưới.",
         open: "Mở OpenAI Platform",
         age: "Mình từ 18 tuổi trở lên (OpenAI yêu cầu)",
-        cost: "Trả phí: OpenAI tính tiền theo lượt dùng. Gói ChatGPT Plus không bao gồm API. Mình giữ câu trả lời ngắn và giới hạn mỗi ngày (60 lượt chat, 6 câu tự nói). Mẹo: đặt giới hạn chi tiêu hằng tháng thấp trong phần thanh toán của trang đó.",
+        cost: "Trả phí: OpenAI tính tiền theo lượt dùng. Gói ChatGPT Plus không bao gồm API. Mình giữ câu trả lời ngắn và giới hạn mỗi ngày (60 lượt chat, hoặc 120 vào ngày có Paws ghé, và 6 câu tự nói). Mẹo: đặt giới hạn chi tiêu hằng tháng thấp trong phần thanh toán của trang đó.",
         dataNote: "Những gì bạn gửi cho mình sẽ đến OpenAI để được trả lời; xem điều khoản của OpenAI về cách họ xử lý dữ liệu API. Đừng kể điều nhạy cảm nhé. Mình cũng ghi lại vài điều lâu dài từ các cuộc trò chuyện; chúng nằm trên máy này và được gửi cho OpenAI cùng mỗi lần chat (bạn xem, sửa hoặc tắt trong mục Trí nhớ).",
         keyNote: "Key chỉ nằm trên máy này và chỉ được gửi cho OpenAI. Mẹo: tạo một key riêng cho mình để dễ thu hồi.",
       },
@@ -635,6 +715,18 @@ export const UI: Record<Lang, UiStrings> = {
     traySettings: "Cài đặt…",
     trayQuiet: "Chế độ yên lặng",
     trayQuit: "Thoát",
+    trayInvitePaws: "Mời Paws vào", // the author's words (ADR-0200 decision 2a)
+    traySendPawsHome: "Tiễn Paws về",
+    pawsAccept: ["Được. Mình nhích sang một tí.", "Ừ. Chỗ này rộng, chia được.", "Gọi rồi. Nó sắp lạch bạch tới."],
+    pawsRowIn: "Paws vào",
+    pawsFirst: ["Chào bạn. Xin phép đứng cạnh Peak.", "Tôi tới rồi. Tôi đứng nghiêm một góc.", "Paws có mặt. Chỗ này để tôi đứng nhé."],
+    pawsAlready: ["Nó ở đây rồi. Ngay cạnh mình.", "Paws đang đứng kia mà."],
+    pawsNotIn: "Paws có ở đây đâu.",
+    pawsRowOut: "Paws về",
+    pawsBye: ["Hết ca của tôi. Chào bạn, chào Peak.", "Tôi xin phép về. Tôi lùi ra cửa."],
+    pawsInviteFailed: "Lúc này không mời Paws vào được.",
+    pawsIntro: "Mình có một con chó, tên Paws. Nó chỉ ghé khi được mời.",
+    pawsIntroHint: "Gõ “gọi Paws” hoặc chọn “Mời Paws vào” trong menu khay.",
     helpTitle: "Nếu bạn cần giúp ngay",
     helpText: "Peak chỉ là một chương trình nhỏ, không giúp được khi bạn gặp khủng hoảng. Nếu bạn đang gặp nguy hiểm hoặc nghĩ đến việc tự làm hại mình, hãy gọi ngay số khẩn cấp ở nơi bạn sống hoặc liên lạc với một người bạn tin tưởng. Danh bạ đường dây hỗ trợ theo quốc gia: findahelpline.com",
     brainAdult: "Điều khoản của các nhà cung cấp bộ não yêu cầu người giữ khóa là người lớn (18+).",
@@ -731,6 +823,16 @@ export const UI: Record<Lang, UiStrings> = {
     sure: "本当に？",
     removed: "キーを削除したよ。また少ない言葉に戻るね。",
     thinking: "…",
+    callBusy: ["ちょっと待ってね、いまは出てこられないみたい。", "もう少ししてからもう一度呼んでね。"],
+    pawsHi: { awake: ["Peak、こんにちは。来ました。", "Peak、到着です。耳もぴんと。"], asleep: ["しーっ。Peakを寝かせておこう。", "Peakは寝ています。小声で。"], tucked: ["Peakは休憩中。わたしが番をします。", "Peakは非番。わたしが当番です。"] },
+    pawsOffline: ["AIがないので、あいさつしかできません。質問は丁重に受け取りました。", "AIがオフなので答えられません。ここできちんと座っています。"],
+    pawsErr: {
+      network: "いまインターネットにつながらないので、これには答えられません。",
+      invalid_key: "AIのキーが使えなくなっています。設定の「脳みそ」で確認してください。",
+      region: "このAIサービスは、まだあなたの地域では使えません。",
+      other: "今回は答えられませんでした。少し時間をおいて、もう一度ためしてください。",
+    },
+    pawsHello: ["参りました。", "来ました。姿勢よし。", "到着です。耳もぴんと。"],
     capHit: [
       "今日はいっぱい話したよ。続きは明日にしようね。",
       "今日の声はもう出ないよ。明日また会いに来てくれる？",
@@ -750,8 +852,17 @@ export const UI: Record<Lang, UiStrings> = {
     sectionMemory: "ペットの記憶",
     memIntro: "ペットがあなたについて知っていることは、すべてここにあって、このパソコンの中だけにあるよ。どこにも送られないよ。",
     memLearn: "習慣を覚える（いつ来るか、どのくらいさわるか）",
-    memPetName: "ペットの名前",
     memCallMe: "わたしの呼び方",
+    shortcutsTitle: "ショートカット",
+    shortcutsIntro: "Streakboomの実行中、どのプログラムからでもチャットボックスを開けるショートカットを1つ設定できます。最初は何も設定されていません。ボタンを押してからキーを押してください（Escで取り消し）。「ショートカットを解除」で消せます。Streakboomが知るのはこの組み合わせが押されたことだけで、ほかのキーは一切見ません。",
+    shortcutInvite: "Pawsをチャットに呼ぶには「Pawsを呼んで」と入力するか、トレイメニューの「Pawsを呼ぶ」を選んでね。チャットボックスでは、@PawsでPawsだけに話しかけられるよ。",
+    shortcutBox: "チャットボックスを開く",
+    shortcutPress: "キーを押してください…",
+    shortcutReset: "ショートカットを解除",
+    shortcutNone: "未設定",
+    shortcutInBox: "チャットボックス内：Enterで送信、Shift+Enterで改行、Escで入力欄を消し、もう一度で閉じる、↑で直前のメッセージ、名前や@名前で1匹だけに話しかけ（なければ外にいる子みんなに届く）、/でコマンド一覧。",
+    shortcutNeeds: "Ctrl、Alt、Winのいずれかを押しながら、英字・数字・F1〜F12・Spaceを押してください。",
+    shortcutNotActive: "は無効です",
     memNone: "（未設定）",
     memSave: "保存",
     memDays: "一緒にいた日数",
@@ -787,7 +898,7 @@ export const UI: Record<Lang, UiStrings> = {
         step3: "キーをコピーして、下に貼りつけてね。",
         open: "Anthropic Console を開く",
         age: "18歳以上です（Anthropicの条件）",
-        cost: "有料だよ。Anthropicが使った分だけ請求して、アカウントにクレジットが必要なんだ。ClaudeのProやTeamの契約にはAPIは入ってないよ。返事は短くして、1日の使いすぎにも上限をつけてるよ（チャット60回、自分から話すのは6回）。ヒント：Consoleで月の上限額を低めにしておいてね。",
+        cost: "有料だよ。Anthropicが使った分だけ請求して、アカウントにクレジットが必要なんだ。ClaudeのProやTeamの契約にはAPIは入ってないよ。返事は短くして、1日の使いすぎにも上限をつけてるよ（チャット60回、Pawsが来た日は120回、自分から話すのは6回）。ヒント：Consoleで月の上限額を低めにしておいてね。",
         dataNote: "送った内容は返事のためにAnthropicに届くよ。APIデータの扱いはAnthropicの利用規約を見てね。大事なことは話さないでね。それと、おしゃべりから長く覚えておきたいことをメモするよ。メモはこのパソコンにだけ残って、チャットのたびにAnthropicにも送られるんだ（「記憶」で見たり、直したり、オフにしたりできるよ）。",
         keyNote: "キーはこのパソコンにだけ残って、Anthropicにだけ送られるよ。ヒント：わたし専用のキーを作ると、あとで取り消しやすいよ。",
       },
@@ -800,7 +911,7 @@ export const UI: Record<Lang, UiStrings> = {
         step3: "キーをコピーして、下に貼りつけてね。",
         open: "OpenAI Platform を開く",
         age: "18歳以上です（OpenAIの条件）",
-        cost: "有料だよ。OpenAIが使った分だけ請求するんだ。ChatGPT Plusの契約にはAPIは入ってないよ。返事は短くして、1日の使いすぎにも上限をつけてるよ（チャット60回、自分から話すのは6回）。ヒント：プラットフォームの支払い設定で月の上限額を低めにしておいてね。",
+        cost: "有料だよ。OpenAIが使った分だけ請求するんだ。ChatGPT Plusの契約にはAPIは入ってないよ。返事は短くして、1日の使いすぎにも上限をつけてるよ（チャット60回、Pawsが来た日は120回、自分から話すのは6回）。ヒント：プラットフォームの支払い設定で月の上限額を低めにしておいてね。",
         dataNote: "送った内容は返事のためにOpenAIに届くよ。APIデータの扱いはOpenAIの利用規約を見てね。大事なことは話さないでね。それと、おしゃべりから長く覚えておきたいことをメモするよ。メモはこのパソコンにだけ残って、チャットのたびにOpenAIにも送られるんだ（「記憶」で見たり、直したり、オフにしたりできるよ）。",
         keyNote: "キーはこのパソコンにだけ残って、OpenAIにだけ送られるよ。ヒント：わたし専用のキーを作ると、あとで取り消しやすいよ。",
       },
@@ -881,6 +992,18 @@ export const UI: Record<Lang, UiStrings> = {
     traySettings: "設定…",
     trayQuiet: "静かモード",
     trayQuit: "終了",
+    trayInvitePaws: "Pawsを呼ぶ", // no native reader has checked the Japanese (C4's copy)
+    traySendPawsHome: "Pawsを見送る",
+    pawsAccept: ["いいよ。ちょっと詰めてあげる。", "うん。ここは広いし、分けてあげる。", "呼んだよ。もうすぐトコトコ来る。"],
+    pawsRowIn: "Pawsが来たよ",
+    pawsFirst: ["こんにちは。Peakのとなりに立たせてね。", "来たよ。すみっこで気をつけしてるね。", "Paws、到着。ここに立ってもいい？"],
+    pawsAlready: ["もういるよ。わたしのすぐとなり。", "Pawsならそこにいるよ。"],
+    pawsNotIn: "Pawsはいないよ。",
+    pawsRowOut: "Pawsが帰ったよ",
+    pawsBye: ["わたしの番はおしまい。またね、Peakも。", "そろそろ帰るね。後ろ向きで出ていくね。"],
+    pawsInviteFailed: "今はPawsを呼べないよ。",
+    pawsIntro: "わたしには犬がいる。名前はPaws。呼ばれたときだけ遊びに来るよ。",
+    pawsIntroHint: "「Pawsを呼んで」と入力するか、トレイメニューの「Pawsを呼ぶ」を選んでね。",
     helpTitle: "いますぐ助けが必要なとき",
     helpText: "Peakは小さなプログラムで、危機のときの助けにはなれません。危険を感じているとき、自分を傷つけたい気持ちがあるときは、いますぐお住まいの地域の緊急番号か、信頼できる人に連絡してください。国ごとの相談窓口の一覧：findahelpline.com",
     brainAdult: "脳のプロバイダーの利用規約では、キーの持ち主が成人（18歳以上）であることが必要です。",

@@ -3,6 +3,11 @@ mod claude;
 mod fastpass;
 mod ground;
 mod platform;
+mod duo;
+mod fade; // T3a: the clock of the chat box's automatic fade and the tray's act on the box (pure)
+mod boxlife; // ADR-0203: when the closed box window may be destroyed (pure)
+mod press; // T3b1: where a press goes with the group chat (pure)
+mod duo_keys; // the duo's global shortcut (ADR-0159, ADR-0205)
 mod openai;
 mod picture;
 mod layout;
@@ -10,7 +15,7 @@ mod updater;
 
 use brain::{AiError, Kind, Turn};
 use layout::Area;
-use platform::{busy_now, last_input_idle_ms, pointer_pos, primary_button_raw, precise_sleep, show_without_activating, timer_period, window_rect_of};
+use platform::{busy_now, hide_window, last_input_idle_ms, pointer_pos, primary_button_raw, precise_sleep, show_taking_keyboard, show_without_activating, take_keyboard, timer_period, window_rect_of};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -83,6 +88,8 @@ struct BubbleState {
     w: f64,
     h: f64,
     visible: bool,
+    /// The bubble last shown was interactive (it takes clicks and keys); speech is not. Memory only.
+    interactive: bool,
 }
 
 struct AppState {
@@ -102,12 +109,18 @@ struct AppState {
     quiet_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     /// The other tray items, so that their text can follow the language (`set_tray_labels`).
     tray_items: Mutex<Option<[MenuItem<tauri::Wry>; 3]>>,
+    /// ADR-0200 decision 2a: the tray's one Paws item (with the experiment and Paws as a chat member only), and its two texts [invite, see out] in the
+    /// app's language; the text follows Paws's presence (`tray_paws_changed`).
+    paws_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    paws_labels: Mutex<[String; 2]>,
     /// Which part of the settings window to scroll to when it opens ("brain"). A window URL
     /// with a query string is not reliable across dev and release, so the page asks for it.
     settings_section: Mutex<Option<String>>,
     /// Bumped whenever the bubble is shown or hidden; lets the delayed "destroy when idle"
     /// know whether the bubble was used again in the meantime.
     bubble_gen: AtomicU64,
+    /// The window the bubble stands next to: "main" (Peak), or "paws" while Paws answers (duo prototype, ADR-0140).
+    bubble_anchor: Mutex<String>,
     /// "Lượn đi" (spec 14, story S2): Peak has walked off and its window is hidden until a timer runs out or the person calls it
     /// back (the tray, or starting the program again). Never saved: after a restart Peak is simply on screen. `away_gen`
     /// numbers each leaving, so that a timer of an earlier leaving does nothing.
@@ -644,10 +657,142 @@ const AWAY_SLICE: Duration = Duration::from_secs(20);
 
 /// A transparent topmost window of its own, so the bubble is never clipped by the small pet
 /// window and can sit on whichever side of the pet has room.
-fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
-    if app.get_webview_window("bubble").is_some() {
-        return Ok(());
+/// One thing at a time may make or destroy the bubble window (2026-12-23): bubble_ensure is called by the page at every view change and is async, so two calls
+/// that both found no window each built one, and the second was left as an orphan that the idle destroy never found (seen as a new hidden window right after
+/// the destroy; the same kind of race as the shared object's, which BALL_LOCK closes).
+static BUBBLE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Make once: under the lock, `make` runs only if `exists` says there is none yet. Pure on purpose, so the two-thread test needs no window.
+pub(crate) fn create_once<R>(lock: &Mutex<()>, exists: impl FnOnce() -> bool, make: impl FnOnce() -> R) -> Option<R> {
+    let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if exists() { None } else { Some(make()) }
+}
+
+/// How long the idle destroy waits for the window to leave the program's record before it gives up the lock.
+const BUBBLE_GONE_BOUND: Duration = Duration::from_secs(5);
+
+/// The idle destroy, under the same lock as the making (2026-12-23, V-249). `destroy` only posts a message: the window stays in the program's record until its
+/// Destroyed event, so a bubble_ensure that came in between saw a window, made none, and the view was lost with the old one. The lock is therefore held until the
+/// window is gone (bounded). The event loop never takes this lock (bubble_ensure is async, the idle destroy has its own thread), so holding it cannot stop the
+/// loop from finishing the destruction. None: not wanted any more; Some(gone).
+pub(crate) fn destroy_and_wait(lock: &Mutex<()>, wanted: impl FnOnce() -> bool, destroy: impl FnOnce(), mut exists: impl FnMut() -> bool, bound: Duration) -> Option<bool> {
+    let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if !wanted() || !exists() {
+        return None;
     }
+    destroy();
+    let t0 = std::time::Instant::now();
+    while exists() {
+        if t0.elapsed() >= bound {
+            return Some(false);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Some(true)
+}
+
+fn destroy_bubble(app: &AppHandle, wanted: impl FnOnce() -> bool) -> Option<bool> {
+    let gone = destroy_and_wait(
+        &BUBBLE_LOCK,
+        wanted,
+        || {
+            if let Some(w) = app.get_webview_window("bubble") {
+                let _ = w.destroy();
+            }
+        },
+        || app.get_webview_window("bubble").is_some(),
+        BUBBLE_GONE_BOUND,
+    );
+    if let (Some(gone), true) = (gone, overlay_allowed()) {
+        append_trace(app, "bubble-trace.log", if gone { "destroyed after idle" } else { "destroy sent, the window is still recorded" });
+    }
+    gone
+}
+
+/// Destroy the hidden window after it has stayed unused, to give its memory back; a later use (a newer generation) cancels it.
+fn arm_idle_destroy(app: &AppHandle, generation: u64) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(BUBBLE_IDLE_DESTROY);
+        let state = app.state::<AppState>();
+        destroy_bubble(&app, || state.bubble_gen.load(Ordering::Relaxed) == generation && !state.bubble.lock().unwrap().visible);
+    });
+}
+
+/// A use of the bubble window: cancels a pending idle destroy, then makes the window if there is none (waiting for a destroy that is under way). A window that
+/// stays hidden gets a new idle destroy.
+fn ensure_bubble(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let generation = state.bubble_gen.fetch_add(1, Ordering::Relaxed) + 1; // before the lock: a destroy that has not looked yet is called off
+    let _ = create_bubble(app);
+    if !state.bubble.lock().unwrap().visible {
+        arm_idle_destroy(app, generation);
+    }
+}
+
+/// TEST AID (developer command `bubblegap`, duo experiment only): the page's NEXT bubble_ensure, the one of a real view it is about to deliver, is made to fall
+/// between the destroy request and the Destroyed event.
+static BUBBLE_GAP_ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) fn arm_bubble_gap() {
+    BUBBLE_GAP_ARMED.store(true, Ordering::SeqCst);
+}
+
+/// The armed ensure: the event loop is held so that the moment is certain, the program's own idle destroy posts its request (a channel says when), then the
+/// program's own ensure runs while the old handle is still recorded. Each step is logged in order; a timeout or a skip is said as such, never as a pass.
+fn gap_ensure(app: &AppHandle) {
+    let say = |l: &str| duo::log(app, &format!("bubblegap: {l}"));
+    let Some(old) = app.get_webview_window("bubble") else {
+        say("skipped: no old window");
+        return ensure_bubble(app);
+    };
+    if app.state::<AppState>().bubble.lock().unwrap().visible {
+        say("skipped: the bubble is showing");
+        return ensure_bubble(app);
+    }
+    let old_handle = old.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    drop(old);
+    let _ = app.run_on_main_thread(|| std::thread::sleep(Duration::from_millis(800)));
+    let (posted, was_posted) = std::sync::mpsc::channel();
+    let app2 = app.clone();
+    let destroyer = std::thread::spawn(move || {
+        destroy_and_wait(
+            &BUBBLE_LOCK,
+            || true,
+            || {
+                if let Some(w) = app2.get_webview_window("bubble") {
+                    let _ = w.destroy();
+                }
+                let _ = posted.send(());
+            },
+            || app2.get_webview_window("bubble").is_some(),
+            BUBBLE_GONE_BOUND,
+        )
+    });
+    if was_posted.recv_timeout(Duration::from_secs(2)).is_err() {
+        say("TIMEOUT: the destroy was not posted");
+        return ensure_bubble(app);
+    }
+    say(&format!("destroy posted (old handle {old_handle})"));
+    say(&format!("ensure arrived, the old window still recorded: {}", if app.get_webview_window("bubble").is_some() { "yes" } else { "no" }));
+    ensure_bubble(app);
+    match destroyer.join().unwrap_or(None) {
+        Some(true) => say("the old window was unregistered before the replacement was made"),
+        Some(false) => say("TIMEOUT: the old window stayed recorded past the bound"),
+        None => say("rejected: nothing was destroyed"),
+    }
+    let new_handle = app.get_webview_window("bubble").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    say(&format!("done: replacement handle {new_handle}, a new window: {}", if new_handle != 0 && new_handle != old_handle { "yes" } else { "no" }));
+}
+
+fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
+    let mut result = Ok(());
+    create_once(&BUBBLE_LOCK, || app.get_webview_window("bubble").is_some(), || {
+        result = build_bubble(app);
+    });
+    result
+}
+
+fn build_bubble(app: &AppHandle) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, "bubble", WebviewUrl::App("bubble".into()))
         .title("Streakboom bubble")
         .inner_size(240.0, 80.0)
@@ -659,8 +804,12 @@ fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
         .shadow(false)
         .visible(false)
         .focusable(false)
+        .focused(false) // a window made while the person is typing elsewhere must not take the keyboard when it is first shown (issue 5: seen after the bubble was destroyed and made again)
         .additional_browser_args(BROWSER_ARGS)
         .build()?;
+    if overlay_allowed() {
+        append_trace(app, "bubble-trace.log", "made");
+    }
     Ok(())
 }
 
@@ -669,7 +818,11 @@ fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
 /// the thread that handles a synchronous command, which can deadlock on Windows.)
 #[tauri::command]
 async fn bubble_ensure(app: AppHandle) {
-    let _ = create_bubble(&app);
+    if duo::enabled() && BUBBLE_GAP_ARMED.swap(false, Ordering::SeqCst) {
+        gap_ensure(&app);
+    } else {
+        ensure_bubble(&app);
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -680,13 +833,14 @@ struct BubblePlace {
 
 /// Put the bubble window next to the pet: above if it fits, else below, right or left, always
 /// inside the work area. Called whenever the bubble resizes or the pet moves.
-fn place_bubble(app: &AppHandle) {
+pub(crate) fn place_bubble(app: &AppHandle) {
     let state = app.state::<AppState>();
     let b = *state.bubble.lock().unwrap();
     if !b.visible {
         return;
     }
-    let (Some(main), Some(bubble)) = (app.get_webview_window("main"), app.get_webview_window("bubble")) else {
+    let anchor = state.bubble_anchor.lock().unwrap().clone();
+    let (Some(main), Some(bubble)) = (app.get_webview_window(&anchor).or_else(|| app.get_webview_window("main")), app.get_webview_window("bubble")) else {
         return;
     };
     let (Ok(pos), Ok(scale)) = (main.outer_position(), main.scale_factor()) else {
@@ -707,19 +861,20 @@ fn place_bubble(app: &AppHandle) {
 /// `interactive` bubbles take clicks and keys; plain speech is click-through and never takes
 /// focus from the app the user is typing in.
 #[tauri::command]
-fn bubble_fit(app: AppHandle, state: State<AppState>, w: f64, h: f64, interactive: bool, focus: bool) {
+fn bubble_fit(app: AppHandle, state: State<AppState>, w: f64, h: f64, interactive: bool, focus: bool) -> String {
     let Some(bubble) = app.get_webview_window("bubble") else {
-        return;
+        return "no bubble".into();
     };
     // The bubble belongs to the pet: while the pet is hidden (tray Show / Hide) nothing is shown.
-    if !app.get_webview_window("main").is_some_and(|m| m.is_visible().unwrap_or(false)) {
+    let anchor = state.bubble_anchor.lock().unwrap().clone();
+    if !app.get_webview_window(&anchor).or_else(|| app.get_webview_window("main")).is_some_and(|m| m.is_visible().unwrap_or(false)) {
         bubble_hide(app.clone(), state);
-        return;
+        return "the pet is hidden".into();
     }
-    let was_visible = {
+    let (was_visible, was_interactive) = {
         let mut b = state.bubble.lock().unwrap();
-        let v = b.visible;
-        *b = BubbleState { w: w.ceil(), h: h.ceil(), visible: true };
+        let v = (b.visible, b.interactive);
+        *b = BubbleState { w: w.ceil(), h: h.ceil(), visible: true, interactive };
         v
     };
     state.bubble_gen.fetch_add(1, Ordering::Relaxed); // in use: cancels a pending destroy
@@ -727,11 +882,47 @@ fn bubble_fit(app: AppHandle, state: State<AppState>, w: f64, h: f64, interactiv
     let _ = bubble.set_ignore_cursor_events(!interactive);
     let _ = bubble.set_size(LogicalSize::new(w.ceil(), h.ceil()));
     place_bubble(&app);
-    if !was_visible {
-        let _ = bubble.show();
+    // Plain speech is shown without taking the keyboard. Found with the chat box (ADR-0142): a pet's line took the focus from the box the person
+    // was typing in (the program was already in front, so Windows let the bubble be activated). An interactive bubble is shown and given the
+    // keyboard with the system calls, the same kind of call as the hide (B1, ADR-0173): the window library keeps its own record of whether the
+    // window is shown, which the system hide does not update, and a show through the library after it did nothing while the focus went to the
+    // hidden window. Whether the keyboard was taken is read back and reported, never assumed.
+    let outcome = match layout::bubble_show(interactive, was_visible, was_interactive, focus) {
+        layout::BubbleShow::Speech => {
+            show_without_activating(&bubble);
+            "speech".to_string()
+        }
+        layout::BubbleShow::WithKeyboard => keyboard_outcome(show_taking_keyboard(&bubble)),
+        layout::BubbleShow::KeyboardOnly => keyboard_outcome(take_keyboard(&bubble)),
+        layout::BubbleShow::Nothing => {
+            // a speech line that replaced an interactive bubble: the library may have hidden the window when the flags changed; shown again
+            // without the keyboard
+            if !interactive && !bubble.is_visible().unwrap_or(true) {
+                show_without_activating(&bubble);
+            }
+            "unchanged".to_string()
+        }
+    };
+    if overlay_allowed() {
+        append_trace(&app, "bubble-trace.log", &format!("fit interactive={} was_visible={} focus={} result={}", interactive as u8, was_visible as u8, focus as u8, outcome));
     }
-    if focus && interactive {
-        let _ = bubble.set_focus();
+    outcome
+}
+
+/// T3b1: the shortcut while Peak's chat bubble is already open gives it the keyboard again (the person's press; read back and reported, never assumed).
+#[tauri::command]
+fn bubble_keyboard(app: AppHandle, state: State<AppState>) -> String {
+    let b = state.bubble.lock().unwrap().clone();
+    let Some(bubble) = app.get_webview_window("bubble") else { return "no bubble".into() };
+    if !(b.visible && b.interactive) { return "not an open input".into(); }
+    keyboard_outcome(take_keyboard(&bubble))
+}
+
+/// The answer of the system to a keyboard request, as the bubble reports it: "keyboard taken" only when it was read back.
+fn keyboard_outcome(r: Result<(), String>) -> String {
+    match r {
+        Ok(()) => "keyboard taken".into(),
+        Err(e) => format!("keyboard not taken: {e}"),
     }
 }
 
@@ -739,26 +930,19 @@ fn bubble_fit(app: AppHandle, state: State<AppState>, w: f64, h: f64, interactiv
 fn bubble_hide(app: AppHandle, state: State<AppState>) {
     state.bubble.lock().unwrap().visible = false;
     if let Some(bubble) = app.get_webview_window("bubble") {
-        let _ = bubble.hide();
+        hide_window(&bubble);
+        if overlay_allowed() {
+            append_trace(&app, "bubble-trace.log", "hide");
+        }
     }
     // Destroy the window if it stays unused, to give its memory back.
-    let gen_now = state.bubble_gen.fetch_add(1, Ordering::Relaxed) + 1;
-    let app2 = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(BUBBLE_IDLE_DESTROY);
-        let state = app2.state::<AppState>();
-        if state.bubble_gen.load(Ordering::Relaxed) == gen_now && !state.bubble.lock().unwrap().visible {
-            if let Some(w) = app2.get_webview_window("bubble") {
-                let _ = w.destroy();
-            }
-        }
-    });
+    arm_idle_destroy(&app, state.bubble_gen.fetch_add(1, Ordering::Relaxed) + 1);
 }
 
 // ------------------------------------------------------------ settings and menus
 
 /// Open (or bring to front) the settings window. `section` scrolls to a part of it ("brain").
-fn open_settings_window(app: &AppHandle, section: Option<&str>) {
+pub(crate) fn open_settings_window(app: &AppHandle, section: Option<&str>) {
     if let Some(w) = app.get_webview_window("settings") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -798,10 +982,17 @@ fn open_settings_async(app: &AppHandle) {
 }
 
 /// The text of the tray menu in the app's language (the page sends it at start and whenever the language changes):
-/// [Show / Hide, Settings, Quiet mode, Quit]. An empty or missing entry keeps the English default.
+/// [Show / Hide, Settings, Quiet mode, Quit, Invite Paws in, See Paws out]. An empty or missing entry keeps the English default.
 #[tauri::command]
-fn set_tray_labels(state: State<AppState>, labels: Vec<String>) {
+fn set_tray_labels(app: AppHandle, state: State<AppState>, labels: Vec<String>) {
     let pick = |i: usize| labels.get(i).map(|s| s.trim()).filter(|s| !s.is_empty()).map(str::to_string);
+    // ADR-0200 decision 2a: the Paws item's two texts, applied at once for the current presence
+    {
+        let mut pl = state.paws_labels.lock().unwrap();
+        if let Some(t) = pick(4) { pl[0] = t; }
+        if let Some(t) = pick(5) { pl[1] = t; }
+    }
+    if duo::chat_member() { tray_paws_changed(&app, duo::paws_in(&app)); }
     if let Some([toggle, settings, quit]) = state.tray_items.lock().unwrap().as_ref() {
         if let Some(t) = pick(0) {
             let _ = toggle.set_text(t);
@@ -817,6 +1008,17 @@ fn set_tray_labels(state: State<AppState>, labels: Vec<String>) {
         if let Some(item) = state.quiet_item.lock().unwrap().as_ref() {
             let _ = item.set_text(t);
         }
+    }
+}
+
+/// ADR-0200 decision 2a: the tray's Paws item follows Paws's presence: "Invite Paws in" while Paws is not in the room, "See Paws out" while Paws is (the
+/// texts in the app's language, `set_tray_labels`). C2's duo code calls it on every change of presence, at start included; it only sets a text, so it is
+/// safe from any thread and returns at once. Without the item (no experiment, or Paws not a chat member) it does nothing.
+pub(crate) fn tray_paws_changed(app: &AppHandle, in_room: bool) {
+    let state = app.state::<AppState>();
+    let text = state.paws_labels.lock().unwrap()[if in_room { 1 } else { 0 }].clone();
+    if let Some(item) = state.paws_item.lock().unwrap().as_ref() {
+        let _ = item.set_text(text);
     }
 }
 
@@ -867,6 +1069,33 @@ fn current_model(state: &AppState) -> String {
         .unwrap()
         .clone()
         .unwrap_or_else(|| p.default_model().to_string())
+}
+
+/// A test build never contacts a provider (C1, 2026-12-23): a canned-reply run (`STREAKBOOM_DUO_FAKE`), or `STREAKBOOM_TEST_NO_BRAIN=1` in the duospike build
+/// only; Stable and Preview never honour that variable. The duospike build reads the same stored key as the installed Peak, so the cut is here, before the key
+/// is read and before any network. The release-check build (`tauri.releasecheck.conf.json`, never released) is cut off the same way, by its identifier alone:
+/// everywhere else it behaves as a release, the developer channels off.
+const RELEASE_CHECK_IDENTIFIER: &str = "com.streakboom.releasecheck";
+fn provider_is_blocked(fake: bool, no_brain: Option<&str>, identifier: &str) -> bool {
+    identifier == RELEASE_CHECK_IDENTIFIER || fake || (no_brain == Some("1") && duo::is_test_build(identifier))
+}
+
+/// The guard of every command that contacts a provider. A refusal is a network error (as offline: no key marked bad, no setting changed) and a line in duo-log
+/// with the command's name only.
+fn provider_blocked(app: &AppHandle, command: &str) -> Result<(), AiError> {
+    if !provider_is_blocked(duo::duo_fake(app.clone()), std::env::var("STREAKBOOM_TEST_NO_BRAIN").ok().as_deref(), &app.config().identifier) {
+        // every request passes here: in the duospike build each one leaves a line, so that a run can show that none was made
+        if duo::test_build(app) { duo::log(app, &format!("provider request: {command}")); }
+        return Ok(());
+    }
+    duo::log(app, &format!("provider blocked: {command}"));
+    Err(AiError::new(Kind::Network, "test build: no provider"))
+}
+
+/// A line for a measuring run: written in the duospike build only, with the experiment on or off.
+#[tauri::command]
+fn test_log(app: AppHandle, line: String) {
+    if duo::test_build(&app) { duo::log(&app, &line); }
 }
 
 /// One request to the active provider, with failover to another model when the model is unknown,
@@ -989,6 +1218,7 @@ async fn brain_connect(
     model: Option<String>,
     activate: Option<bool>,
 ) -> Result<ConnectOut, AiError> {
+    provider_blocked(&app, "brain_connect")?;
     let key = key.trim().to_string();
     if !brain::key_ok(&key) {
         return Err(AiError::new(Kind::InvalidKey, "format"));
@@ -1044,6 +1274,7 @@ async fn brain_connect(
 /// otherwise the stored key (settings).
 #[tauri::command]
 async fn brain_models(app: AppHandle, provider: Option<String>, key: Option<String>) -> Result<Vec<String>, AiError> {
+    provider_blocked(&app, "brain_models")?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let p = provider_or_active(&state, provider)?;
@@ -1118,9 +1349,26 @@ async fn brain_chat(
     remind: Option<bool>,
     open_day: Option<String>,
     kept_days: Option<Vec<String>>,
+    pet: Option<String>,
+    duo: Option<bool>,
+    situation: Option<String>,
 ) -> Result<ChatReply, AiError> {
+    provider_blocked(&app, "brain_chat")?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
+        if pet.as_deref() == Some("paws") {
+            // Paws (ADR-0140): its own persona, its own key if it has one else the shared one; no notes about the person, no skills.
+            let p = active(&state); // the same brain as Peak (the developer flag that gave Paws another one went with Groq, ADR-0150)
+            let key = brain::load_key_for_paws(p).ok_or_else(|| AiError::new(Kind::InvalidKey, "no key"))?;
+            let system = brain::with_situation(brain::with_clock(brain::persona_paws(&lang, gentle), clock.as_deref()), situation.as_deref());
+            let started = std::time::Instant::now();
+            let (raw, model) = (run_generate(&state, &key, &system, &history), current_model(&state));
+            duo::log(&app, &format!("brain paws provider={} model={} ok={} err={} ms={}", p.id(), model, raw.is_ok(), raw.as_ref().err().map(|e| format!("{:?}", e.kind)).unwrap_or_default(), started.elapsed().as_millis()));
+            let raw = raw?;
+            if duo.unwrap_or(false) { return Ok(ChatReply { text: raw, mood: String::new(), skill: None, skill_args: None }); } // the page reads the tags ([pass], [to:..]) of the talk
+            let r = brain::split_reply(&raw);
+            return Ok(ChatReply { text: r.text, mood: r.mood, skill: None, skill_args: None });
+        }
         let key = brain::load_key(active(&state)).ok_or_else(|| AiError::new(Kind::InvalidKey, "no key"))?;
         // A remark after a reflex (RX-7) uses the persona and the card of that event, never the user's notes.
         let system = match event.as_deref() {
@@ -1132,7 +1380,12 @@ async fn brain_chat(
         let system = if remind.unwrap_or(false) { brain::with_open_day(system, open_day.as_deref()) } else { system };
         // the days the person asked it to keep, so that it can answer about them; never in a remark after a reflex (that path has its own card)
         let system = if event.is_none() { brain::with_kept_days(system, kept_days.as_deref().unwrap_or(&[])) } else { system };
-        let raw = run_generate(&state, &key, &system, &history)?;
+        let system = brain::with_situation(system, situation.as_deref());
+        let started = std::time::Instant::now();
+        let raw = run_generate(&state, &key, &system, &history);
+        if duo.unwrap_or(false) { duo::log(&app, &format!("brain peak provider={} ok={} ms={}", active(&state).id(), raw.is_ok(), started.elapsed().as_millis())); }
+        let raw = raw?;
+        if duo.unwrap_or(false) { return Ok(ChatReply { text: raw, mood: String::new(), skill: None, skill_args: None }); }
         let r = brain::split_reply(&raw);
         // Without the skills layer the model was not told about the tag: a tag it still wrote is ignored, never acted on.
         let skill = match r.skill.as_deref() {
@@ -1147,11 +1400,35 @@ async fn brain_chat(
     .map_err(|_| task_failed())?
 }
 
+/// Paws' own key (ADR-0140), typed in Settings and sent straight here, never shown or logged. Stored for the active provider.
+#[tauri::command]
+async fn brain_paws_store_key(app: AppHandle, key: String) -> Result<(), AiError> {
+    tauri::async_runtime::spawn_blocking(move || brain::store_key_paws(active(&app.state::<AppState>()), &key))
+        .await
+        .map_err(|_| task_failed())?
+}
+
+/// True when Paws has a key of its own (false: it uses the shared one).
+#[tauri::command]
+async fn brain_paws_has_own_key(app: AppHandle) -> bool {
+    tauri::async_runtime::spawn_blocking(move || brain::load_key_paws(active(&app.state::<AppState>())).is_some())
+        .await
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn brain_paws_forget_key(app: AppHandle) -> Result<(), AiError> {
+    tauri::async_runtime::spawn_blocking(move || brain::delete_key_paws(active(&app.state::<AppState>())))
+        .await
+        .map_err(|_| task_failed())?
+}
+
 /// A small background call: which lasting facts did the user state in this chat? The transcript
 /// is what the user already sent to the model in the chat itself. Returns at most 3 filtered
 /// lines (see brain::parse_facts); the caller stores them and shows them in Settings.
 #[tauri::command]
 async fn brain_remember(app: AppHandle, lang: String, transcript: String, known: Vec<String>) -> Result<Vec<String>, AiError> {
+    provider_blocked(&app, "brain_remember")?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let key = brain::load_key(active(&state)).ok_or_else(|| AiError::new(Kind::InvalidKey, "no key"))?;
@@ -1417,7 +1694,12 @@ fn spawn_fast_pass(app: AppHandle, win: WebviewWindow) {
 /// May this build open the terrain overlay? A developer build (cargo feature `terrain-overlay`) and every **Preview** build (an odd
 /// middle number, ADR-0116); never a Stable one. It draws on the screen only; nothing is saved or sent.
 fn overlay_allowed() -> bool {
-    cfg!(feature = "terrain-overlay") || updater::channel_of(env!("CARGO_PKG_VERSION")) == updater::Channel::Preview
+    test_build_of(env!("CARGO_PKG_VERSION"), cfg!(feature = "terrain-overlay"))
+}
+
+/// The rule behind `overlay_allowed`, pure so that it can be tested for any version: a developer build, or a Preview number.
+pub(crate) fn test_build_of(version: &str, developer: bool) -> bool {
+    developer || updater::channel_of(version) == updater::Channel::Preview
 }
 
 /// The overlay belongs to Peak: when Peak is hidden (the tray, or away) it is hidden too, and shown again when Peak is.
@@ -1426,7 +1708,7 @@ fn overlay_follow(app: &AppHandle, show: bool) {
         if show {
             show_without_activating(&w);
         } else {
-            let _ = w.hide();
+            hide_window(&w);
         }
     }
 }
@@ -1504,17 +1786,24 @@ struct ScreenGrid {
     own_cells: u32,
 }
 
-/// May the picture be taken now? Two separate gates (PS-8): the person's own switch in Settings (any build, off by default), or the test
-/// switch of the tray in a build that may have the overlay (Preview and developer builds). The overlay is only a drawing for the people who
-/// test; the picture itself, and what Peak does with it, do not need it.
+/// May the picture be taken now? Only in a build that may have the overlay (Preview and developer builds; never a Stable one, ADR-0207, also
+/// when `pet.json` holds the choice made in a Preview), and there by one of two switches (PS-8): the person's own in Settings (off by default)
+/// or the test switch of the tray. The overlay is only a drawing for the people who test; the picture does not need it to be open.
 fn picture_allowed(app: &AppHandle) -> bool {
     let st = app.state::<AppState>();
     picture_gate(st.picture_user.load(Ordering::SeqCst), st.picture_on.load(Ordering::SeqCst), overlay_allowed())
 }
 
-/// The rule of the two gates, pure so that it can be tested: the person's switch, or the test switch of a build that may have the overlay.
+/// The rule, pure so that it can be tested: a build that may have the picture, and one of its two switches on.
 pub(crate) fn picture_gate(user: bool, tray: bool, test_build: bool) -> bool {
-    user || (test_build && tray)
+    test_build && (user || tray)
+}
+
+/// Does this build have the screen picture at all (ADR-0207)? The pages ask this and compare no versions: Settings shows the switch only
+/// then, and Peak's page uses the rules of the clear place only then.
+#[tauri::command]
+fn picture_available() -> bool {
+    overlay_allowed()
 }
 
 /// The page tells Rust that the person's switch changed (and at the start, with the saved value).
@@ -1579,16 +1868,25 @@ async fn screen_grid(app: AppHandle) -> Option<ScreenGrid> {
 
 fn toggle_visibility(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
-        if win.is_visible().unwrap_or(false) {
-            let _ = win.hide();
-            // the bubble belongs to the pet: hide it too
-            bubble_hide(app.clone(), app.state::<AppState>());
-            overlay_follow(app, false);
-        } else {
-            let _ = win.show();
-            overlay_follow(app, true);
-            end_away(app);
-        }
+        set_peak_visible(app, !win.is_visible().unwrap_or(false));
+    }
+}
+
+/// Peak's window is shown or hidden to match `want`, and does nothing if it already does (ADR-0158: a window is set, never switched, so that it cannot
+/// disagree with who is out). Shown without the keyboard: calling a pet out from the chat box must not take the keyboard from it.
+pub(crate) fn set_peak_visible(app: &AppHandle, want: bool) {
+    let Some(win) = app.get_webview_window("main") else { return };
+    let now = win.is_visible().unwrap_or(false);
+    if want && !now {
+        show_without_activating(&win);
+        overlay_follow(app, true);
+        end_away(app);
+    } else if !want && now {
+        hide_window(&win);
+        // the bubble belongs to the pet: hide it too
+        bubble_hide(app.clone(), app.state::<AppState>());
+        overlay_follow(app, false);
+        if duo::enabled() { duo::log(app, &format!("peak_hide visible_after={}", win.is_visible().unwrap_or(false))); }
     }
 }
 
@@ -1661,8 +1959,13 @@ fn perch_trace(app: AppHandle, step: String) {
 /// A test aid (E29): whether a named switch is set in the environment. Only the names listed here can be asked; they change a behaviour
 /// being measured and are never set for a person.
 #[tauri::command]
-fn dev_flag(name: String) -> bool {
-    matches!(name.as_str(), "STREAKBOOM_NO_SETTLE") && std::env::var(&name).as_deref() == Ok("1")
+fn dev_flag(app: AppHandle, name: String) -> bool {
+    dev_flag_on(&name, std::env::var(&name).ok().as_deref(), &app.config().identifier)
+}
+
+fn dev_flag_on(name: &str, value: Option<&str>, identifier: &str) -> bool {
+    let asked = name == "STREAKBOOM_NO_SETTLE" || (name == "STREAKBOOM_DUO_NOBRAIN" && duo::is_test_build(identifier)); // no-brain: the test build only
+    asked && value == Some("1")
 }
 
 /// The chat gate and the chat count (`chat-trace.log`, E28): a number of characters and the count of the day, never the words.
@@ -1690,9 +1993,13 @@ fn pet_leave(app: AppHandle, state: State<AppState>, minutes: u32) -> bool {
     if !win.is_visible().unwrap_or(false) || state.away.swap(true, Ordering::SeqCst) {
         return false;
     }
-    let _ = win.hide();
-    bubble_hide(app.clone(), app.state::<AppState>());
-    overlay_follow(&app, false);
+    if duo::enabled() {
+        duo::peak_walk_off(&app); // ADR-0160: the page walked it to the edge; it walks on through the door, then the state says it is in
+    } else {
+        hide_window(&win); // the same kind of call as the one that shows it on return
+        bubble_hide(app.clone(), app.state::<AppState>());
+        overlay_follow(&app, false);
+    }
     let secs = away_secs(std::env::var("STREAKBOOM_AWAY_SECS").ok().as_deref(), u64::from(minutes.clamp(1, 24 * 60)) * 60);
     arm_return(&app, Duration::from_secs(secs));
     true
@@ -1705,6 +2012,10 @@ fn pet_return(app: AppHandle, state: State<AppState>) -> bool {
         return false;
     }
     state.away_gen.fetch_add(1, Ordering::SeqCst);
+    if duo::enabled() {
+        duo::peak_walk_back(&app); // ADR-0160: it comes back through its door, walking in from the side it left by
+        return true;
+    }
     if let Some(win) = app.get_webview_window("main") {
         // The timer, not the person, shows it: it must not take the keyboard from the program they are typing in.
         show_without_activating(&win);
@@ -1765,7 +2076,18 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let quiet_item = CheckMenuItem::with_id(app, "quiet", "Quiet mode", true, quiet, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&toggle, &settings, &quiet_item, &quit])?;
+    // with the duo flag the menu has no Show / Hide (Quiet mode, Settings and Quit, and the Paws item below); a click on the icon is routed as a press
+    // (`duo::tray_single`, then `press.rs`): in solo it hides or shows Peak, in a visit it goes to the chat box (ADR-0164 point 5)
+    let menu = if duo::enabled() { Menu::with_items(app, &[&settings, &quiet_item, &quit])? } else { Menu::with_items(app, &[&toggle, &settings, &quiet_item, &quit])? };
+    // ADR-0200 decision 2a: with Paws as a chat member the menu opens with one Paws item, whose text follows Paws's presence; it works without AI and goes
+    // through the one entry path (duo::paws_invite) or the one leave path (duo::paws_leave), decided by Paws's presence when it is chosen
+    if duo::chat_member() {
+        let in_room = duo::paws_in(app);
+        let label = app.state::<AppState>().paws_labels.lock().unwrap()[if in_room { 1 } else { 0 }].clone();
+        let paws_item = MenuItem::with_id(app, "paws", label, true, None::<&str>)?;
+        menu.insert(&paws_item, 0)?;
+        *app.state::<AppState>().paws_item.lock().unwrap() = Some(paws_item);
+    }
     // a developer build and every Preview build, never a Stable one (ADR-0116): show what Peak believes about the screen
     if overlay_allowed() {
         menu.append(&MenuItem::with_id(app, "overlay", "Terrain overlay (Preview)", true, None::<&str>)?)?;
@@ -1780,8 +2102,9 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
-            "toggle" => toggle_visibility(app),
+            "toggle" => toggle_visibility(app), // not in the menu with the duo flag (ADR-0160)
             "settings" => open_settings_async(app),
+            "paws" => { if duo::paws_in(app) { duo::paws_leave(app) } else { duo::paws_invite(app) } } // ADR-0200 2a: both return at once (C2's contract)
             "quiet" => set_quiet(app, quiet_ref.is_checked().unwrap_or(false)),
             "quit" => quit_app(app),
             "picture" => {
@@ -1795,13 +2118,13 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                toggle_visibility(tray.app_handle());
+            match event {
+                TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => {
+                    // with the duo flag a click is a press decided in press.rs (ADR-0164 point 5): in solo Peak is hidden or shown, in a visit the chat box
+                    // takes it; there is no double click (ADR-0160). Without the flag, as before
+                    if duo::enabled() { duo::tray_single(tray.app_handle()); } else { toggle_visibility(tray.app_handle()); }
+                }
+                _ => {}
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -1814,18 +2137,31 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
 // ----------------------------------------------------------------------- run
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// What a second start does (ADR-0067): the running Peak is made visible if it was hidden.
+fn second_start_show(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        if !win.is_visible().unwrap_or(true) {
+            let _ = win.show();
+            end_away(app);
+        }
+    }
+}
+
+/// T2a (row 28a): a second start that came during an entry into a group visit, done now that the entry has its outcome.
+#[tauri::command]
+fn duo_second_start_resume(app: AppHandle) { second_start_show(&app); }
+
 pub fn run() {
     tauri::Builder::default()
         // ONE Peak per user (ADR-0067): a second start (a click on the program, the start with Windows after a manual start)
         // does not open a second pet. It must be the first plugin. The running Peak is only made visible if it was hidden:
         // whoever starts it again most likely cannot find it.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(win) = app.get_webview_window("main") {
-                if !win.is_visible().unwrap_or(true) {
-                    let _ = win.show();
-                    end_away(app);
-                }
-            }
+            // T3b1: with the group chat a second start is routed (a hidden Peak shown with the system pair in solo, the box focused in a visit, deferred during an entry)
+            if duo::chat_member() { let app = app.clone(); std::thread::spawn(move || duo::press(&app, press::Press::SecondStart)); return; } // off the main thread: showing the box takes its lock (ADR-0203)
+            // T2a (row 28a): while the page enters a group visit, a second start waits for the entry; the page then focuses its box (experiment only)
+            { let g = duo::entry_gen(); if g != 0 { let _ = app.emit_to("main", "duo-open-deferred", duo::deferred_payload("second-start", g)); return; } }
+            second_start_show(app);
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1833,6 +2169,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(updater::PendingUpdate::default())
         .setup(|app| {
+            duo::note_build(app.handle()); // before anything asks how Paws appears
             brain::forget_retired_keys(); // Groq is retired (ADR-0150); its stored key goes with it
             let dir = app.path().app_data_dir()?;
             let _ = fs::create_dir_all(&dir);
@@ -1877,8 +2214,11 @@ pub fn run() {
                 bubble: Mutex::new(BubbleState::default()),
                 quiet_item: Mutex::new(None),
                 tray_items: Mutex::new(None),
+                paws_item: Mutex::new(None),
+                paws_labels: Mutex::new(["Invite Paws in".to_string(), "See Paws out".to_string()]),
                 settings_section: Mutex::new(None),
                 bubble_gen: AtomicU64::new(0),
+                bubble_anchor: Mutex::new("main".to_string()),
                 away: AtomicBool::new(false),
                 away_gen: AtomicU64::new(0),
                 picture_on: AtomicBool::new(false),
@@ -1917,6 +2257,7 @@ pub fn run() {
             let _ = win.show();
             spawn_hit_test(app.handle().clone(), win.clone());
             spawn_fast_pass(app.handle().clone(), win);
+            if duo::enabled() { duo::init(app.handle()); }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1936,6 +2277,60 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            duo::duo_stage,
+            duo::duo_pos,
+            duo::duo_paws_drag,
+            duo::duo_paws_pos,
+            duo::duo_paws_floor,
+            duo::duo_ball,
+            duo::duo_peak_pose,
+            duo::duo_scene_cancel,
+            duo::duo_log,
+            duo::duo_enabled,
+            duo::duo_command,
+            duo::duo_bubble_to,
+            duo::duo_paws_out,
+            duo_keys::duo_keys_get,
+            duo_keys::duo_keys_set,
+            duo_keys::duo_keys_reset,
+            duo::chatbox_hide,
+            duo::duo_box_drop,
+            duo::chatbox_lost,
+            duo::chatbox_composition,
+            duo::chatbox_pin,
+            duo::chatbox_hold,
+            duo::chatbox_idle_answer,
+            duo::chatbox_end,
+            duo::chatbox_mode,
+            duo::chatbox_state,
+            duo::chatbox_fit,
+            duo::duo_box_ambient,
+            duo::duo_presence,
+            duo::duo_busy,
+            duo::duo_portrait,
+            duo::duo_paws_mode,
+            duo::chatbox_showing,
+            duo::duo_touch,
+            duo::duo_open_box,
+            duo::duo_press,
+            bubble_keyboard,
+            duo::duo_entry_gen,
+            duo::duo_entry_show,
+            duo::duo_entry_focus,
+            duo::duo_entry_arm,
+            duo::duo_entry_end,
+            duo::duo_entry_disarm,
+            duo::duo_membership,
+            duo::duo_focus_box,
+            duo_second_start_resume,
+            duo::chatbox_take_prefill,
+            duo::duo_fake,
+            duo::duo_test_build,
+            duo::duo_face,
+            duo::duo_nod,
+            brain_paws_store_key,
+            brain_paws_has_own_key,
+            brain_paws_forget_key,
             set_tray_labels,
             set_hit_rect,
             get_prefs,
@@ -1944,6 +2339,7 @@ pub fn run() {
             leave_trace,
             perch_trace,
             picture_user,
+            picture_available,
             chat_trace,
             dev_flag,
             loop_trace,
@@ -1987,6 +2383,7 @@ pub fn run() {
             brain_set_provider,
             brain_chat,
             brain_remember,
+            test_log,
             brain_forget,
             open_key_page
         ])
@@ -2004,6 +2401,165 @@ mod away_tests {
 
 
     use super::*;
+
+    #[test]
+    fn the_duo_is_on_unless_switched_off_and_the_portrait_is_the_test_builds() {
+        assert!(duo::duo_on(None) && duo::duo_on(Some("1")) && duo::duo_on(Some("")));
+        assert!(!duo::duo_on(Some("0")));
+        assert!(duo::portrait_on(true, true, Some("1")));
+        assert!(!duo::portrait_on(true, false, Some("1")), "no portrait in a release");
+        assert!(!duo::portrait_on(true, true, None) && !duo::portrait_on(false, true, Some("1")));
+    }
+
+    #[test]
+    fn the_release_check_build_never_reaches_a_provider_and_is_otherwise_a_release() {
+        let check = "com.streakboom.releasecheck";
+        assert!(provider_is_blocked(false, None, check) && provider_is_blocked(false, Some("1"), check));
+        for id in ["com.streakboom.app", "com.streakboom.duospike", "com.streakboom.releasecheck2", "com.streakboom.unknown"] {
+            assert!(!provider_is_blocked(false, None, id), "{id}");
+        }
+        assert!(provider_is_blocked(true, None, "com.streakboom.duospike") && provider_is_blocked(false, Some("1"), "com.streakboom.duospike"));
+        assert!(!provider_is_blocked(false, Some("1"), "com.streakboom.app") && !provider_is_blocked(false, Some("1"), "com.streakboom.unknown"));
+        assert!(!duo::is_test_build(check) && !duo::fake_on(true, Some("1"), check) && !dev_flag_on("STREAKBOOM_DUO_NOBRAIN", Some("1"), check));
+    }
+
+    #[test]
+    fn the_developer_channels_exist_in_the_test_build_only() {
+        assert!(duo::is_test_build("com.streakboom.duospike"));
+        for id in ["com.streakboom.app", "com.streakboom.preview", "com.streakboom.releasecheck", "com.streakboom.duospike2", "COM.STREAKBOOM.DUOSPIKE", ""] {
+            assert!(!duo::is_test_build(id), "{id}");
+            assert!(!duo::fake_on(true, Some("1"), id), "canned replies: {id}");
+            assert!(!dev_flag_on("STREAKBOOM_DUO_NOBRAIN", Some("1"), id), "no-brain: {id}");
+        }
+        let test = "com.streakboom.duospike";
+        assert!(duo::fake_on(true, Some("1"), test) && dev_flag_on("STREAKBOOM_DUO_NOBRAIN", Some("1"), test));
+        assert!(!duo::fake_on(false, Some("1"), test) && !duo::fake_on(true, Some("0"), test) && !duo::fake_on(true, None, test));
+        assert!(dev_flag_on("STREAKBOOM_NO_SETTLE", Some("1"), "com.streakboom.app"), "the older switch is as it was");
+        assert!(!dev_flag_on("STREAKBOOM_OTHER", Some("1"), test));
+    }
+    #[test]
+    fn a_test_build_never_contacts_a_provider() {
+        let dev = "com.streakboom.duospike";
+        assert!(provider_is_blocked(true, None, dev) && provider_is_blocked(true, None, "com.streakboom.app"));
+        assert!(provider_is_blocked(false, Some("1"), dev));
+        for id in ["com.streakboom.app", "com.streakboom.preview"] { assert!(!provider_is_blocked(false, Some("1"), id)); }
+        assert!(!provider_is_blocked(false, None, dev) && !provider_is_blocked(false, Some("0"), dev));
+    }
+
+    #[test]
+    fn every_command_that_contacts_a_provider_has_the_guard_first() {
+        let src = include_str!("lib.rs").replace("\r\n", "\n");
+        let src = &src[..src.find("mod tests").unwrap()];
+        let mut guarded = 0;
+        for part in src.split("#[tauri::command]").skip(1) {
+            let body = &part[..part.find("\n}\n").unwrap_or(part.len())];
+            if !["run_generate(", "brain::models_for(", "brain::generate_for(", "brain::generate("].iter().any(|c| body.contains(c)) { continue; }
+            let guard = body.find("provider_blocked(&app, ").expect(body);
+            assert!(!body[..guard].contains("load_key") && !body[..guard].contains("spawn_blocking"), "{body}");
+            guarded += 1;
+        }
+        assert_eq!(guarded, 4);
+    }
+
+    #[test]
+    fn the_bubble_is_shown_and_hidden_only_through_the_platform_calls() {
+        // B1 (ADR-0173): the window library keeps its own record of visibility; mixing its show with the system hide left an invisible bubble
+        // holding the keyboard. bubble_fit and bubble_hide reach the window only through platform::, and the keyboard is reported as read back.
+        let src = include_str!("lib.rs");
+        let fit = &src[src.find("fn bubble_fit(").unwrap()..src.find("fn keyboard_outcome(").unwrap()];
+        let hide = &src[src.find("fn bubble_hide(").unwrap()..src.find("// ------------------------------------------------------------ settings and menus").unwrap()];
+        for body in [fit, hide] {
+            for bad in [concat!("bubble", ".show()"), concat!("bubble", ".hide()"), concat!("bubble", ".set_focus()")] {
+                assert!(!body.contains(bad), "{bad} must not be called on the bubble");
+            }
+        }
+        assert!(fit.contains("show_taking_keyboard(&bubble)") && fit.contains("take_keyboard(&bubble)") && fit.contains("show_without_activating(&bubble)"));
+        assert!(hide.contains("hide_window(&bubble)"));
+        assert!(src.contains(concat!("Ok(()) => \"keyboard ", "taken\"")), "taken is said only for Ok");
+    }
+
+    /// V-249: an ensure that comes while the old window is being destroyed ends with a window. The "event loop" is a thread that removes the record later and,
+    /// like the real one, takes no lock.
+    #[test]
+    fn an_ensure_during_the_destroy_waits_for_the_window_to_be_gone_and_makes_a_new_one() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        use std::sync::Arc;
+        let lock = Mutex::new(());
+        let recorded = Arc::new(AtomicBool::new(true));
+        let made = AtomicUsize::new(0);
+        let asked = Arc::new(AtomicBool::new(false));
+        std::thread::scope(|s| {
+            let (r2, a2) = (recorded.clone(), asked.clone());
+            s.spawn(move || {
+                while !a2.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                std::thread::sleep(Duration::from_millis(150));
+                r2.store(false, Ordering::SeqCst); // the Destroyed event
+            });
+            s.spawn(|| {
+                let gone = destroy_and_wait(&lock, || true, || asked.store(true, Ordering::SeqCst), || recorded.load(Ordering::SeqCst), Duration::from_secs(5));
+                assert_eq!(gone, Some(true));
+            });
+            s.spawn(|| {
+                while !asked.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                assert!(recorded.load(Ordering::SeqCst), "the ensure comes while the old window is still recorded");
+                create_once(&lock, || recorded.load(Ordering::SeqCst), || {
+                    made.fetch_add(1, Ordering::SeqCst);
+                    recorded.store(true, Ordering::SeqCst);
+                });
+            });
+        });
+        assert_eq!((made.load(Ordering::SeqCst), recorded.load(Ordering::SeqCst)), (1, true), "a new window, and it is there at the end");
+    }
+
+    #[test]
+    fn a_called_off_or_missing_window_is_not_destroyed_and_a_stuck_one_releases_the_lock_after_the_bound() {
+        use std::sync::atomic::AtomicUsize;
+        let lock = Mutex::new(());
+        let n = AtomicUsize::new(0);
+        let d = || {
+            n.fetch_add(1, Ordering::SeqCst);
+        };
+        assert_eq!(destroy_and_wait(&lock, || false, d, || true, Duration::from_millis(30)), None);
+        assert_eq!(destroy_and_wait(&lock, || true, d, || false, Duration::from_millis(30)), None);
+        assert_eq!(n.load(Ordering::SeqCst), 0);
+        assert_eq!(destroy_and_wait(&lock, || true, d, || true, Duration::from_millis(30)), Some(false));
+        assert!(lock.try_lock().is_ok(), "the lock is free again");
+    }
+
+    #[test]
+    fn the_bubble_window_is_made_once_under_a_lock_and_destroyed_under_the_same_lock() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        // two callers that both look before either has made: without the lock both would make one (the orphan window of 2026-12-17)
+        let lock = Mutex::new(());
+        let exists = AtomicBool::new(false);
+        let made = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    create_once(&lock, || exists.load(Ordering::SeqCst), || {
+                        std::thread::sleep(Duration::from_millis(40)); // a slow make
+                        made.fetch_add(1, Ordering::SeqCst);
+                        exists.store(true, Ordering::SeqCst);
+                    });
+                });
+            }
+        });
+        assert_eq!(made.load(Ordering::SeqCst), 1, "made exactly once");
+        // the real code goes through it, and the idle destroy takes the same lock
+        let src = include_str!("lib.rs");
+        let create = &src[src.find("fn create_bubble(").unwrap()..src.find("fn build_bubble(").unwrap()];
+        assert!(create.contains("create_once(&BUBBLE_LOCK") && !create.contains("WebviewWindowBuilder"), "create_bubble goes through create_once and builds nothing itself");
+        let destroy = &src[src.find("fn destroy_bubble(").unwrap()..src.find("fn arm_idle_destroy(").unwrap()];
+        assert!(destroy.contains("destroy_and_wait(") && destroy.contains("&BUBBLE_LOCK"), "the idle destroy holds the lock until the window is gone");
+        assert_eq!(src.matches(concat!("create_bubble(", "app)")).count(), 1, "only ensure_bubble makes it");
+        let ensure = &src[src.find("fn ensure_bubble(").unwrap()..src.find("static BUBBLE_GAP_ARMED").unwrap()];
+        assert!(ensure.find("bubble_gen.fetch_add").unwrap() < ensure.find("create_bubble(").unwrap(), "an ensure calls off a pending destroy before it waits");
+        assert_eq!(src.matches("WebviewWindowBuilder::new(app, \"bubble\"").count(), 1, "one place builds the bubble window");
+    }
 
     #[test]
     fn a_trace_line_keeps_only_a_step_name_and_numbers() {

@@ -1,0 +1,65 @@
+{
+  "v": 1,
+  "mood": 71,
+  "closeness": 46,
+  "firstSeen": 1794303000000,
+  "lastSeen": 1797755400000,
+  "lastCheckIn": "",
+  "gainDay": "",
+  "gainToday": 0,
+  "recent": [],
+  "bags": {},
+  "said": {},
+  "hush": false,
+  "settings": {
+    "lang": "vi",
+    "gentle": true,
+    "updates": "off",
+    "remarks": true,
+    "groundMap": true
+  },
+  "brain": {
+    "asks": 0,
+    "snoozeUntil": 0,
+    "menuOpens": 0,
+    "chatTries": 0,
+    "connectedAt": 0
+  },
+  "ai": {
+    "day": "2026-12-20",
+    "chat": 59,
+    "proactive": 1,
+    "note": 0,
+    "coolUntil": 0
+  },
+  "telemetry": {
+    "consent": "unset",
+    "consentV": 0,
+    "asks": 2,
+    "dailyAsks": 0,
+    "installId": "",
+    "queue": [],
+    "done": [],
+    "days": []
+  },
+  "gestures": {
+    "scratches": 0,
+    "hints": 0,
+    "lastHint": 0,
+    "rubs": 0,
+    "bellyHints": 0,
+    "lastBellyHint": 0
+  },
+  "update": {
+    "offered": "",
+    "snoozeUntil": 0
+  },
+  "startup": {
+    "asks": 0,
+    "lastAsk": 0,
+    "done": false
+  },
+  "tour": {
+    "done": false
+  }
+}

@@ -64,3 +64,5 @@ Terms: `mid` message id; `g` visit generation; **commit** = the box has acknowle
 ## Consequences
 - **Not verified (V-212):** nothing is built or run; acknowledgements for showing and saving the box, handling of a destroyed box window and an entry deadline were not found in the code; a second start was read only for a hidden Peak; the Peak-only path under Quiet was not checked; a returned text longer than the field's 300-character limit was not checked; Codex has not accepted the table.
 - The task split proposed in comment 7212933679 (T0a, T0b, T1, T2a to T2c, T3a to T3c) replaces nothing until the author approves it.
+
+**Author's note, 2026-12-23 ("Dậy và né ra", Vinh):** row 29: nothing wakes Peak for Paws, except that Peak yields when the box would cover it (ADR-0161 point 2).

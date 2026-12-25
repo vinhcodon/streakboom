@@ -1,6 +1,6 @@
 # Naive Pet Design
 
-Goal: a pet with no AI that is charming enough to keep for 7 days (hypothesis H4) and that builds the attachment which makes users willing to give it a "brain" (H2b). Hypotheses: [`../docs/hypotheses/`](../docs/hypotheses/README.md). Decisions: [`../docs/decisions/`](../docs/decisions/README.md) (ADR-0011 character and gestures, ADR-0012 motion, ADR-0013 tone, ADR-0014 memory). "Built" below means it exists in the 0.10.0 code; "not built" is stated explicitly.
+Goal: a pet with no AI that is charming enough to keep for 7 days (hypothesis H4) and that builds the attachment which makes users willing to give it a "brain" (H2b). Hypotheses: [`../docs/hypotheses/`](../docs/hypotheses/README.md). Decisions: [`../docs/decisions/`](../docs/decisions/README.md) (ADR-0011 character and gestures, ADR-0012 motion, ADR-0013 tone, ADR-0014 memory). "Built" below means it exists in the 0.12.0 code; "not built" is stated explicitly.
 
 ## Decisions
 - **Character:** a round 2D "mochi cat" (ADR-0011).
@@ -32,6 +32,7 @@ The brain request (spec/02) is more natural at tier 2 or 3, but it is triggered 
 - **Movement:** short walks along the screen edge, always clamped on screen, turning at the edges through the front view. The pet is only clickable where the cat is (the rest of its window is click-through).
 - **Character and motion (ADR-0011, ADR-0012):** a small round cat: head nearly as big as the body, large dark eyes with highlights, pink cheeks, a belly patch, forehead stripes, a tail. Motion is a spring-driven blend of hand-drawn key poses (stand, sit, loaf, hang, stretch; front and side views) on a canvas; a pose change is a continuous morph, not a swap. Poses: idle, look, think, happy (hop), land (squash), walk, held (hangs by the scruff, leans with the cursor), drowsy, sleep, wake, purr (belly rub enjoyed), huff (belly rub trap), nod, smirk, gasp, curious and sad (ears fold down). Mood poses are acted out for the feeling of a chat answer (ADR-0016). Standing still costs no redraws.
 - **Interactions (gestures, not buttons, ADR-0011):**
+  - Solo chat and short naming field keyboard contract (V-228, #30): Enter during composition, including the legacy IME key code 229, confirms text without submitting or clearing the field. Escape during conversion belongs to the IME. The next ordinary Enter submits the confirmed text once. This applies with the experiment off.
   - Click: a poke reaction. Drag: carry it. Double-click: one speech bubble with a text box (a scripted "how are you" without a brain, free chat with one).
   - Sweep the cursor back and forth over the head: scratch (mood and closeness up; a daily cap on closeness still applies).
   - Over the belly (the lower 45% of the sprite): a rub. Usually liked (`purr`, a "belly" line). Sometimes a trap (`huff`, a "huff" line, no gain): only from tier 2, after at least 2 rubs since the last trap, at least 3 minutes apart, then a 35% chance.
@@ -51,8 +52,8 @@ The brain request (spec/02) is more natural at tier 2 or 3, but it is triggered 
 
 ## Memory (ADR-0014)
 Separate from the mood state, in `memory.json`, owned by the pet window.
-- **No AI needed:** the pet's name and what to call the user (typed by the user, never guessed); coarse habit counts (sessions per hour of day and weekday; a usual part of the day is stated only after 8 sessions and when it holds at least half of them); touch counts; milestones shared once (7, 30 and 100 days, 100 and 500 touches, the first chat, 25 chats).
-- **With a brain:** every 4 chat messages up to 3 short lasting facts are noted (at most 20 kept, deduplicated, editable, on by default with a switch). These background requests have their own daily cap (20) and do not use up the 60 chat turns (ADR-0027). They go into chats the user starts as background.
+- **No AI needed:** what to call the user (typed by the user, never guessed; the pet is not renamed, ADR-0143, and a name given before is kept in the file but not used); coarse habit counts (sessions per hour of day and weekday; a usual part of the day is stated only after 8 sessions and when it holds at least half of them); touch counts; milestones shared once (7, 30 and 100 days, 100 and 500 touches, the first chat, 25 chats).
+- **With a brain:** every 4 chat messages up to 3 short lasting facts are noted (at most 20 kept, deduplicated, editable, on by default with a switch). These background requests have their own daily cap (20) and do not use up the daily chat turns (60, or 120 on a day Paws has joined; ADR-0027, ADR-0205). They go into chats the user starts as background.
 - **Where it is used:** at app start, on head scratches (a quarter of the time) and for milestones; never in the pet's unprompted lines, because the screen may be shared. The pet never claims a memory it does not hold.
 - **Control:** Settings > Memory shows everything and can forget habits, facts or everything.
 
