@@ -79,3 +79,9 @@ test("the build refuses: a missing link either way (also in Japanese), a wrong h
   assert.throws(tryRun((c) => { const p = page(c, "/ja/story/chapter-2/"); p.html = p.html.replace('<link rel="alternate" hreflang="ja"', '<link rel="alternate" hreflang="zz"'); }), /hreflang is/);
   assert.throws(tryRun((c) => { const p = page(c, "/story/chapter-2/"); p.html = p.html.replace('class="story-note"', 'class="x"'); }), /note that this is a story/);
 });
+test("How it works links the sentence about Paws to Chapter 2, in each language", () => {
+  for (const [how, chapter] of [["/how-it-works/", "/story/chapter-2/"], ["/vi/how-it-works/", "/vi/story/chapter-2/"], ["/ja/how-it-works/", "/ja/story/chapter-2/"]]) {
+    const feature = page(b, how).html.split('<section id="features">')[1].split("<h3>")[3];
+    assert.ok(feature.includes(`<a href="${chapter}">`), how);
+  }
+});
