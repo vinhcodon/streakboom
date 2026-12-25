@@ -48,6 +48,20 @@ The card was shown only with the experiment. Under ADR-0205 it shows for everyon
 - `trayShow` ("Show / Hide", "Hiện / Ẩn", 「表示 / 非表示」) leaves the menu (ADR-0205 point 4). C2 kept the key: the menu still has it with `STREAKBOOM_DUO=0`.
 - Outside `ui.ts`, "60 chat turns" also appears in `docs/features.md` line 9, `spec/03-naive-pet-design.md` and `spec/14-adaptive-peak.md`. These are for the coordinator, not for C2's strings.
 
+### 1e. Paws says a failed request (added 2026-12-25; Vinh: it must be said in words)
+
+When: Paws is in the chat, Peak is tucked away, the person wrote something, and the request failed. When Peak is out, Peak says it with its `err` lines, unchanged. The voice is that of `pawsOffline`: tôi/bạn in Vietnamese, short, earnest, a little formal; Japanese in です/ます, as `pawsOffline` is.
+
+| Kind (`ErrKind`) | VI | EN | JA |
+|---|---|---|---|
+| 1. `network` | Tôi không kết nối được internet, nên câu này tôi chưa trả lời được. | I can't reach the internet right now, so I can't answer this one. | いまインターネットにつながらないので、これには答えられません。 |
+| 2. `invalid_key` | Key AI không còn dùng được nữa. Bạn xem lại trong Cài đặt, mục Bộ não nhé. | The AI key no longer works. You can check it in Settings, under Brain. | AIのキーが使えなくなっています。設定の「脳みそ」で確認してください。 |
+| 3. anything else | Lần này tôi không trả lời được. Bạn thử lại sau một lát nhé. | I couldn't answer this time. Please try again a little later. | 今回は答えられませんでした。少し時間をおいて、もう一度ためしてください。 |
+
+- Each line says what is wrong and nothing else. None says that Paws will retry, blames the person, apologises at length, names a provider, or asks for a key in the chat. Line 2 sends the person to the place where keys are kept, using the page names in `ui.ts` (`traySettings`, `pgBrain`: Cài đặt / Bộ não, Settings / Brain, 設定 / 脳みそ).
+- **One case for C2 to map:** line 3, "try again later", is not true for `billing` (no credit left) or `region` (not available where the person lives): trying later does not help. The proposal is that those two fall to Peak's own `err` lines if they can be shown, or else to line 3, and that a fourth line is written only if Vinh wants it. `storage` cannot happen on a chat request.
+- **No native speaker has read the Japanese.**
+
 ## 2. `docs/privacy.md`: the new bullet (draft)
 
 Insert after the bullet on chats and `memory.json`. Each sentence below says where in the code it was checked.
@@ -83,6 +97,7 @@ Where each statement was checked (`claude/t4-integration` at `f16b820`):
 - The tray menu has no Show / Hide item any more. A click on the tray icon still shows or hides Peak while the chat box is closed; with the box open, the click closes the box first.
 - You can set a shortcut that opens the chat box from any program (Settings, General, Shortcuts). None is set until you choose one.
 - With Paws visiting, or the chat box open, Streakboom uses more memory: about 180 MB, with short peaks up to about 215 MB, back to Peak's usual range about a minute after the box is closed.
+- During a visit, when the AI cannot be reached, Peak or Paws now tells you in words: no internet, a key that no longer works, or a problem to try again later.
 - Not checked yet: Paws with real replies from a model (the tests used canned replies), any computer but one laptop, long sessions, and battery use. The Japanese is not read by a native speaker.
 ```
 
