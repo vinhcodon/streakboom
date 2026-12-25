@@ -190,6 +190,7 @@ function HandleKey([string]$k) {
   elseif ($k -eq "backspace") { } # the clear already emptied the field in the stand-in
   elseif ($k -eq "enter" -and $onBubble -and $script:bubbleField.IsEnabled) { $x = $script:bubbleField.Text; $script:bubbleField.Text = ""; Submit $x }
   elseif ($k -eq "hotkey") { Press "shortcut" }
+  elseif ($k -eq "peakdblclick") { Press "double click" }
   elseif ($k -like "front:*") { SetFront ([long]$k.Substring(6)) }
 }
 

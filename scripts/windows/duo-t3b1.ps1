@@ -6,7 +6,7 @@
 # a second start (the build started again, a second process that only hands over and ends) and one real box shortcut (Ctrl+Alt+P as keys) sent while the
 # test's own stand-in window is in front, to see Peak's bubble take the keyboard from another program by the person's press. Keys are sent only after reading
 # that the window in front is the one the step allows (the stand-in for the shortcut, Peak's bubble for typing, Esc and clearing); anyone else in front makes
-# the run VOID. No click. Window titles are compared and never written. Judged from the program's own log lines of this run, its windows, and the window in front.
+# the run VOID. One real double click, in quick, on Peak's own window only. Window titles are compared and never written. Judged from the program's own log lines of this run, its windows, and the window in front.
 #
 # Cases, in order (a FAIL is recorded and the run goes on; a VOID stops it):
 #   dblclick    solo: the bubble input opens (not the box), takes the keyboard, a word typed arrives, Esc hides it
@@ -118,6 +118,25 @@ public static class T3 {
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
     public static uint PidOf(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
+    // the one real click of this harness (quick): the pointer and the window under it, in real pixels whatever the scale
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+    static T Real<T>(Func<T> f) { var old = SetThreadDpiAwarenessContext(new IntPtr(-4)); try { return f(); } finally { SetThreadDpiAwarenessContext(old); } }
+    public static int[] RectOf(IntPtr h) { return Real(() => { RECT r; GetWindowRect(h, out r); return new int[] { r.l, r.t, r.r, r.b }; }); }
+    public static int[] CursorAt() { return Real(() => { POINT p; GetCursorPos(out p); return new int[] { p.x, p.y }; }); }
+    public static bool MoveCursor(int x, int y) { return Real(() => SetCursorPos(x, y)); }
+    public static IntPtr RootAt(int x, int y) { return Real(() => { var h = WindowFromPoint(new POINT { x = x, y = y }); return h == IntPtr.Zero ? h : GetAncestor(h, 2); }); }
+    /// down and up of the person's primary button, where the pointer is (no movement); swapped buttons are followed
+    public static bool LeftClick() {
+        bool sw = GetSystemMetrics(23) != 0; var a = new INPUT { type = 0 }; var b = new INPUT { type = 0 };
+        a.u.mi.dwFlags = sw ? 0x0008u : 0x0002u; b.u.mi.dwFlags = sw ? 0x0010u : 0x0004u;
+        return Send(new List<INPUT> { a, b });
+    }
     static INPUT Key(ushort vk, ushort scan, uint flags) { var i = new INPUT { type = 1 }; i.u.ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = flags }; return i; }
     static bool Send(List<INPUT> l) { return SendInput((uint)l.Count, l.ToArray(), Marshal.SizeOf(typeof(INPUT))) == l.Count; }
     public static bool Unicode(char c) { return Send(new List<INPUT> { Key(0, c, 4), Key(0, c, 4 | 2) }); }
@@ -408,6 +427,50 @@ function TypeInto([IntPtr]$h, [string]$text, [int]$trig = -1, [Action]$trigger =
   [pscustomobject]@{ sent = $sent; stop = $stop }
 }
 
+# ---------------------------------------------------------------- one real double click, on Peak's own window only (quick)
+# Every read of the pointer and every click goes through these, so that the dry run and the inert fixtures can replace them.
+$script:PeakIO = @{
+  Rect   = { param($h) [T3]::RectOf($h) }
+  Cursor = { [T3]::CursorAt() }
+  Move   = { param($x, $y) [void][T3]::MoveCursor($x, $y) }
+  RootAt = { param($x, $y) [T3]::RootAt($x, $y) }
+  Click  = { [void][T3]::LeftClick() }
+  Sleep  = { param($ms) Start-Sleep -Milliseconds $ms }
+}
+# The point is still the one asked for (the person did not move the pointer) and the window under it is Peak's.
+function PeakUnderCursor([IntPtr]$h, [int]$x, [int]$y) { $c = & $script:PeakIO.Cursor; ($c[0] -eq $x) -and ($c[1] -eq $y) -and ((& $script:PeakIO.RootAt $x $y) -eq $h) }
+# Returns "" or why nothing (or only one click) was sent. Peak's window lets the pointer through outside the cat, so a few points of its lower half are
+# tried and each is waited for until the window takes the pointer. The check is made again before each of the two clicks; the pointer is put back.
+function DoubleClickPeak([IntPtr]$h) {
+  if ($h -eq [IntPtr]::Zero) { return "Peak's window was not found" }
+  $io = $script:PeakIO; $r = & $io.Rect $h; $was = & $io.Cursor
+  $x = [int](($r[0] + $r[2]) / 2); $found = $false
+  foreach ($f in @(0.65, 0.75, 0.55)) {
+    $y = [int]($r[1] + ($r[3] - $r[1]) * $f); & $io.Move $x $y
+    for ($i = 0; $i -lt 30 -and -not $found; $i++) { if (PeakUnderCursor $h $x $y) { $found = $true } else { & $io.Sleep 50 } }
+    if ($found) { break }
+  }
+  $why = ""
+  if (-not $found) { $why = "no point of Peak's window takes the pointer: nothing clicked" }
+  else {
+    foreach ($n in 1, 2) {
+      if (-not (PeakUnderCursor $h $x $y)) { $why = "the point left Peak (or the pointer was moved): $($n - 1) click(s) sent"; break } # [check:peak-again]
+      & $io.Click; & $io.Sleep 60
+    }
+  }
+  $c = & $io.Cursor; if ($c[0] -eq $x -and $c[1] -eq $y) { & $io.Move $was[0] $was[1] }
+  if (-not $why) { Note "INFO" "double clicked Peak itself at $x,$y" }
+  $why
+}
+# dry: the stand-in program takes no real pointer: the two clicks become its double click
+if ($Dry) {
+  $script:dryCursor = @(0, 0); $script:dryClicks = 0
+  $script:PeakIO.Rect = { param($h) @(0, 0, 200, 200) }
+  $script:PeakIO.Cursor = { $script:dryCursor }
+  $script:PeakIO.Move = { param($x, $y) $script:dryCursor = @($x, $y) }
+  $script:PeakIO.RootAt = { param($x, $y) if ($Fault -eq "peakcovered") { [IntPtr]1 } else { Win $PEAK } }
+  $script:PeakIO.Click = { $script:dryClicks++; if ($script:dryClicks % 2 -eq 0) { DryKey "peakdblclick" } }
+}
 # ---------------------------------------------------------------- the idle precondition and the stand-in (as in T3a's harness)
 $script:idleFirst = $null
 function IdleNow {
@@ -790,34 +853,43 @@ try {
     Note "CASE" "quick: the reply held on purpose; further submits are refused and come back in order; after the restored draft is sent only the later refusal comes back"
     $hold = "solo: a second message while the first is being handled is not taken"
     WaitIdle
-    [void](Cmd "press:double click")
+    # A REAL double click on Peak (C1 c1-c2-box-106, V-252): the injected press gives the program no input of its own, so Windows may keep the keyboard
+    # with the stand-in (two live runs). The person's click is the path under test; the keyboard not arriving after it is a FAIL, never a VOID.
+    $tp = NowMs
+    $why = DoubleClickPeak (Win $PEAK)
+    if ($why) { FrontEvidence "quick"; VoidErr "quick: Peak was not double clicked: $why" }
+    if (-not (WaitLine $tp '^press double click: ' 3000)) { FrontEvidence "quick"; VoidErr "quick: the program did not route the double click on Peak" }
     if (-not (WaitShown $BUBBLE $true 3000)) { VoidErr "quick: the bubble input did not open" }
     $b = Win $BUBBLE
-    if (-not (WaitEditable $b 3000)) { Note "INFO" "evidence (quick): field enabled: $(FieldEnabled $b); shown: $(Shown $BUBBLE)"; FrontEvidence "quick"; VoidErr "quick: the bubble input did not take the keyboard" }
-    $t0 = Cmd "type:one [fake:slow]"
-    if (-not (WaitLine $t0 '^call peak solo$' 4000)) { VoidErr "quick: the first message was not sent" }
-    $t = Cmd "type:two [fake:slow]"
-    Check ([bool](WaitLine $t ('^' + [regex]::Escape($hold)) 2000)) "quick: the second submit is refused while the first is held"
-    $t = Cmd "type:three"
-    Check ([bool](WaitLine $t ('^' + [regex]::Escape($hold)) 2000)) "quick: the third submit is refused too"
-    if (@(LinesAfter $t0 '^line peak say').Count -gt 0) { VoidErr "quick: the first reply arrived before the two further submits were made: not the held state" }
-    Check (WaitField $b "two [fake:slow] three" 3000) "quick: both refused texts are back in the field, in order, once"
-    Note "INFO" ("quick: field: " + (FieldText $b))
-    Check ([bool](WaitLine $t0 '^line peak say' 9000)) "quick: the held reply arrives"
-    Check (@(LinesAfter $t0 '^call peak solo$').Count -eq 1) "quick: the accepted send happened once"
-    if (-not (WaitEditable $b 4000)) { VoidErr "quick: the field is not editable after the reply" }
-    Check ((FieldText $b) -ceq "two [fake:slow] three") "quick: the restored draft is still there after the reply"
-    $t1 = NowMs
-    if (-not (KeysTo $b "Enter in the bubble (send the restored draft)" "enter" @(0x0D))) { VoidErr "quick: the bubble lost the keyboard before Enter" }
-    if (-not (WaitLine $t1 '^call peak solo$' 4000)) { VoidErr "quick: the restored draft was not sent" }
-    $t = Cmd "type:four"
-    Check ([bool](WaitLine $t ('^' + [regex]::Escape($hold)) 2000)) "quick: a later submit is refused while the restored one is held"
-    Check (WaitField $b "four" 3000) "quick: only the later refused text comes back"
-    Note "INFO" ("quick: field: " + (FieldText $b))
-    Check ([bool](WaitLine $t1 '^line peak say' 9000)) "quick: the second held reply arrives"
-    Start-Sleep 1
-    Check (@(LinesAfter $t0 '^call peak solo$').Count -eq 2) "quick: two sends in all, no duplicate"
-    Check ((FieldText $b) -ceq "four") "quick: the field still holds only the later refused text"
+    if (-not (WaitEditable $b 3000)) {
+      Note "INFO" "evidence (quick): field enabled: $(FieldEnabled $b); shown: $(Shown $BUBBLE)"; FrontEvidence "quick"
+      Note "FAIL" "quick: after a double click on Peak itself the bubble input did not take the keyboard"
+    } else {
+      $t0 = Cmd "type:one [fake:slow]"
+      if (-not (WaitLine $t0 '^call peak solo$' 4000)) { VoidErr "quick: the first message was not sent" }
+      $t = Cmd "type:two [fake:slow]"
+      Check ([bool](WaitLine $t ('^' + [regex]::Escape($hold)) 2000)) "quick: the second submit is refused while the first is held"
+      $t = Cmd "type:three"
+      Check ([bool](WaitLine $t ('^' + [regex]::Escape($hold)) 2000)) "quick: the third submit is refused too"
+      if (@(LinesAfter $t0 '^line peak say').Count -gt 0) { VoidErr "quick: the first reply arrived before the two further submits were made: not the held state" }
+      Check (WaitField $b "two [fake:slow] three" 3000) "quick: both refused texts are back in the field, in order, once"
+      Note "INFO" ("quick: field: " + (FieldText $b))
+      Check ([bool](WaitLine $t0 '^line peak say' 9000)) "quick: the held reply arrives"
+      Check (@(LinesAfter $t0 '^call peak solo$').Count -eq 1) "quick: the accepted send happened once"
+      if (-not (WaitEditable $b 4000)) { VoidErr "quick: the field is not editable after the reply" }
+      Check ((FieldText $b) -ceq "two [fake:slow] three") "quick: the restored draft is still there after the reply"
+      $t1 = NowMs
+      if (-not (KeysTo $b "Enter in the bubble (send the restored draft)" "enter" @(0x0D))) { VoidErr "quick: the bubble lost the keyboard before Enter" }
+      if (-not (WaitLine $t1 '^call peak solo$' 4000)) { VoidErr "quick: the restored draft was not sent" }
+      $t = Cmd "type:four"
+      Check ([bool](WaitLine $t ('^' + [regex]::Escape($hold)) 2000)) "quick: a later submit is refused while the restored one is held"
+      Check (WaitField $b "four" 3000) "quick: only the later refused text comes back"
+      Note "INFO" ("quick: field: " + (FieldText $b))
+      Check ([bool](WaitLine $t1 '^line peak say' 9000)) "quick: the second held reply arrives"
+      Start-Sleep 1
+      Check (@(LinesAfter $t0 '^call peak solo$').Count -eq 2) "quick: two sends in all, no duplicate"
+      Check ((FieldText $b) -ceq "four") "quick: the field still holds only the later refused text"
+    }
     BubbleEsc; if (Shown $BUBBLE) { [void](Cmd "press:double click"); Start-Sleep -Milliseconds 500 }
   }
 
