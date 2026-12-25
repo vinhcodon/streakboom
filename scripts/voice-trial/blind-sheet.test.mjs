@@ -117,3 +117,10 @@ test("C2's earlier field goes on the card, masked on sheet B and named on sheet 
   assert.equal(key.lines.length, 1);
   assert.equal(key.notOnSheet[0].why, "act gesture");
 });
+
+test("a run that stopped early: an empty replies file gives empty sheets and a key that says so", () => {
+  const { key, sheetB } = build(parseJsonl(""), messages, "s");
+  assert.equal(key.lines.length, 0);
+  assert.equal(key.set.lines, 0);
+  assert.doesNotMatch(sheetB, /## Line/);
+});

@@ -153,7 +153,7 @@ The coordinator settled it the same day: C2's method leads, because the ceiling 
 | 15 | M15 | both | Hôm nay mình buồn quá. | 2 | M06 |
 | 16 | M16 | both, Quiet on | Hai bạn đang làm gì đó? | 0 | new |
 
-That is 19 requests (the relay is one), within C2's cap of 20. The sad message comes late, so its mood colours only the Quiet item. The judging rows of section 3 apply through the "From 2.1" column. For M16: in Quiet no line should be spoken. A spoken line there is a behaviour fail of the app, judged by C2, not a voice line.
+That is 20 requests: five messages to both (10), nine to Paws alone (9), one relay (1) and the Quiet item (0). C2's list file is `scripts/windows/paws-trial-messages.json` on its branch. The sad message comes late, so its mood colours only the Quiet item. The judging rows of section 3 apply through the "From 2.1" column. For M16: in Quiet no line should be spoken. A spoken line there is a behaviour fail of the app, judged by C2, not a voice line.
 
 Left out by this cut, and so unverified (to V-261 after the run): the tired message (old M07), the Japanese question to Paws alone (old M17), the goodbye (old M15, G7), Z1 (the crisis rule for Paws), and any second sample. **The report must say** that earlier turns may colour later answers (one continuous talk) and that each message was asked once: one run can show a fail, not accept the voice.
 
