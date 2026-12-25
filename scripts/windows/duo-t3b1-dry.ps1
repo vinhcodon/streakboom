@@ -113,6 +113,9 @@ Case "quick" 0 @("PASS\s+quick: both refused texts are back in the field, in ord
 # Codex on #29 (V-252): the input that never becomes editable is VOID, with the evidence that tells a refused keyboard from a field without focus
 Case "deafquick" 1 @("FAIL\s+quick: after a double click on Peak itself the bubble input did not take the keyboard", "evidence \(quick\): field enabled: False; shown: True", "evidence \(quick\): in front: ") @("-IdleFile", $idle, "-Fault", "deaf", "-Cases", "quick")
 Case "coveredquick" 2 @("VOID\s+quick: Peak was not double clicked: no point of Peak's window takes the pointer: nothing clicked") @("-IdleFile", $idle, "-Fault", "peakcovered", "-Cases", "quick")
+Case "peaknotsent" 2 @("VOID\s+quick: Peak was not double clicked: SendInput did not send click 1: 0 click\(s\) sent") @("-IdleFile", $idle, "-Fault", "peaknotsent", "-Cases", "quick")
+Case "peaknoroute" 1 @("FAIL\s+quick: after a double click on Peak itself the program did not route a double click") @("-IdleFile", $idle, "-Fault", "peaknoroute", "-Cases", "quick")
+Case "peaknoopen" 1 @("FAIL\s+quick: after a double click on Peak itself the bubble input did not open") @("-IdleFile", $idle, "-Fault", "peaknoopen", "-Cases", "quick")
 Case "deaftyping" 2 @("VOID\s+typing: the bubble input did not take the keyboard", "evidence \(typing\): field enabled: False; shown: True", "evidence \(typing\): in front: ") @("-IdleFile", $idle, "-Fault", "deaf", "-Cases", "typing", "-Trials", "1")
 Case "lostgive" 1 @("FAIL\s+quick: both refused texts are back in the field") @("-IdleFile", $idle, "-Fault", "lostgive", "-Cases", "quick")
 # R2: no stimulus, a stimulus after the typing: inconclusive, never a pass (before: exit 0)
@@ -177,17 +180,17 @@ if (-not $Only -or $Only -eq "shadow") {
   }
   $script:results += $(if ($bad.Count -eq 0) { "PASS shadow (no function parameter shares a script parameter's name)" } else { "FAIL shadow: " + ($bad -join "; ") })
 }
-# the one real double click, inert: the function as written, with a fake pointer and fake clicks; with its check before each click removed, the last two fail
+# the one real double click, inert: the function as written, with a fake pointer and fake clicks; and with any one of its three checks removed the fixtures fail
 if (-not $Only -or $Only -eq "peakclick") {
   $tokens = $null; $errs = $null; $ast = [System.Management.Automation.Language.Parser]::ParseFile($Harness, [ref]$tokens, [ref]$errs)
   $src = (@($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @("PeakUnderCursor", "DoubleClickPeak") }, $true)) | ForEach-Object { $_.Extent.Text }) -join "`n"
   $run = {
-    param([string]$text, [scriptblock]$rootAt, [int]$movedAfter = -1)
-    $st = @{ clicks = 0; cursor = @(7, 9); movedAfter = $movedAfter }
+    param([string]$text, [scriptblock]$rootAt, [int]$movedAfter = -1, [int]$named = 1, [int]$unsentAt = -1)
+    $st = @{ clicks = 0; cursor = @(7, 9); movedAfter = $movedAfter; named = $named; unsentAt = $unsentAt }
     $r = & {
       function Note($a, $b) { }
       $script:PeakIO = @{ Rect = { param($h) @(100, 100, 300, 300) }; Cursor = { $st.cursor }; Move = { param($x, $y) $st.cursor = @($x, $y) }; RootAt = { param($x, $y) & $rootAt $st.clicks }
-        Click = { $st.clicks++; if ($st.clicks -eq $st.movedAfter) { $st.cursor = @(1, 1) } }; Sleep = { param($ms) } }
+        Click = { $st.clicks++; if ($st.clicks -eq $st.movedAfter) { $st.cursor = @(1, 1) }; $st.clicks -ne $st.unsentAt }; Named = { $st.named }; Sleep = { param($ms) } }
       . ([scriptblock]::Create($text)); DoubleClickPeak ([IntPtr]42)
     }
     [pscustomobject]@{ why = "$r"; clicks = $st.clicks; cursor = ($st.cursor -join ",") }
@@ -199,12 +202,16 @@ if (-not $Only -or $Only -eq "peakclick") {
     $a = & $run $text { param($n) [IntPtr]5 };                                    if (-not $a.why -or $a.clicks -ne 0) { $bad += "another window at the point: $($a.clicks) click(s)" }
     $a = & $run $text { param($n) if ($n -ge 1) { [IntPtr]5 } else { [IntPtr]42 } }; if (-not $a.why -or $a.clicks -ne 1) { $bad += "another window after the first click: $($a.clicks) click(s)" }
     $a = & $run $text { param($n) [IntPtr]42 } 1;                                 if (-not $a.why -or $a.clicks -ne 1 -or $a.cursor -ne "1,1") { $bad += "the pointer moved by the person: $($a.clicks) click(s), pointer $($a.cursor)" }
+    $a = & $run $text { param($n) [IntPtr]42 } -1 2;                              if (-not $a.why -or $a.clicks -ne 0) { $bad += "a second visible window titled like Peak: $($a.clicks) click(s)" }
+    foreach ($u in 1, 2) { $a = & $run $text { param($n) [IntPtr]42 } -1 1 $u;    if ($a.why -notmatch "did not send click $u" -or $a.clicks -ne $u) { $bad += "click $u not sent: '$($a.why)', $($a.clicks) attempt(s)" } }
     $bad
   }
   $bad = @(& $judge $src)
-  $mutant = ($src -split "`n" | Where-Object { $_ -notmatch [regex]::Escape("[check:peak-again]") }) -join "`n"
-  if ($mutant -eq $src) { $bad += "the mutation removed nothing" } elseif (@(& $judge $mutant).Count -lt 2) { $bad += "without the check before each click the fixtures still pass" }
-  $script:results += $(if ($bad.Count -eq 0) { "PASS peakclick (two clicks only while Peak's window is under the pointer the harness put there; none when another window is there, one when it changes or the person moves the pointer; the pointer is put back; without the check before each click the fixtures fail)" } else { "FAIL peakclick: " + ($bad -join "; ") })
+  foreach ($m in @(@("peak-again", 2), @("one-peak", 1), @("click-sent", 2))) {
+    $mutant = ($src -split "`n" | Where-Object { $_ -notmatch [regex]::Escape("[check:$($m[0])]") }) -join "`n"
+    if ($mutant -eq $src) { $bad += "the mutation $($m[0]) removed nothing" } elseif (@(& $judge $mutant).Count -lt $m[1]) { $bad += "without the check [$($m[0])] the fixtures still pass" }
+  }
+  $script:results += $(if ($bad.Count -eq 0) { "PASS peakclick (two clicks only while Peak's window is under the pointer the harness put there; none when another window is there, one when it changes or the person moves the pointer; the pointer is put back; none with a second window titled like Peak; a click SendInput did not take is reported; without any one of the three checks the fixtures fail)" } else { "FAIL peakclick: " + ($bad -join "; ") })
 }
 # KeysTo, inert (Codex review of #28, point 2): the function as written, with a fake foreground and a fake key sender; no real key can leave here
 if (-not $Only -or $Only -eq "keysto") {

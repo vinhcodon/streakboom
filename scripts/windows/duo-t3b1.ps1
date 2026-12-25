@@ -434,7 +434,9 @@ $script:PeakIO = @{
   Cursor = { [T3]::CursorAt() }
   Move   = { param($x, $y) [void][T3]::MoveCursor($x, $y) }
   RootAt = { param($x, $y) [T3]::RootAt($x, $y) }
-  Click  = { [void][T3]::LeftClick() }
+  Click  = { [T3]::LeftClick() } # true only when SendInput took both the down and the up
+  # the visible windows of the program titled like Peak (Settings has the same title)
+  Named  = { @([T3]::AllOf($script:progPid, $PEAK) -split "," | Where-Object { $_ -like "*:shown" }).Count }
   Sleep  = { param($ms) Start-Sleep -Milliseconds $ms }
 }
 # The point is still the one asked for (the person did not move the pointer) and the window under it is Peak's.
@@ -443,7 +445,9 @@ function PeakUnderCursor([IntPtr]$h, [int]$x, [int]$y) { $c = & $script:PeakIO.C
 # tried and each is waited for until the window takes the pointer. The check is made again before each of the two clicks; the pointer is put back.
 function DoubleClickPeak([IntPtr]$h) {
   if ($h -eq [IntPtr]::Zero) { return "Peak's window was not found" }
-  $io = $script:PeakIO; $r = & $io.Rect $h; $was = & $io.Cursor
+  $io = $script:PeakIO
+  if ((& $io.Named) -gt 1) { return "the program has more than one visible window titled like Peak (Settings): nothing clicked" } # [check:one-peak]
+  $r = & $io.Rect $h; $was = & $io.Cursor
   $x = [int](($r[0] + $r[2]) / 2); $found = $false
   foreach ($f in @(0.65, 0.75, 0.55)) {
     $y = [int]($r[1] + ($r[3] - $r[1]) * $f); & $io.Move $x $y
@@ -455,7 +459,9 @@ function DoubleClickPeak([IntPtr]$h) {
   else {
     foreach ($n in 1, 2) {
       if (-not (PeakUnderCursor $h $x $y)) { $why = "the point left Peak (or the pointer was moved): $($n - 1) click(s) sent"; break } # [check:peak-again]
-      & $io.Click; & $io.Sleep 60
+      $sent = & $io.Click
+      if (-not $sent) { $why = "SendInput did not send click ${n}: $($n - 1) click(s) sent"; break } # [check:click-sent]
+      & $io.Sleep 60
     }
   }
   $c = & $io.Cursor; if ($c[0] -eq $x -and $c[1] -eq $y) { & $io.Move $was[0] $was[1] }
@@ -469,7 +475,7 @@ if ($Dry) {
   $script:PeakIO.Cursor = { $script:dryCursor }
   $script:PeakIO.Move = { param($x, $y) $script:dryCursor = @($x, $y) }
   $script:PeakIO.RootAt = { param($x, $y) if ($Fault -eq "peakcovered") { [IntPtr]1 } else { Win $PEAK } }
-  $script:PeakIO.Click = { $script:dryClicks++; if ($script:dryClicks % 2 -eq 0) { DryKey "peakdblclick" } }
+  $script:PeakIO.Click = { if ($Fault -eq "peaknotsent") { return $false }; $script:dryClicks++; if ($script:dryClicks % 2 -eq 0 -and $Fault -ne "peaknoroute") { DryKey "peakdblclick" }; $true }
 }
 # ---------------------------------------------------------------- the idle precondition and the stand-in (as in T3a's harness)
 $script:idleFirst = $null
@@ -854,14 +860,16 @@ try {
     $hold = "solo: a second message while the first is being handled is not taken"
     WaitIdle
     # A REAL double click on Peak (C1 c1-c2-box-106, V-252): the injected press gives the program no input of its own, so Windows may keep the keyboard
-    # with the stand-in (two live runs). The person's click is the path under test; the keyboard not arriving after it is a FAIL, never a VOID.
+    # with the stand-in (two live runs). The person's click is the path under test: once both clicks were sent, a press that is not routed, an input that does
+    # not open or a keyboard that does not arrive is a FAIL, never a VOID. VOID only when a click was not sent or a guard stopped it.
     $tp = NowMs
     $why = DoubleClickPeak (Win $PEAK)
     if ($why) { FrontEvidence "quick"; VoidErr "quick: Peak was not double clicked: $why" }
-    if (-not (WaitLine $tp '^press double click: ' 3000)) { FrontEvidence "quick"; VoidErr "quick: the program did not route the double click on Peak" }
-    if (-not (WaitShown $BUBBLE $true 3000)) { VoidErr "quick: the bubble input did not open" }
-    $b = Win $BUBBLE
-    if (-not (WaitEditable $b 3000)) {
+    if (-not (WaitLine $tp '^press double click: ' 3000)) {
+      FrontEvidence "quick"; Note "FAIL" "quick: after a double click on Peak itself the program did not route a double click"
+    } elseif (-not (WaitShown $BUBBLE $true 3000)) {
+      FrontEvidence "quick"; Note "FAIL" "quick: after a double click on Peak itself the bubble input did not open"
+    } elseif (-not (WaitEditable ($b = Win $BUBBLE) 3000)) {
       Note "INFO" "evidence (quick): field enabled: $(FieldEnabled $b); shown: $(Shown $BUBBLE)"; FrontEvidence "quick"
       Note "FAIL" "quick: after a double click on Peak itself the bubble input did not take the keyboard"
     } else {
