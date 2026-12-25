@@ -3,7 +3,8 @@
 # runs on its own thread meanwhile (release-probe.ps1), and the provider guard refuses the request.
 # Input rules (the author's rule: scripts touch only the program under test's own windows):
 #   - one double click, on Peak's own window, only if the point is on the primary screen (the absolute click maps to it alone) and the window under that
-#     point belongs to the program, checked before each of the two clicks; nothing else is ever clicked;
+#     point belongs to the program, checked before each of the two clicks; nothing else is ever clicked. The pointer is moved to the point first (no
+#     button), since Peak's window lets the pointer through until it is over the cat;
 #   - before every key, the window in front must belong to the program's main process, and the focused element must be a text field of a process in the
 #     program's own job (WebView2's content runs in msedgewebview2.exe; other programs run it too, so the name never decides: membership of the job the
 #     program was started into does, read live with IsProcessInJob), not a password field and not named like a key field; otherwise the step stops at
@@ -63,6 +64,13 @@ namespace ReleaseInvite {
         SendInput(2, i, Marshal.SizeOf(typeof(INPUT))); System.Threading.Thread.Sleep(60);
       }
     }
+    // the pointer to (x, y) on the primary screen, no button
+    public static void Move(int x, int y) {
+      var w = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+      var i = new INPUT[1];
+      i[0].type = 0; i[0].u.mi.dx = (int)((x * 65535L) / (w.Width - 1)); i[0].u.mi.dy = (int)((y * 65535L) / (w.Height - 1)); i[0].u.mi.flags = 0x8000u | 0x0001u; // absolute, move
+      SendInput(1, i, Marshal.SizeOf(typeof(INPUT)));
+    }
     // one character as a Unicode key (VK_PACKET), down and up
     public static void Char(char c) {
       var i = new INPUT[2];
@@ -114,6 +122,7 @@ $script:InviteIO = @{
   Enter            = { [ReleaseInvite.Win]::Enter() }
   PidAt            = { param($x, $y) [int][ReleaseInvite.Win]::PidAt($x, $y) }
   Click            = { param($x, $y) [ReleaseInvite.Win]::Click($x, $y, 1) }
+  Move             = { param($x, $y) [ReleaseInvite.Win]::Move($x, $y) }
   Sleep            = { param($ms) Start-Sleep -Milliseconds $ms }
 }
 
@@ -162,10 +171,17 @@ function Get-OwnWindowText([int]$ProcessId, $Win) {
     @($e.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join "`n"
   } catch { "" }
 }
-# The opening double click on Peak: two single clicks, and the owner of the point is checked again just before the second one.
+# The opening double click on Peak: two single clicks, and the owner of the point is checked just before each.
+# Peak's window lets the pointer through (it is click-through, WS_EX_TRANSPARENT) until the program's hit test sees the pointer over the cat
+# (lib.rs spawn_hit_test, every 30 to 150 ms), and the point test skips a click-through window: the live run of 2026-12-25 found the point "belonging to
+# another window" for that reason (C1 c1-c3-live-79). So the pointer is first moved there (the point is inside Peak's own window; nothing is pressed),
+# and the step waits up to 2 s for the window to take it. The owner check before the first click is unchanged: if the point is still not the program's,
+# nothing is clicked.
 function Invoke-OwnDoubleClick([int]$ProcessId, [int]$X, [int]$Y) {
   $io = $script:InviteIO
-  if ((& $io.PidAt $X $Y) -ne $ProcessId) { return "the point ($X,$Y) on Peak's window belongs to another window: nothing clicked" }
+  & $io.Move $X $Y
+  for ($k = 0; $k -lt 40 -and (& $io.PidAt $X $Y) -ne $ProcessId; $k++) { & $io.Sleep 50 }
+  if ((& $io.PidAt $X $Y) -ne $ProcessId) { return "the point ($X,$Y) on Peak's window belongs to another window, also 2 s after the pointer was moved there: nothing clicked" } # [check:click-first]
   & $io.Click $X $Y
   if ((& $io.PidAt $X $Y) -ne $ProcessId) { return "the point ($X,$Y) changed owner after the first click: no second click" } # [check:click-again]
   & $io.Click $X $Y

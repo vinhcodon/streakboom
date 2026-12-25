@@ -6,7 +6,8 @@
 #   - no global shortcut is held on fresh data: Ctrl+Alt+P and Ctrl+Alt+Shift+P stay free while the program runs (they must be free before it starts), and
 #     none is saved; in upgrade-0.11.11 a shortcut the person saved (duo-keys.json, Ctrl+Alt+P) stays registered and saved (Codex on #29);
 #   - files written by 0.10.0 and 0.11.11 (synthetic, made by those versions' own code) still read: what the program writes back keeps every field and value
-#     they had, except what a run moves by itself (scripts/upgrade/compare-data.mjs). A file the program did not write in the run is VOID, never a pass;
+#     they had, except what a run moves by itself and two exact changes the program makes on purpose: tour.done false -> true, keptCheck -> the day of the
+#     run (scripts/upgrade/compare-data.mjs). An empty list or object the run filled is kept. A file the program did not write in the run is VOID;
 #   - the main process opens no TCP connection to another machine, watched every 50 ms from its start to its end (a second line, see below);
 #   - the app's real data folders do not change (names, sizes and write times; never opened).
 #   - case "invite": with no variable set, an invitation typed into Peak's own input opens the group chat, and one message sent there gets no canned reply
@@ -116,16 +117,16 @@ try {
     $watch = Start-ConnWatch -DryFile $dc -EveryMs $sampleMs -StallMs $(if ($isFault -or $FaultCase -eq "") { $DryStallMs } else { 0 })
     Start-Sleep -Milliseconds 300 # the watch's thread is up and waiting before the program starts
     $job = New-PerfJob
+    $startUtc = [DateTime]::UtcNow # just before the process is created: the gap to the first sample is counted from here (no Get-Process in between)
     $rootPid = if ($Dry) {
       Start-InPerfJob -Job $job -Exe (Get-Command powershell.exe).Source -Arguments "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $here 'release-standin.ps1')`" -Data `"$Data`" -Sec $RunSec -Fault $f -Real `"$($realList[0])`" -Local `"$OwnLocal`""
     } else { Start-InPerfJob -Job $job -Exe $Exe }
     # the watch, on its own thread: from the program's start to the moment its tree is closed, every gap measured
-    $proc = Get-Process -Id $rootPid -ErrorAction SilentlyContinue
-    $startUtc = if ($proc) { $proc.StartTime.ToUniversalTime() } else { [DateTime]::UtcNow }
     Set-ConnWatchTarget $watch $rootPid $startUtc
     $hot = @(); $probed = $false; $inviteRows = @()
     $identity = ""; $idDetail = "" # "" until decided; then pass, FAIL or VOID
     $t0 = [DateTime]::UtcNow
+    $runDays = @($startUtc.ToLocalTime().ToString("yyyy-MM-dd")) # the local days the case ran on (the program's day keys are local), for keptCheck (compare-data.mjs)
     while (-not $identity) {
       $el = ([DateTime]::UtcNow - $t0).TotalSeconds
       $sf = Get-StartFolder @($Data, $OwnLocal) $realList $startUtc
@@ -164,14 +165,15 @@ try {
       Result $case "no shortcut" $(if (-not $probed) { "VOID" } else { PassFail ($hot.Count -eq 0) }) ($hot -join " ")
       Result $case "shortcut unset" (PassFail ($keyBox -eq "")) $(if ($keyBox) { "duo-keys.json holds '$keyBox' on fresh data" } else { "no shortcut saved" })
     }
-    $watchDetail = "{0} samples, largest gap {1:N0} ms (start to first sample included){2}" -f $samples, $maxGap, $(if ($w.error) { "; the watch stopped: $($w.error)" } else { "" })
+    $watchDetail = "{0} samples, largest gap {1:N0} ms at {3:N0} ms after the start (start to first sample included){2}" -f $samples, $maxGap, $(if ($w.error) { "; the watch stopped: $($w.error)" } else { "" }), $w.maxGapAt
     $connOutcome = if ($conns.Count) { "FAIL" } elseif ($maxGap -gt $maxGapMs -or $w.error -or -not $w.finished -or $samples -lt 2) { "VOID" } else { "pass" }
     Result $case "no remote connection" $connOutcome $(if ($conns.Count) { ((@($conns | Select-Object -Unique)) -join " ") + "; $watchDetail" } else { $watchDetail })
     if ($old) {
       foreach ($k in @("pet", "memory")) {
         $p = Join-Path $Data "$k.json"
         $wrote = (Test-Path $p) -and (Get-Item $p).LastWriteTimeUtc -gt $stamp[$k]
-        $out = & node $compare (Join-Path $old "$k.json") $p $k 2>&1
+        $days = (@($runDays + (Get-Date).ToString("yyyy-MM-dd")) | Select-Object -Unique) -join ","
+        $out = & node $compare (Join-Path $old "$k.json") $p $k $days 2>&1
         $ok = $LASTEXITCODE -eq 0
         $outcome = if (-not $ok) { "FAIL" } elseif (-not $wrote) { "VOID" } else { "pass" }
         Result $case "$k kept" $outcome ((@($out) -join "; ") + $(if (-not $wrote) { "the program did not write $k.json in the run: not shown" } else { "" }))

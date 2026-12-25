@@ -5,6 +5,7 @@
 param([double]$RunSec = 6, [switch]$KeepScratch, [string]$Scratch = (Join-Path $env:TEMP ("release-dry-" + (Get-Date -Format "yyyyMMdd-HHmmss"))))
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = (Resolve-Path (Join-Path $here "..\..")).Path
 . (Join-Path $here "live-lock.ps1")
 . (Join-Path $here "lib\release-probe.ps1")
 $run = Join-Path $here "release-check.ps1"
@@ -90,12 +91,29 @@ Check $ownOk "input goes only to the main process or a process in the program's 
 # the order of the invitation's checks, offline, with fakes (Codex on #29): every fixture ok on the library; with one check removed, its fixture turns bad
 $fx = Join-Path $here "release-invite-fixtures.ps1"; $lib = Join-Path $here "lib\release-invite.ps1"
 $out = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $fx -Lib $lib 2>&1 | ForEach-Object { "$_" })
-Check ($out.Count -eq 7 -and @($out | Where-Object { $_ -notmatch ' ok$' }).Count -eq 0) "the invitation's order fixtures pass: focus lost during the read-back (nothing read or recorded, no Enter), focus moved during the read (no Enter), the window in front lost during the read (no Enter), another window of the program in front of the chat (no Enter), the click target changed (no second click), a key field's name not printed, and the control; got: $($out -join ' | ')"
-foreach ($m in @(@("readback-before", "readback-focus-lost"), @("readback-same", "readback-focus-moved"), @("click-again", "click-target-changed"), @("readback-after", "readback-front-lost"), @("expected-window", "expected-window"))) {
+Check ($out.Count -eq 9 -and @($out | Where-Object { $_ -notmatch ' ok$' }).Count -eq 0) "the invitation's order fixtures pass: focus lost during the read-back (nothing read or recorded, no Enter), focus moved during the read (no Enter), the window in front lost during the read (no Enter), another window of the program in front of the chat (no Enter), the click target changed (no second click), a window that lets the pointer through until hovered (pointer moved, then both clicks), a point never the program's (no click), a key field's name not printed, and the control; got: $($out -join ' | ')"
+foreach ($m in @(@("readback-before", "readback-focus-lost"), @("readback-same", "readback-focus-moved"), @("click-again", "click-target-changed"), @("readback-after", "readback-front-lost"), @("expected-window", "expected-window"), @("click-first", "click-never-own"))) {
   $copy = Join-Path $Scratch "mutant-$($m[0]).ps1"
   @(Get-Content -LiteralPath $lib | Where-Object { $_ -notmatch [regex]::Escape("[check:$($m[0])]") }) | Set-Content -LiteralPath $copy -Encoding ascii
   $mo = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $fx -Lib $copy 2>&1 | ForEach-Object { "$_" })
   Check (@($mo | Where-Object { $_ -match "^fixture $($m[1]) bad" }).Count -eq 1) "mutation: without the check [$($m[0])] the fixture $($m[1]) fails"
+}
+
+# the upgrade compare (C1 c1-c3-live-79): its tests pass, and with each exactness check weakened in a copy, a test fails (a real loss would pass)
+$cmpDir = Join-Path $Scratch "compare-mut"; $upDir = Join-Path $cmpDir "scripts\upgrade"; $fxDir = Join-Path $cmpDir "app\src\lib\fixtures"
+New-Item -ItemType Directory -Force $upDir, $fxDir | Out-Null
+Copy-Item (Join-Path $repo "app\src\lib\fixtures\upgrade") $fxDir -Recurse -Force
+Copy-Item (Join-Path $repo "scripts\upgrade\compare-data.test.mjs") $upDir -Force
+$cmpSrc = [IO.File]::ReadAllText((Join-Path $repo "scripts\upgrade\compare-data.mjs"))
+function Test-CompareCopy([string]$Text) { [IO.File]::WriteAllText((Join-Path $upDir "compare-data.mjs"), $Text); & node --test (Join-Path $upDir "compare-data.test.mjs") 2>&1 | Out-Null; $LASTEXITCODE }
+Check ((Test-CompareCopy $cmpSrc) -eq 0) "the upgrade compare's tests pass: a filled empty list or object is kept, one gone or of another kind is lost; tour.done only false -> true in pet; keptCheck only to a day of the run, forward, in memory"
+foreach ($m in @(
+    @("empty-same-kind", " && kindOf(afterNodes.get(k)) === kindOf(was)", "", "an empty list that became another kind would pass"),
+    @("allow-tour", "from === false && to === true", "true", "tour.done true -> false would pass"),
+    @("allow-kept", 'days.includes(to) && (from === "" || from < to)', "true", "keptCheck to any value would pass"))) {
+  $line = @($cmpSrc -split "`n" | Where-Object { $_ -match [regex]::Escape("[check:$($m[0])]") })
+  $ok = $line.Count -eq 1 -and $line[0].Contains($m[1])
+  Check ($ok -and (Test-CompareCopy ($cmpSrc.Replace($line[0], $line[0].Replace($m[1], $m[2])))) -ne 0) "mutation: with [$($m[0])] weakened ($($m[3])), the compare's tests fail"
 }
 
 # 4. refusals, before anything starts

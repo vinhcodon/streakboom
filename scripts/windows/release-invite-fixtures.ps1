@@ -11,7 +11,7 @@ $SECRET = "SECRET-TEXT-OF-ANOTHER-PROGRAM"
 function New-Fake([hashtable]$Plan) {
   # $Plan: focusAfter (element focused once the typing is done: own, own2 or foreign), fgAfter (window in front then: 100 own or 200 foreign),
   # flipOn ("wait": during the read-back wait; "read": during the read), pidAt (list of owners returned by successive PidAt calls)
-  $st = @{ log = (New-Object System.Collections.Generic.List[string]); flipped = $false; pidAtCalls = 0 }
+  $st = @{ log = (New-Object System.Collections.Generic.List[string]); flipped = $false; pidAtCalls = 0; moved = $false }
   $script:InviteIO = @{
     ForegroundWindow = { if ($st.flipped) { $Plan.fgAfter } else { 100 } }.GetNewClosure()
     WindowPid        = { param($h) if ($h -in @(100, 101)) { 500 } else { 999 } }
@@ -22,7 +22,8 @@ function New-Fake([hashtable]$Plan) {
     Read             = { param($e) $st.log.Add("read:$e"); if ($Plan.flipOn -eq "read") { $st.flipped = $true }; if ($e -like "own*") { "call Paws" } else { $SECRET } }.GetNewClosure()
     Key              = { param($c) $st.log.Add("key") }.GetNewClosure()
     Enter            = { $st.log.Add("enter") }.GetNewClosure()
-    PidAt            = { $i = $st.pidAtCalls; $st.pidAtCalls++; $o = @($Plan.pidAt); if ($i -lt $o.Count) { $o[$i] } else { $o[-1] } }.GetNewClosure()
+    PidAt            = { if ($Plan.ownAfterMove) { if ($st.moved) { 500 } else { 999 } } else { $i = $st.pidAtCalls; $st.pidAtCalls++; $o = @($Plan.pidAt); if ($i -lt $o.Count) { $o[$i] } else { $o[-1] } } }.GetNewClosure()
+    Move             = { param($x, $y) $st.log.Add("move"); $st.moved = $true }.GetNewClosure()
     Click            = { param($x, $y) $st.log.Add("click") }.GetNewClosure()
     Sleep            = { param($ms) if ($ms -eq 200 -and $Plan.flipOn -eq "wait") { $st.flipped = $true } }.GetNewClosure()
   }
@@ -60,9 +61,19 @@ $r = Send-OwnText $OWN ([IntPtr]::Zero) "call Paws" 0 -Window 100
 Out-Fixture "expected-window" @($(if (-not $r) { "went on to Enter" }), $(if ($st.log -contains "enter") { "Enter sent" }), $(if (@($st.log | Where-Object { $_ -like "read:*" }).Count) { "read after the window changed" }) | Where-Object { $_ })
 
 # the window under the point changes owner between the two clicks: one click only
-$st = New-Fake @{ focusAfter = "own"; fgAfter = 100; flipOn = ""; pidAt = @(500, 999) }
+$st = New-Fake @{ focusAfter = "own"; fgAfter = 100; flipOn = ""; pidAt = @(500, 500, 999) } # the wait, the check before the first click, the check before the second
 $r = Invoke-OwnDoubleClick $OWN 10 10
 Out-Fixture "click-target-changed" @($(if (-not $r) { "no refusal" }), $(if (@($st.log | Where-Object { $_ -eq "click" }).Count -ne 1) { "clicks: $(@($st.log | Where-Object { $_ -eq 'click' }).Count)" }) | Where-Object { $_ })
+
+# the window lets the pointer through until the pointer is over it (Peak's hit test): the pointer is moved first, then both clicks land
+$st = New-Fake @{ focusAfter = "own"; fgAfter = 100; flipOn = ""; ownAfterMove = $true }
+$r = Invoke-OwnDoubleClick $OWN 10 10
+Out-Fixture "click-through-until-hover" @($(if ($r) { "refused: $r" }), $(if (($st.log -join ",") -ne "move,click,click") { "sequence: $($st.log -join ',')" }) | Where-Object { $_ })
+
+# the point never becomes the program's: nothing is clicked
+$st = New-Fake @{ focusAfter = "own"; fgAfter = 100; flipOn = ""; pidAt = @(999) }
+$r = Invoke-OwnDoubleClick $OWN 10 10
+Out-Fixture "click-never-own" @($(if (-not $r) { "no refusal" }), $(if (@($st.log | Where-Object { $_ -eq "click" }).Count) { "clicked" }) | Where-Object { $_ })
 
 # the guard's refusals say nothing read from the element (a key field's name is not printed)
 $script:InviteIO.ElementInfo = { param($e) [pscustomobject]@{ pid = 500; text = $true; password = $false; keyLike = $true } }
