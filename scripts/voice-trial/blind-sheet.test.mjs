@@ -118,7 +118,7 @@ test("C2's earlier field goes on the card, masked on sheet B and named on sheet 
   ];
   const { sheetA, sheetB, key } = build(withEarlier, messages, "s");
   assert.match(sheetA, /  - peak: Lạnh thì Paws đi sưởi đi\./);
-  assert.match(sheetB, /  - \[tên\]: Lạnh thì \[tên\] đi sưởi đi\./);
+  assert.doesNotMatch(sheetB, /Earlier|Just before|Lạnh thì/);
   assert.doesNotMatch(sheetB.split("## Line B1")[1], /peak|paws/i);
   assert.equal(key.lines.length, 1);
   assert.equal(key.notOnSheet[0].why, "act gesture");

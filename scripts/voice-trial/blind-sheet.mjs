@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 
 export const MECHANICAL = [
   "newlines become spaces",
-  "in sheet-b, the names Peak and Paws (any case, and ピーク, パウズ, ポーズ) become the mask of the line's language, in the line, the person's message and the earlier lines",
+  "in sheet-b, the names Peak and Paws (any case, and ピーク, パウズ, ポーズ) become the mask of the line's language, in the line and the person's message; sheet-b shows no earlier lines",
   "sheet-b holds only the lines from messages to both pets, in a second shuffle; the key maps each B line to its sheet-a line",
 ];
 
@@ -140,7 +140,9 @@ export function build(replies, messages, seed, secrets = []) {
       ? `- Language ${lang}; present: the person and two pets (a visit)`
       : `- Situation: ${item.fixture || e.id}; language ${lang}; present: the person, Peak and Paws (a visit)`);
     out.push(`- The person said: ${m(e.asked ?? item.text)}`);
-    if (Array.isArray(e.earlier)) {
+    if (masked) {
+      // sheet B shows no earlier lines: what each pet heard differs, and the other pet's line on the same message is on the sheet too
+    } else if (Array.isArray(e.earlier)) {
       // C2's log: the lines this pet had heard, oldest first, each "speaker: words"
       if (e.earlier.length) out.push("- Earlier in the talk (what this pet had heard):");
       for (const b of e.earlier) out.push(`  - ${m(b)}`);
