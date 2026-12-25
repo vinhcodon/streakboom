@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Deliveries, SoloGate, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, viewIsCurrent, restoreDraft, applyGiveBack, fakeSoloReply, type Placement, type SoloStage } from "./delivery.ts";
+import { Deliveries, SoloGate, placeLine, readBeat, sayAlone, soloLineText, speakerTag, soloIsStable, bubbleLog, viewIsCurrent, restoreDraft, applyGiveBack, fakeSoloReply, visitErrorLine, type Placement, type SoloStage } from "./delivery.ts";
 import { stripTypeScriptTypes } from "node:module";
 import { presentAfterPlacing } from "./conversation.ts";
 import { SendQueue } from "./send-queue.ts";
@@ -749,4 +749,16 @@ test("the canned-reply test aid: an ordinary message is unchanged; [fake:slow] h
   assert.equal(src.split("fakeSoloReply(").length, 2, "used in one place");
   const i = src.indexOf("fakeSoloReply(text)");
   assert.ok(src.lastIndexOf("if (duoOn && duoFake) {", i) > i - 400, "inside the experiment's canned branch");
+});
+
+test("ADR-0206: Peak says a failure in its own words; Paws has four of its own and borrows Peak's for billing", () => {
+  for (const l of ["en", "vi", "ja"] as const) {
+    const u = UI[l];
+    for (const k of Object.keys(u.err) as (keyof typeof u.err)[]) assert.equal(visitErrorLine("peak", k, u), u.err[k]);
+    assert.equal(visitErrorLine("paws", "network", u), u.pawsErr.network);
+    assert.equal(visitErrorLine("paws", "invalid_key", u), u.pawsErr.invalid_key);
+    for (const k of ["rate_limit", "blocked", "empty", "server", "model", "unknown", "storage"] as const) if (k in u.err) assert.equal(visitErrorLine("paws", k as never, u), u.pawsErr.other);
+    assert.equal(visitErrorLine("paws", "region", u), u.pawsErr.region);
+    assert.equal(visitErrorLine("paws", "billing", u), u.err.billing);
+  }
 });

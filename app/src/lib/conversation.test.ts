@@ -401,3 +401,79 @@ test("the page passes the queued line's turn to the bubble and logs shown only a
   assert.ok(say.includes("shown ? `shown"), "the shown marker is in placeLine");
   assert.ok(say.indexOf("presentAfterPlacing(") < say.indexOf("shown ? `shown"), "the shown marker comes after the decision");
 });
+
+// ADR-0206: a failed request of the person's own message says so in words, once, when the turn got no answer
+const fails = (kind: string) => async () => { throw { kind }; };
+function failRig(script: Parameters<typeof rig>[0], over: Partial<Deps> = {}) {
+  return rig(script, {
+    failed: (e) => ((e as { kind?: string }).kind ?? null) as never,
+    errorLine: (pet, kind) => `${pet}:${kind}`,
+    ...over,
+  });
+}
+const errors = (lines: Line[]) => lines.filter((l) => l.act === "say" && /^(peak|paws):/.test(l.text)).map((l) => l.text);
+
+test("ADR-0206: two failed requests of one turn give one line, said by Peak after both gestures", async () => {
+  const r = failRig({ peak: fails("network"), paws: fails("network") });
+  await r.talk.person("hello", ["peak", "paws"], ["peak", "paws"]);
+  assert.deepEqual(errors(r.lines), ["peak:network"]);
+  assert.deepEqual(r.lines.map((l) => l.act), ["gesture", "gesture", "say"]);
+});
+
+test("ADR-0206: a message to Paws alone that fails is told by Peak when Peak is out, by Paws when Peak is tucked in", async () => {
+  const out = failRig({ paws: fails("server") });
+  await out.talk.person("hello", ["paws"], ["peak", "paws"]);
+  assert.deepEqual(errors(out.lines), ["peak:server"]);
+  const alone = failRig({ paws: fails("server") });
+  await alone.talk.person("hello", ["paws"], ["paws"]);
+  assert.deepEqual(errors(alone.lines), ["paws:server"]);
+});
+
+test("ADR-0206: a turn that got an answer has no error line, whichever request failed", async () => {
+  for (const script of [{ peak: "Fine.", paws: fails("network") }, { peak: fails("network"), paws: "Splendid." }]) {
+    const r = failRig(script);
+    await r.talk.person("hello", ["peak", "paws"], ["peak", "paws"]);
+    assert.deepEqual(errors(r.lines), []);
+  }
+});
+
+test("ADR-0206: a relayed question that fails says so", async () => {
+  const r = failRig({ paws: fails("rate_limit") });
+  await r.talk.relay("ask Paws", "peak", "paws", ["peak", "paws"]);
+  assert.deepEqual(errors(r.lines), ["peak:rate_limit"]);
+});
+
+test("ADR-0206: no line in Quiet, for a cancelled turn, for a pet sent in meanwhile, or for a request never issued", async () => {
+  let quiet = false;
+  const q = failRig({ peak: async () => { quiet = true; throw { kind: "network" }; } }, { quiet: () => quiet });
+  await q.talk.person("hello", ["peak"], ["peak", "paws"]);
+  assert.deepEqual(errors(q.lines), []);
+  const c = failRig({ peak: async () => { c.talk.cancel(); throw { kind: "network" }; } });
+  await c.talk.person("hello", ["peak"], ["peak", "paws"]);
+  assert.deepEqual(errors(c.lines), []);
+  const g = failRig({ paws: async () => { g.talk.tucked("paws"); throw { kind: "network" }; } });
+  await g.talk.person("hello", ["paws"], ["peak", "paws"]);
+  assert.deepEqual(errors(g.lines), []);
+  // Paws failed, then was sent in while Peak was still being asked
+  const later = failRig({ paws: fails("network"), peak: async () => { later.talk.tucked("paws"); throw { kind: "network" }; } });
+  later.talk.lastSpoken = "paws";
+  await later.talk.person("hello", ["peak", "paws"], ["peak", "paws"]);
+  assert.deepEqual(errors(later.lines), []);
+  const n = failRig({ peak: fails("network") }, { failed: () => null });
+  await n.talk.person("hello", ["peak"], ["peak", "paws"]);
+  assert.deepEqual(errors(n.lines), []);
+});
+
+test("ADR-0206: the page hears of every failed call, also of a turn already cancelled (a bad key is remembered)", async () => {
+  const seen: unknown[] = [];
+  const r = failRig({ peak: async () => { r.talk.cancel(); throw { kind: "invalid_key" }; } }, { failed: (e) => { seen.push(e); return "invalid_key"; } });
+  await r.talk.person("hello", ["peak"], ["peak"]);
+  assert.equal(seen.length, 1);
+});
+
+test("ADR-0206: the error line is shown to the person, and no pet hears or remembers it", async () => {
+  const r = failRig({ peak: fails("network") });
+  await r.talk.person("hello", ["peak"], ["peak"]);
+  assert.deepEqual(shownSays(r.talk.room, new Set()).map((t) => t.text), ["hello", "peak:network"]);
+  assert.deepEqual(heard(r.talk.room, "peak").map((t) => t.text), ["hello"]);
+});

@@ -5,12 +5,14 @@
 // One room log holds every turn; a pet is shown only the turns it heard (it spoke them, or they were said to it, or to both).
 
 import { PETS, type PetId } from "./duo.ts";
+import type { ErrKind } from "./ui.ts";
 import { loadProfiles, type Profiles } from "./pets.ts";
 
 export type Party = "person" | PetId;
 export type Act = "say" | "pass" | "gesture" | "turn"; // turn: a pet turns to the other (a relay)
 
-export interface Turn { id: number; from: Party; to: Party[]; text: string; at: number; act: Act }
+/** `failure`: the program's own words for a request that failed (ADR-0206). The person sees them; no pet hears or remembers them. */
+export interface Turn { id: number; from: Party; to: Party[]; text: string; at: number; act: Act; failure?: boolean }
 export interface Room { turns: Turn[]; nextId: number }
 
 const KEEP = 40; // turns kept in the room
@@ -34,7 +36,7 @@ export function withoutTurn(room: Room, id: number): Room {
 
 /** What a pet heard: the turns it spoke, or that were said to it (a message to both is said to each). Gestures and passes carry no words. */
 export function heard(room: Room, pet: PetId, limit = 8): Turn[] {
-  return room.turns.filter((t) => t.act === "say" && (t.from === pet || t.to.includes(pet))).slice(-limit);
+  return room.turns.filter((t) => t.act === "say" && !t.failure && (t.from === pet || t.to.includes(pet))).slice(-limit);
 }
 
 export interface Plan { speakers: PetId[]; absent: PetId[] }
@@ -111,7 +113,15 @@ export interface Deps {
   now(): number;
   /** A pet starts or stops writing (for the three dots of the box); null when none is. Optional. */
   writing?(pet: PetId | null): void;
+  /** A call of `model` rejected: the kind of failure of the request, or null when no request was issued (its charge could not be saved, or it was no longer
+   *  wanted). Asked for every rejection, also of a turn already cancelled. Optional: without it no failure is put into words. */
+  failed?(e: unknown): ErrKind | null;
+  /** The words `pet` says for a turn whose request failed and got no answer (ADR-0206). */
+  errorLine?(pet: PetId, kind: ErrKind): string;
 }
+
+/** A request of the person's turn that failed. */
+interface Failure { pet: PetId; kind: ErrKind }
 
 export class Conversation {
   room: Room = newRoom();
@@ -177,16 +187,24 @@ export class Conversation {
       this.gesture(present[0]);
       return;
     }
+    let failure: Failure | null = null; // the first request of this turn that failed
+    let answered = false;
     for (let i = 0; i < p.speakers.length; i++) {
       const pet = p.speakers[i];
       if (i > 0) { await this.deps.sleep(this.deps.beat()); if (my !== this.token) return; }
-      if (my !== this.token || this.gone.has(pet)) return;
+      if (my !== this.token) return;
+      if (this.gone.has(pet)) break; // sent in meanwhile: the turn goes no further
       const role = i === 0 ? "first" : "second";
       const prof = this.profiles[pet];
       if (!prof.speaksToPerson || this.deps.quiet() || !this.deps.allow(pet)) { this.gesture(pet); continue; } // a pet that never speaks, Quiet, or the gate: a gesture
       let raw: string;
-      try { raw = await this.ask(pet, role, my); } catch { if (my === this.token && !this.gone.has(pet)) this.gesture(pet); continue; }
-      if (my !== this.token || this.gone.has(pet)) return; // the turn was cancelled or the pet went in while it was being written
+      try { raw = await this.ask(pet, role, my); } catch (e) {
+        const kind = this.deps.failed?.(e) ?? null;
+        if (my === this.token && !this.gone.has(pet)) { this.gesture(pet); if (kind) failure ??= { pet, kind }; }
+        continue;
+      }
+      if (my !== this.token) return; // the turn was cancelled while it was being written
+      if (this.gone.has(pet)) break; // or the pet went in
       if (this.deps.quiet()) { this.gesture(pet); break; } // Quiet turned on while the call was pending: no line, and the next pet is not asked (the cost of the call already made is not undone)
       const u = parseUtterance(raw);
       const text = clip(u.text, prof.maxWords);
@@ -198,7 +216,21 @@ export class Conversation {
       // in a turn to both the first line is said in the room: the other pet hears it (and may pass or answer); in a turn to one pet nothing is overheard
       const first = both && role === "first";
       this.say(pet, text, u.mood, aside ? [other] : first ? ["person", other] : ["person"]);
+      answered = true;
     }
+    if (failure && !answered && my === this.token) this.sayFailure(failure, present);
+  }
+
+  /** ADR-0206: one line for a turn that asked, failed and got no answer. Peak says it whenever it is out; else Paws. Nothing in Quiet or away, and nothing
+   *  when the pet whose request failed has been sent in meanwhile. */
+  private sayFailure(f: Failure, present: PetId[]) {
+    if (this.deps.quiet() || this.gone.has(f.pet)) return;
+    const pet = (["peak", "paws"] as const).find((x) => present.includes(x) && !this.gone.has(x));
+    const text = pet ? this.deps.errorLine?.(pet, f.kind) : undefined;
+    if (!pet || !text) return;
+    const r = addTurn(this.room, { from: pet, to: ["person"], text, at: this.deps.now(), act: "say", failure: true });
+    this.room = r.room;
+    this.emit({ pet, act: "say", text, mood: "neutral", to: ["person"], turnId: r.turn.id });
   }
 
   /** The person asks `via` to ask `target` (situation 8, one hop): `via` turns to `target` (one line of its own is not written: no call), then `target` answers the
@@ -216,7 +248,11 @@ export class Conversation {
     const prof = this.profiles[target];
     if (!prof.speaksToPerson || this.deps.quiet() || !this.deps.allow(target)) { this.gesture(target); return; }
     let raw: string;
-    try { raw = await this.ask(target, "relayed", my); } catch { if (my === this.token && !this.gone.has(target)) this.gesture(target); return; }
+    try { raw = await this.ask(target, "relayed", my); } catch (e) {
+      const kind = this.deps.failed?.(e) ?? null;
+      if (my === this.token && !this.gone.has(target)) { this.gesture(target); if (kind) this.sayFailure({ pet: target, kind }, present); }
+      return;
+    }
     if (my !== this.token || this.gone.has(target)) return;
     if (this.deps.quiet()) { this.gesture(target); return; } // Quiet turned on while the call was pending
     const u = parseUtterance(raw);

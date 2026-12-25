@@ -83,7 +83,7 @@ function templateAt(src: string, at: number): string {
 // What a line that goes to the log in every build may hold: names, numbers and fixed reasons. A new expression here is a decision: if it can hold a word of
 // the person or of a pet, the line goes through wordsLog instead.
 const NO_WORDS = new Set([
-  "a.end ? \"end\" : \"held\"", "act.join(\", \") || \"nothing\"", "back.length - 1", "back.length", "e.payload", "e.payload.id", "e.payload.type", "e.payload.win", "errKind(e)",
+  "a.end ? \"end\" : \"held\"", "act.join(\", \") || \"nothing\"", "back.length - 1", "back.length", "e.payload", "e.payload.id", "e.payload.type", "e.payload.win", "errKind(e)", "errorKind",
   "fail[1]", "g", "gate", "heldPose", "how", "i + 1", "l.mood || \"neutral\"", "l.pet", "line.length", "p ? `` : \"\"", "p", "panel ? `` : \"\"", "panel", "pending",
   "pet", "press", "r", "r.dropped", "r.outcome", "reason", "role", "s.mid ?? \"no id\"", "s.mid", "sendQueue.waiting().length", "soloReturns.length", "t.g",
   "text.length", "before", "why", "usage()", "String((e as { message?: string })?.message ?? e)",

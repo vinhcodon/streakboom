@@ -18,9 +18,9 @@
   import { parseCallMe } from "$lib/callme";
   import { Presenter } from "$lib/presentation";
   import { SendQueue } from "$lib/send-queue";
-  import { Deliveries, SoloGate, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, viewIsCurrent, fakeSoloReply, type Placement, type SoloStage } from "$lib/delivery";
+  import { Deliveries, SoloGate, placeLine, bubbleLog, readBeat, sayAlone, soloIsStable, soloLineText, speakerTag, viewIsCurrent, fakeSoloReply, visitErrorLine, type Placement, type SoloStage } from "$lib/delivery";
   import { Notices } from "$lib/notices";
-  import { PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
+  import { ChargeNotSaved, NotIssued, PetWriter, SendGate, SoloWork, chargedRequest, quota, routeBoxSend, soloTurn } from "$lib/dispatch";
   import { introducePawsOnce, pickLine as pickPaws } from "$lib/invite";
   import { Conversation, addTurn, newRoom, presentAfterPlacing, shownSays, presentable, situation, toHistory, withoutTurn, type Line } from "$lib/conversation";
   import { DeferredPress, Entries, Membership, onDeferredEvent, Restorer, BoxMirror, boxEvents, boxSend, loseDraft, entryTurn, nativeEntryHost, tuckPaws, type EntryHost, type EntryResult, type MemberAnswer } from "$lib/entry";
@@ -2731,6 +2731,17 @@
         }, (e) => errKind(e), live ?? (() => true));
       },
       allow: () => duoQuota.gate() === "ok",
+      // ADR-0206: a failed request is put into words. A request never issued (its charge not saved, no longer wanted) is not a failed one (ADR-0170)
+      failed: (e) => {
+        if (e instanceof ChargeNotSaved || e instanceof NotIssued) return null;
+        const k = errKind(e);
+        if (k === "invalid_key") brainBad = true; // as in solo: the field then says so
+        return k;
+      },
+      errorLine: (pet, errorKind) => {
+        void invoke("duo_log", { line: `error line ${pet} ${errorKind}` }).catch(() => {}); // names only, never the words
+        return visitErrorLine(pet, errorKind, ui);
+      },
       quiet: () => quiet || away,
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       beat: () => 600 + Math.random() * 600,

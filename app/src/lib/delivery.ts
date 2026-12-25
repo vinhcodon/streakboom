@@ -5,6 +5,7 @@
 
 import { presentAfterPlacing } from "./conversation.ts";
 import type { ErrKind } from "./ui.ts";
+import type { PetId } from "./duo.ts";
 
 /** The time to read a line (ADR-0167: the hold of the automatic fade, also Peak's solo reply at a handoff): min(9000, 1500 + 55 x characters) ms. The
  *  characters are counted as the group's lines always were (`text.length`). */
@@ -132,6 +133,13 @@ export function soloLineText(o: SoloOutcome, ui: { capHit: string[]; err: Record
   if (o.kind === "gate") return o.gate === "cap" ? ui.capHit[pick(ui.capHit.length)] : ui.err.rate_limit;
   if (o.kind === "error") return ui.err[o.err];
   return o.text;
+}
+
+/** ADR-0206: the words of a failed turn in a visit. Peak uses its own error lines; Paws has its own for no network, a bad key, the region and anything
+ *  else (Peak's region line is in Peak's own voice), and says Peak's for billing, where "try again later" would not be true. */
+export function visitErrorLine(pet: PetId, kind: ErrKind, ui: { err: Record<ErrKind, string>; pawsErr: { network: string; invalid_key: string; region: string; other: string } }): string {
+  if (pet === "peak" || kind === "billing") return ui.err[kind];
+  return ui.pawsErr[kind === "network" || kind === "invalid_key" || kind === "region" ? kind : "other"];
 }
 
 /** What Peak's solo line needs from the page: its turn identity (the line generation, moved by every cancel and by a new turn), the place step, the row in
