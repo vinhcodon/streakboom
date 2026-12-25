@@ -1,11 +1,11 @@
 {
-    "version":  "0.10.0",
-    "notes":  "You can ask Peak to step aside. Double right-click on Peak, or type xê ra, tránh ra, move over, step aside or どいて: Peak walks away from the pointer along the surface it stands on until the pointer is clear, and nods and stays if there is no room. It never leaves and never falls. A single right cl...",
-    "pub_date":  "2026-11-14T15:09:31Z",
+    "version":  "0.12.0",
+    "notes":  "Paws, Peak\u0027s dog, can come to visit. Choose Invite Paws in from the tray menu, or type call Paws (gọi Paws, Pawsを呼んで) as a whole message: Paws joins the chat box beside Peak and talks with the brain you already set for Peak.",
+    "pub_date":  "2026-12-25T13:05:26Z",
     "platforms":  {
                       "windows-x86_64":  {
-                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcHBlQXhYUlVURmdHQWlVV0M1TUptbkFXU05RNlpFYXpKWHlVLy9BcU8yd3Jlc3REZ0tQcnJMcExlZDNWbjBuMStqUlQ1a2RrdDVDS01RYmJ2b2ZZR08vR1NsbDdpbUFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NjY4OTcxCWZpbGU6U3RyZWFrYm9vbV8wLjEwLjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMTAuMApERkhRRkdqWDRUcTlNbWVKS2RVbG5SNWxheXcySW9lTXF1WDg4SHNGUkVNRDNYYnRaU3hidEZhMkdXVk56cnB5Kzh2MHRBU0JBZlJSa0VCS1pLZE5CZz09Cg==",
-                                             "url":  "https://api.github.com/repos/vinhcodon/streakboom/releases/assets/747847545"
+                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcHBlQXhYUlVURnNBcXNoSEdaVUNOQzVTY2hxc0ZocExsNW9jM0phVEltMm9QR2JVK3JSR2ZzQUNPZy9PK1prYnhva0I0M1MrRTB3dFNVQUhFaXgrejhxcWpvSVVyVFFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjAzOTI1CWZpbGU6U3RyZWFrYm9vbV8wLjEyLjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMTIuMApVaFFsYy9RakpGa3pNMDFWMlNqUThVbkl1bHR1R2lFcVdna0NzeUgzSjNHK1FOcGl0bXhRVjlvczR0blo4dktYam9lOUU4VUswczB2eExmdUhNdEJEQT09Cg==",
+                                             "url":  "https://api.github.com/repos/vinhcodon/streakboom/releases/assets/940668941"
                                          }
                   }
 }
