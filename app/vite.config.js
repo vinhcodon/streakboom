@@ -6,6 +6,8 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [sveltekit()],
+  // the build of the Paws real-model trial only (src-tauri/build.rs reads the same variable); false leaves its code out of the page
+  define: { __TRIAL__: JSON.stringify(process.env.STREAKBOOM_TRIAL_BUILD === "1") },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

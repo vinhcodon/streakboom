@@ -642,6 +642,8 @@ pub fn duo_log(app: AppHandle, line: String) { log(&app, &line); }
 pub fn log(app: &AppHandle, line: &str) {
     use std::io::Write;
     if !test_build(app) { return; } // a release writes no duo log at all
+    #[cfg(streakboom_trial)]
+    crate::trial::log_line(line);
     let Ok(dir) = app.path().app_data_dir() else { return };
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("duo-log.txt")) {
         let _ = writeln!(f, "{} {}", now_ms(), line.chars().take(200).collect::<String>());

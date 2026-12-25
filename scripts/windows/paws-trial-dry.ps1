@@ -1,0 +1,60 @@
+# Offline test of what stands around the Paws real-model trial: the path guard, the record of the backup, and the runner's restore after an early end, on scratch
+# folders with a scratch lock and a hidden stand-in process. No Streakboom program, no window, no key, no request, no app data. Exit 0 all pass, 1 a failure.
+$ErrorActionPreference = "Stop"
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $here "live-lock.ps1"); . (Join-Path $here "lib\path-guard.ps1"); . (Join-Path $here "lib\run-backup.ps1")
+$scratch = Join-Path ([IO.Path]::GetTempPath()) ("trial-dry-" + [guid]::NewGuid().ToString("N")); New-Item -ItemType Directory $scratch | Out-Null
+$fails = 0; $n = 0; $lock = Join-Path $scratch "lock.json"
+function T([bool]$ok, [string]$what) { $script:n++; if (-not $ok) { $script:fails++; Write-Host "FAIL  $what" } else { Write-Host "PASS  $what" } }
+function Throws([string]$pattern, [scriptblock]$do, [string]$what) { $m = ""; try { & $do } catch { $m = $_.Exception.Message }; T ($m -match $pattern) "refused: $what ($m)" }
+function Fresh([string]$name) {
+  $d = Join-Path $scratch $name; New-Item -ItemType Directory "$d\data\sub" | Out-Null; Set-Content "$d\data\pet.json" "before" -Encoding ascii; Set-Content "$d\data\sub\x.txt" "x" -Encoding ascii
+  $now = [DateTimeOffset]::UtcNow; @{ lease = "L-$name"; owner = "dry"; started = $now.ToString("o"); expires = $now.AddMinutes(60).ToString("o") } | ConvertTo-Json | Set-Content $lock -Encoding ascii
+  $d
+}
+function Run-Runner([string]$d, [string]$lease, [string]$root, [string]$filter = "no-such-program-*") {
+  & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here "run-t3b1.ps1") -Dry -Lease $lease -Exe none -Root $root -Data "$d\data" -LockFile $lock -Harness (Join-Path $here "trial-fakeharness.ps1") -ProcessFilter $filter *> "$d\console.txt"
+  $LASTEXITCODE
+}
+$link = $null; $other = $null
+try {
+  $ErrorActionPreference = "Continue"
+  # early end: the data comes back to the byte, whoever ended the child
+  foreach ($c in "stopped", "left", "abort") {
+    $d = Fresh $c; $before = Get-FolderHash "$d\data"; $env:STREAKBOOM_TRIAL_FAKE = $c
+    $code = Run-Runner $d "L-$c" "$d\root"
+    $child = if (Test-Path "$d\root\child.txt") { Get-Process -Id ([int](Get-Content "$d\root\child.txt")) -ErrorAction SilentlyContinue }
+    T ($code -eq 2 -and (Get-FolderHash "$d\data") -eq $before -and -not $child -and -not (Test-Path "$d\root\backup") -and -not (Test-Path $lock) -and (Test-Path "$d\root\backup.json")) "ended early ($c): exit $code, data restored, no child left, lock released"
+  }
+  # a program that is not this run's is left alone: nothing is touched, backup and lock stay
+  $copy = Join-Path $scratch "trialother.exe"; Copy-Item (Join-Path $env:SystemRoot "System32\ping.exe") $copy
+  $other = Start-Process $copy -ArgumentList "-n", "90", "127.0.0.1" -WindowStyle Hidden -PassThru
+  $d = Fresh "notstopped"; $env:STREAKBOOM_TRIAL_FAKE = "stopped"
+  $code = Run-Runner $d "L-notstopped" "$d\root" "trialother*"
+  T ($code -ne 0 -and -not $other.HasExited -and (Get-Content "$d\data\pet.json") -eq "changed" -and (Get-Content "$d\root\backup\pet.json") -eq "before" -and (Test-Path $lock)) "a program that could not be ended: exit $code, data untouched, backup and lock kept"
+  $other.Kill(); $other.WaitForExit()
+  # paths: refused before anything is written
+  $d = Fresh "overlap"; $h = Get-FolderHash "$d\data"
+  $code = Run-Runner $d "L-overlap" "$d\data\root"; T ($code -ne 0 -and (Get-FolderHash "$d\data") -eq $h -and (Test-Path $lock)) "the run's folder inside the data: exit $code, nothing written"
+  $code = Run-Runner $d "L-overlap" $d; T ($code -ne 0 -and -not (Test-Path "$d\runner.txt") -and -not (Test-Path "$d\backup")) "the data inside the run's folder: exit $code, nothing written"
+  $link = Join-Path $scratch "link"; $null = cmd /c mklink /J "$link" "$d"
+  $code = Run-Runner $link "L-overlap" "$scratch\r1"; T ($code -ne 0 -and -not (Test-Path "$scratch\r1")) "a data folder below a junction: exit $code, nothing written"
+  $code = Run-Runner $d "L-overlap" "$link\r2"; T ($code -ne 0 -and -not (Test-Path "$d\r2")) "a run's folder below a junction: exit $code, nothing written"
+  # the record of the backup
+  $ErrorActionPreference = "Stop"
+  $d = Fresh "rec"; $root = "$d\root"; New-Item -ItemType Directory $root | Out-Null; Copy-Item "$d\data" "$root\backup" -Recurse
+  Throws "no backup of this run" { Assert-BackupRecord $root "$d\data" "L" } "a folder called backup without a record"
+  Write-BackupRecord $root "$d\data" "L"; $m = ""; try { Assert-BackupRecord $root "$d\data" "L" } catch { $m = $_.Exception.Message }; T ($m -eq "") "this run's own backup is accepted $m"
+  Throws "another lease" { Assert-BackupRecord $root "$d\data" "L2" } "a backup of another lease"
+  Throws "another lease" { Assert-BackupRecord $root "$d\data" "" } "no lease"
+  Throws "another folder" { Assert-BackupRecord $root "$scratch\overlap\data" "L" } "a backup of another folder"
+  Set-Content "$d\data\pet.json" "later" -Encoding ascii; Throws "changed since" { Assert-BackupRecord $root "$d\data" "L" } "data changed since the backup"; Set-Content "$d\data\pet.json" "before" -Encoding ascii
+  Set-Content "$root\backup\new.txt" "x" -Encoding ascii; Throws "not as it was recorded" { Assert-BackupRecord $root "$d\data" "L" } "a backup changed since its record"
+  Throws "does not match" { Write-BackupRecord $root "$d\data" "L" } "a record of a backup that is not the data"
+} finally {
+  Remove-Item Env:STREAKBOOM_TRIAL_FAKE -ErrorAction SilentlyContinue
+  if ($other -and -not $other.HasExited) { $other.Kill(); [void]$other.WaitForExit(5000) }
+  if ($link -and (Test-Path $link)) { [IO.Directory]::Delete($link) } # the junction only, never what it points to
+  Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
+}
+Write-Host "$($n - $fails) of $n pass"; exit $(if ($fails) { 1 } else { 0 })

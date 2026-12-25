@@ -2773,6 +2773,7 @@
   }
   $effect(() => pushBox());
   function onBoxAction(a: BoxAction) {
+    if (__TRIAL__) { void invoke("trial_input").catch(() => {}); return; } // the trial's messages do not come from the box
     restorer.boxUsed();
     if (a.type === "send") { void sendChat(a.text, a.mid, a.at); return; }
     if (a.type === "name") { const n = cleanName(a.value); if (n) answerInput("callMe", n); return; } // `/name Vinh`
@@ -2874,6 +2875,7 @@
     if (l.act === "say") presenter.written(l.turnId, l.pet); // written into the talk now, shown when presented below
     syncLog();
     wordsLog(`line ${l.pet} ${l.act} to=${l.to.join("+")} ${l.text}`);
+    if (__TRIAL__) void invoke("trial_line", { id: l.turnId, pet: l.pet, act: l.act, to: l.to, text: l.text }).catch(() => {});
     const g = lineGen;
     chainSteps++;
     lineChain = lineChain
@@ -2895,6 +2897,7 @@
           const p = l.pet === "peak" ? moodBeat(l.mood || "neutral", data.settings.gentle).steps[0].pose : null;
           if (p) enter(p); // Peak acts out the line's own feeling (the same beat as its old chat), then settles
           void invoke("duo_log", { line: `presented ${l.pet} row${p ? ` with ${p} (mood ${l.mood || "neutral"})` : ""}` }).catch(() => {});
+          if (__TRIAL__) void invoke("trial_presented", { id: l.turnId, pet: l.pet, to: l.to }).catch(() => {});
           await sayAs(l.pet, clipReply(l.text, 160), () => g === lineGen); // the bubble shows the head of a long reply cut at the end of a sentence; the talk and the box keep the whole (ADR-0146)
           await pause(readBeat(l.text)); // the time to read it, before the next speaker (lib/delivery.ts)
         } else if (l.act === "turn") {
@@ -3435,9 +3438,15 @@
 
   /** #19: a message from the person. With the duo it goes through the send queue (lib/send-queue.ts): handled now if nothing is being handled, else it shows as
    *  "waiting" and goes after the current one has settled and its answers have been presented, in the order sent. */
+  let trialPass = false; // the trial build only: this very call was admitted by the guard
   function sendChat(raw: string, mid?: string, at?: number) {
     const text = raw.trim();
     if (!text) return;
+    if (__TRIAL__ && !trialPass) {
+      // only the next prepared message enters the talk and the log (src-tauri/src/trial.rs); anything else is dropped there without its words
+      void invoke<boolean>("trial_send", { text, quiet: quiet || away }).then((ok) => { if (!ok) return; trialPass = true; try { sendChat(raw, mid, at); } finally { trialPass = false; } }).catch(() => {});
+      return;
+    }
     if (!duoOn) { void sendChatNow(text); return; }
     // ADR-0199: Peak alone in its bubble is as the regular version (one question, one answer; the bubble does not take a second message while Peak is
     // thinking): no queue. Paws's presence is read now, not trusted from earlier; if Paws turned out to be in the room, the message takes the queue as below.

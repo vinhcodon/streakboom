@@ -9,6 +9,8 @@ mod boxlife; // ADR-0203: when the closed box window may be destroyed (pure)
 mod press; // T3b1: where a press goes with the group chat (pure)
 mod duo_keys; // the duo's global shortcut (ADR-0159, ADR-0205)
 mod openai;
+#[cfg(any(streakboom_trial, test))]
+mod trial; // the guard of the Paws real-model trial: in its own build only
 mod picture;
 mod layout;
 mod updater;
@@ -1082,6 +1084,8 @@ fn provider_blocked(app: &AppHandle, command: &str) -> Result<(), AiError> {
     if !provider_is_blocked(duo::duo_fake(app.clone()), std::env::var("STREAKBOOM_TEST_NO_BRAIN").ok().as_deref(), &app.config().identifier) {
         // every request passes here: in the duospike build each one leaves a line, so that a run can show that none was made
         if duo::test_build(app) { duo::log(app, &format!("provider request: {command}")); }
+        #[cfg(streakboom_trial)]
+        if command != "brain_chat" { return Err(trial::refuse(command)); }
         return Ok(());
     }
     duo::log(app, &format!("provider blocked: {command}"));
@@ -1100,6 +1104,7 @@ fn run_generate(state: &AppState, key: &str, system: &str, turns: &[Turn]) -> Re
     let p = active(state);
     let model = current_model(state);
     match brain::generate_for(p, key, &model, system, turns) {
+        Err(e) if cfg!(streakboom_trial) => Err(e), // the trial build: one attempt, no other model
         // The model name may not exist for this key: ask the API what it offers.
         Err(e) if e.kind == Kind::Model => {
             let m = brain::models_for(p, key)?.into_iter().find(|n| *n != model).ok_or(e)?;
@@ -1350,6 +1355,13 @@ async fn brain_chat(
     situation: Option<String>,
 ) -> Result<ChatReply, AiError> {
     provider_blocked(&app, "brain_chat")?;
+    #[cfg(streakboom_trial)]
+    {
+        let state = app.state::<AppState>();
+        let extras = known.as_ref().is_some_and(|k| !k.is_empty()) || kept_days.as_ref().is_some_and(|k| !k.is_empty()) || event.is_some() || open_day.is_some()
+            || skills.unwrap_or(false) || remind.unwrap_or(false) || banter.unwrap_or(false);
+        trial::call(&trial::Ask { pet: pet.as_deref(), duo: duo.unwrap_or(false), provider: active(&state), model: &current_model(&state), lang: &lang, gentle, history: &history, situation: situation.as_deref().unwrap_or(""), extras })?;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         if pet.as_deref() == Some("paws") {
@@ -2168,6 +2180,8 @@ pub fn run() {
             brain::forget_retired_keys(); // Groq is retired (ADR-0150); its stored key goes with it
             let dir = app.path().app_data_dir()?;
             let _ = fs::create_dir_all(&dir);
+            #[cfg(streakboom_trial)]
+            trial::start(app.handle(), &dir)?;
             let path = dir.join("state.json");
             let prefs: Prefs = fs::read_to_string(&path)
                 .ok()
@@ -2273,6 +2287,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             duo::duo_scene_cancel,
             duo::duo_log,
+            #[cfg(streakboom_trial)]
+            trial::trial_send,
+            #[cfg(streakboom_trial)]
+            trial::trial_input,
+            #[cfg(streakboom_trial)]
+            trial::trial_line,
+            #[cfg(streakboom_trial)]
+            trial::trial_presented,
             duo::duo_enabled,
             duo::duo_command,
             duo::duo_bubble_to,

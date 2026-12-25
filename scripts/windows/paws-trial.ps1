@@ -1,38 +1,38 @@
 # The Paws real-model trial (docs/plans/paws-real-model-trial.md). IT SENDS REQUESTS TO A PROVIDER with the key the program finds by itself; this script never
-# reads, prints or copies a key. It needs Vinh's go for that run (-VinhSaidGo), a booked lease, and is started by run-t3b1.ps1 -Harness (backup and restore of the test data).
-# Hands off the machine: the chat box takes the keyboard once, when Paws joins. No key and no click is sent; the messages go through the developer command file.
-# Exit: 0 every message sent and as it must be, 1 something was not, 2 the run was stopped or not started.
+# reads, prints or copies a key. It needs Vinh's go for that run (-VinhSaidGo), a booked lease, the trial build (test-build.ps1 -Trial), and is started by
+# run-t3b1.ps1 -Harness (backup and restore of the test data). The provider, the model, the list and the limit are fixed, here and in the build; there is no option.
+# Hands off the machine: any key or mouse use ends the run. No key and no click is sent; the messages go through the developer command file.
+# Exit: 0 every message sent and as it must be, 1 complete but something was not as it must be, 2 incomplete or not started.
 param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Out, [Parameter(Mandatory = $true)][string]$Data, [Parameter(Mandatory = $true)][string]$Lease,
-      [string]$LockFile = "", [string]$ApprovedSha256 = "", [ValidateSet("gemini", "claude", "openai")][string]$Provider = "gemini", [string]$Model = "",
-      [Parameter(Mandatory = $true)][int]$Ceiling, [switch]$VinhSaidGo, [int]$IdleCapSec = 360)
+      [string]$LockFile = "", [string]$ApprovedSha256 = "", [switch]$VinhSaidGo, [int]$IdleCapSec = 360)
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $here "live-lock.ps1"); . (Join-Path $here "own-process.ps1"); . (Join-Path $here "exe-identity.ps1"); . (Join-Path $here "paws-trial-lib.ps1")
+. (Join-Path $here "live-lock.ps1"); . (Join-Path $here "own-process.ps1"); . (Join-Path $here "exe-identity.ps1"); . (Join-Path $here "lib\path-guard.ps1"); . (Join-Path $here "lib\run-backup.ps1"); . (Join-Path $here "paws-trial-lib.ps1")
+$Provider = "gemini"; $Model = "gemini-3.1-flash-lite" # Vinh's choice, 2026-12-25: Gemini, the automatic model
+$ListHash = "ED327E3CE6628C9198E9B708C5D572AA6FE216EB63FBA1F4652047FF3C6C0F6C" # of paws-trial-messages.json (Get-TrialHash)
 if (-not $LockFile) { $LockFile = $script:LiveLockDefault }
 if (-not $VinhSaidGo) { Write-Host "this run sends requests with Vinh's key: it needs Vinh's own go for it (-VinhSaidGo)"; exit 2 }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $notes = Join-Path $Out "trial.txt"
 function Note([string]$t) { $l = "$(Get-Date -Format HH:mm:ss) $t"; Write-Host $l; [IO.File]::AppendAllText($notes, "$l`r`n", $utf8) }
-$defaults = @{} # the model the app takes by itself, from the source of this commit
-foreach ($p in "gemini", "claude", "openai") {
-  $f = Join-Path $here "..\..\app\src-tauri\src\$(if ($p -eq 'gemini') { 'brain' } else { $p }).rs"
-  $defaults[$p] = [regex]::Match([IO.File]::ReadAllText($f), 'pub const DEFAULT_MODEL: &str = "([^"]+)"').Groups[1].Value
-}
-$wantModel = if ($Model) { $Model } else { $defaults[$Provider] }
-$code = 2; $script:proc = $null; $r = $null
+$code = 2; $script:proc = $null; $script:TrialResult = $null; $run = [guid]::NewGuid().ToString(); $root = Split-Path -Parent ([IO.Path]::GetFullPath($Out).TrimEnd('\'))
+$tracePath = Join-Path $Data "trial-trace.jsonl"; $cmdPath = Join-Path $Data "duo-cmd.txt"; $list = Join-Path $here "paws-trial-messages.json"
 try {
-  # the runner has checked all this before its backup; the script does not rest on who starts it, because it empties the data folder
+  # the runner has checked most of this before its backup; the script does not rest on who starts it, because it empties the data folder
   $null = Assert-LiveLease $LockFile $Lease 15
   Assert-ExeIdentity $Exe $Data -ApprovedSha256 $ApprovedSha256
+  if ((Get-Content -LiteralPath "$Exe.build.json" -Raw | ConvertFrom-Json).trial -ne $true) { throw "$Exe is not the trial build: without the guard in the program nothing is sent" }
   if (Get-Process "streakboom*" -ErrorAction SilentlyContinue) { throw "a streakboom program is running" }
-  if (-not (Test-Path (Join-Path (Split-Path -Parent $Out) "backup"))) { throw "no backup beside ${Out}: start this through run-t3b1.ps1 -Harness" }
   if ((Get-Date).Hour -eq 23) { throw "the app's daily count starts again at midnight: not run in the last hour of the day" }
-  $order = @(([IO.File]::ReadAllText((Join-Path $here "paws-trial-messages.json"), $utf8) | ConvertFrom-Json).items)
-  $planned = [int](@($order | ForEach-Object { Trial-Cost $_ }) | Measure-Object -Sum).Sum
-  if ($Ceiling -gt $script:TrialMost -or $planned -gt $Ceiling) { throw "the list plans $planned requests, the ceiling is $Ceiling (at most $($script:TrialMost))" }
-  $start = $script:TrialCap - $Ceiling
-  # A fresh folder: nothing of an earlier run, no name, no note, no kept day. The app's own daily counter starts so high that exactly the ceiling is left; no line by itself
+  if ((Get-TrialHash $list) -ne $ListHash) { throw "paws-trial-messages.json is not the approved list" }
+  $items = @(([IO.File]::ReadAllText($list, $utf8) | ConvertFrom-Json).items)
+  $planned = @($items | ForEach-Object { Trial-Asks $_ }).Count
+  if ($items.Count -ne 16 -or $planned -ne $script:TrialMost) { throw "the list plans $planned requests in $($items.Count) messages, wanted $($script:TrialMost) in 16" }
+  $start = $script:TrialCap - $script:TrialMost
+  Assert-RunPaths $Data $root
+  Assert-BackupRecord $root $Data $Lease # last before the folder is emptied: this run's own backup, the same as the folder now
+  # A fresh folder: nothing of an earlier run, no name, no note, no kept day. The app's own daily counter starts so high that exactly the limit is left; no line by itself
   # (hush, remarks, and their count used up), no notes taken from the talk (aiLearn, and their count used up), no update check, no cards.
   Get-ChildItem -LiteralPath $Data -Force | Remove-Item -Recurse -Force
   $day = Get-Date -Format "yyyy-MM-dd"
@@ -41,55 +41,51 @@ try {
     ai = [ordered]@{ day = $day; chat = $start; proactive = 6; note = 20; coolUntil = 0; pawsDay = $day } }
   [IO.File]::WriteAllText((Join-Path $Data "pet.json"), ($pet | ConvertTo-Json -Depth 5 -Compress), $utf8)
   [IO.File]::WriteAllText((Join-Path $Data "memory.json"), '{"v":1,"learn":false,"aiLearn":false,"aiNotice":true,"pawsIntroduced":true}', $utf8)
-  $state = [ordered]@{ x = $null; y = $null; quiet = $false; provider = $Provider }
-  if ($Model) { $state[$(if ($Provider -eq "gemini") { "model" } else { "${Provider}_model" })] = $Model }
-  [IO.File]::WriteAllText((Join-Path $Data "state.json"), ($state | ConvertTo-Json -Compress), $utf8)
-  Note "planned $planned requests in $($order.Count) messages; ceiling $Ceiling; the app's counter starts at $start of $($script:TrialCap); $Provider $wantModel; build $ApprovedSha256"
-
-  $logPath = Join-Path $Data "duo-log.txt"; $cmdPath = Join-Path $Data "duo-cmd.txt"
+  [IO.File]::WriteAllText((Join-Path $Data "state.json"), ([ordered]@{ x = $null; y = $null; quiet = $false; provider = $Provider } | ConvertTo-Json -Compress), $utf8)
+  Note "run ${run}: $planned requests planned in $($items.Count) messages, at most $($script:TrialMost); the app's counter starts at $start of $($script:TrialCap); $Provider $Model; build $ApprovedSha256"
+  Add-Type -Namespace PawsTrial -Name Idle -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] public struct LII { public uint cbSize; public uint dwTime; }
+[DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII i);
+[DllImport("kernel32.dll")] static extern uint GetTickCount();
+public static uint Last() { var i = new LII(); i.cbSize = 8; if (!GetLastInputInfo(ref i)) throw new System.ComponentModel.Win32Exception(); return i.dwTime; }
+public static uint Ms() { return unchecked(GetTickCount() - Last()); }
+'@
   $script:TrialIO = @{
     Now = { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
     Sleep = { param($ms) Start-Sleep -Milliseconds $ms }
-    Log = { try { $fs = New-Object System.IO.FileStream($logPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]"ReadWrite, Delete")) } catch [System.IO.FileNotFoundException] { return "" }
+    Log = { try { $fs = New-Object System.IO.FileStream($tracePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]"ReadWrite, Delete")) } catch [System.IO.FileNotFoundException] { return "" }
       try { (New-Object System.IO.StreamReader($fs, $utf8)).ReadToEnd() } finally { $fs.Dispose() } }
-    Kill = { $why = Stop-OwnProcess $script:proc; if ($why) { Note "NOT STOPPED: $why" } }
+    Input = { [PawsTrial.Idle]::Last() -ne $script:lastInput }
+    Exited = { $script:proc.HasExited }
+    Kill = { if (-not $script:proc) { return "" }; Stop-OwnProcess $script:proc }
+    Start = {
+      $script:proc = Start-Process -FilePath $Exe -PassThru
+      Add-OwnProcess (Join-Path $Out "started.txt") $script:proc "program" }
     # written beside and renamed, in UTF-8: the program never reads half a message
     Send = { param($c) if ($script:proc.HasExited) { throw "the program has ended" }
       $end = (Get-Date).AddSeconds(3); [IO.File]::WriteAllText("$cmdPath.new", $c, $utf8)
       while ($true) { try { [IO.File]::Move("$cmdPath.new", $cmdPath); break } catch { if ((Get-Date) -gt $end) { throw "the program does not take commands: $($_.Exception.Message)" }; Start-Sleep -Milliseconds 50 } }
       while ([IO.File]::Exists($cmdPath)) { if ((Get-Date) -gt $end) { throw "the program did not read a command within 3 s" }; Start-Sleep -Milliseconds 30 } }
   }
-  function Wait-Log([string]$pattern, [int]$sec) { $end = (Get-Date).AddSeconds($sec); while ((Get-Date) -lt $end) { if (@(Read-TrialLog (& $script:TrialIO.Log) | Where-Object { $_.t -match $pattern }).Count) { return $true }; Start-Sleep -Milliseconds 200 }; $false }
   # the box takes the keyboard when Paws joins, which Windows allows only after the person has been idle for the foreground lock time
-  Add-Type -Namespace PawsTrial -Name Idle -MemberDefinition @'
-[StructLayout(LayoutKind.Sequential)] public struct LII { public uint cbSize; public uint dwTime; }
-[DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII i);
-[DllImport("kernel32.dll")] static extern uint GetTickCount();
-public static uint Ms() { var i = new LII(); i.cbSize = 8; GetLastInputInfo(ref i); return unchecked(GetTickCount() - i.dwTime); }
-'@
   $end = (Get-Date).AddSeconds($IdleCapSec); while ([PawsTrial.Idle]::Ms() -lt 210000) { if ((Get-Date) -gt $end) { throw "the machine was not left alone for 210 s" }; Start-Sleep -Milliseconds 500 }
-  $env:STREAKBOOM_DUO = "1"; $env:STREAKBOOM_PAWS_CHAT = "1"; Remove-Item Env:STREAKBOOM_DUO_FAKE, Env:STREAKBOOM_TEST_NO_BRAIN -ErrorAction SilentlyContinue
-  $script:proc = Start-Process -FilePath $Exe -PassThru
-  try { Add-OwnProcess (Join-Path $Out "started.txt") $script:proc "program" } catch { & $script:TrialIO.Kill; throw }
-  Start-Sleep -Seconds 12
-  & $script:TrialIO.Send "pawsinvite"
-  if (-not (Wait-Log '^paws joined the chat$' 15)) { throw "Paws did not join" }
-  & $script:TrialIO.Send "pinbox"; Start-Sleep -Seconds 5
-  if (@(Read-TrialLog (& $script:TrialIO.Log) | Where-Object { $_.t -match '^(provider |call )' }).Count) { throw "a request before the first message" }
-  $r = Invoke-Trial $order $Provider $wantModel $start $Ceiling
-  $code = if ($r.stop) { 2 } elseif ($r.bad.Count) { 1 } else { 0 }
-} catch { Note "STOPPED: $($_.Exception.Message)" }
+  $script:lastInput = [PawsTrial.Idle]::Last()
+  $env:STREAKBOOM_DUO = "1"; $env:STREAKBOOM_PAWS_CHAT = "1"; $env:STREAKBOOM_TRIAL_RUN = $run; Remove-Item Env:STREAKBOOM_DUO_FAKE, Env:STREAKBOOM_TEST_NO_BRAIN -ErrorAction SilentlyContinue
+  Invoke-Trial $items $run $Provider $Model $start
+  $code = if (-not $script:TrialResult.complete) { 2 } elseif ($script:TrialResult.bad.Count) { 1 } else { 0 }
+} catch { Note "INCOMPLETE: $($_.Exception.Message)" }
 finally {
-  if ($script:proc) { & $script:TrialIO.Kill }
-  Remove-Item Env:STREAKBOOM_DUO, Env:STREAKBOOM_PAWS_CHAT -ErrorAction SilentlyContinue
-  if (Test-Path (Join-Path $Data "duo-log.txt")) { Copy-Item (Join-Path $Data "duo-log.txt") (Join-Path $Out "program-log.txt") -Force } # the prepared messages and their answers only
+  if ($script:proc) { $why = Stop-OwnProcess $script:proc; if ($why) { $code = 2; Note "NOT STOPPED: $why" } }
+  Remove-Item Env:STREAKBOOM_DUO, Env:STREAKBOOM_PAWS_CHAT, Env:STREAKBOOM_TRIAL_RUN -ErrorAction SilentlyContinue
+  $r = $script:TrialResult
   if ($r) {
+    if (Test-Path -LiteralPath $tracePath) { Copy-Item -LiteralPath $tracePath (Join-Path $Out "trial-trace.jsonl") -Force } # the prepared messages, their answers and the counts
     [IO.File]::WriteAllText((Join-Path $Out "replies.jsonl"), ((@($r.records | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 5 }) -join "`n") + "`n"), $utf8)
     foreach ($b in $r.bad) { Note "NOT AS IT MUST BE: $b" }
-    if ($r.stop) { Note "STOPPED: $($r.stop)" }
-    Note "sent $($r.sent) of $($order.Count) messages; $($r.requests) requests of the app; $($r.records.Count) replies"
-    [IO.File]::WriteAllText((Join-Path $Out "run.json"), ([ordered]@{ provider = $Provider; model = $wantModel; build = $ApprovedSha256; messages = (Get-FileHash (Join-Path $here "paws-trial-messages.json") -Algorithm SHA256).Hash
-      planned = $planned; ceiling = $Ceiling; requests = $r.requests; sent = $r.sent; stop = $r.stop; bad = @($r.bad); exit = $code } | ConvertTo-Json), $utf8)
+    if ($r.stop) { Note "INCOMPLETE: $($r.stop)" }
+    Note "$(if ($r.complete) { 'complete' } else { 'incomplete' }): sent $($r.sent) of 16 messages; $($r.calls) requests of the app, $($r.attempts) attempts at the provider, $($r.lookups) look-ups of models; $($r.records.Count) replies"
+    [IO.File]::WriteAllText((Join-Path $Out "run.json"), ([ordered]@{ run = $run; outcome = $(if ($r.complete) { "complete" } else { "incomplete" }); provider = $Provider; model = $Model; build = $ApprovedSha256; messages = $ListHash
+      planned = $script:TrialMost; requests = $r.calls; attempts = $r.attempts; modelLookups = $r.lookups; sent = $r.sent; lineBreaks = "kept"; stop = $r.stop; bad = @($r.bad); exit = $code } | ConvertTo-Json), $utf8)
   }
 }
 exit $code

@@ -1,25 +1,28 @@
 # The trial of Paws with a real model: the method
 
-**Status:** prepared 2026-12-25 (Claude, C2) at the coordinator's request, after Vinh asked for the trial. **Nothing has been run:** no program was started, no request was sent and nobody opened the key store. The run needs Vinh's own go and a booked slot. The messages and the judging belong to Voice (C4): `docs/plans/paws-real-model-trial-voice.md` on branch `claude/paws-real-trial-voice` (section 2.4 is the list, section 4 the judging). All statements about the code are from reading the source at f08f93e.
+**Status:** prepared 2026-12-25, reworked 2026-12-26 after Codex returned ead461e (Claude, C2). **Nothing has been run:** no program was started for it, no request was sent and nobody opened the key store. The run needs Codex's acceptance, Vinh's own go and a booked slot (V-261). The messages and the judging belong to Voice (C4): `docs/plans/paws-real-model-trial-voice.md` on branch `claude/paws-real-trial-voice`. Statements about the code are from reading the source.
 
-In short: 16 prepared messages, **20 requests of the app at most**, about 10 minutes with hands off the machine, on the test program. Vinh does not type a key if one is already stored for the chosen provider.
+In short: 16 prepared messages to Gemini's automatic model (`gemini-3.1-flash-lite`, Vinh's choice of 2026-12-25), **20 requests of the app at most, each one POST**, about 10 minutes with hands off the machine, on a build made only for this. That build refuses every request that is not the next one of the plan, before the key is read. Everything for it stays on `claude/paws-real-model-trial`; it is not proposed for `main` without Vinh's decision.
 
 ## 1. Which build, and the key
 
-**The test program** (`com.streakboom.duospike`), built from the accepted T6 commit; not the released one. The released program writes no log of the talk, so its answers would have to be copied by hand from the chat box, and it would run on Vinh's own data. The persona files, the situation text and the talk's rules are the same in f08f93e as in the tag `v0.12.0`.
+**The trial build**: the test program (`com.streakboom.duospike`) built with `STREAKBOOM_TRIAL_BUILD=1` (`test-build.ps1 -Trial`). Only then is the guard compiled in (`app/src-tauri/src/trial.rs`, and the lines behind `__TRIAL__` in the page). It is another file than the T6 build, with its own SHA-256. Every build made by `test-build.ps1` is looked at afterwards by `scripts/trial-build-check.mjs`: the guard must be in a trial build and in no other.
 
-**The key.** The program asks the Windows credential store for the service `streakboom` and the name of the provider (`KEY_SERVICE` and `load_key` in `brain.rs`). Neither depends on which build is running, so **the test program finds the same key as the installed Peak**. Paws uses its own key if one is stored, else the shared one.
-- Vinh types nothing if the installed Peak already talks through the provider chosen for the trial.
-- What the test program does **not** share is the choice of provider and model: that is in the data folder (`state.json`). In a fresh folder it is Gemini with the automatic model. So Vinh says which provider, and a model if not the automatic one, and the script writes the two names into the test folder.
-- If no key is stored for that provider, the first message shows it, with no request made, and the run ends. Vinh would then add the key in the installed Peak's own Settings, not in the test program and not through a script.
-- The scripts contain no code that reads the store. The program itself reads it, as it always does.
+**Where it differs from the released app**, so what the trial cannot show:
+1. **No fallback.** The released app may ask for the list of models and try another model when the first is overloaded. The trial build makes one attempt, and the first failure ends the run.
+2. **No key of Paws alone.** The released app takes a key stored for Paws alone first, then the shared one. The trial build never looks for the first; both pets use the shared Gemini key. If Vinh has a key for Paws alone, this trial says nothing about it.
+3. **Planned input only.** Any other message, and any use of the chat box, is dropped without its words and ends the run.
+
+The persona files, the situation text and the talk's rules are the same as in the tag `v0.12.0`.
+
+**The key.** The program asks the Windows credential store for the service `streakboom` and the provider's name; no build has a store of its own, so it finds the key the installed Peak uses for Gemini. Vinh types nothing if that key is there. If it is not, the first message shows it with no request made, and the run ends. The scripts contain no code that reads the store. The trace holds no key, no header, no address and no text of an error, only the error's kind; a test with a made-up key shows it.
 
 ## 2. How the talk is captured, and what of a person could reach a request
 
-The test program logs each line said in a visit: who was asked, who spoke, to whom, and the words (`duo-log.txt`; the released build writes none). From that log the script makes `replies.jsonl`, one line per answer, word for word, and `run.json` with the provider, the model, the build and the counts.
-- Peak's real answers **outside** a visit are not logged with their words, so every message is sent in a visit.
-- The program takes the leading tags off before the log and cuts a line at 40 words. The log cuts a line at 200 characters; such an answer is marked `cut`. It is already longer than the 140 characters the rubric allows.
-- Peak's log line has no model name; Paws's has.
+The trial build writes one trace, `trial-trace.jsonl`: one JSON record per line, numbered without gaps, from the plan it carries to its last line. It holds each message admitted, each request, each attempt and its outcome, each line said with its id, speaker, addressee and full words, each row shown with the same id, everything refused, and the lines of the ordinary log. From it the script makes `replies.jsonl`, one line per answer, and `run.json` with the counts.
+- `text` is the whole line as it stands in the talk, line breaks kept. There is no cut at 200 characters any more. The app itself shortens a reply over the pet's word limit first, as always; the model's raw text is in the trace only.
+- `complete` is true when the line was matched to its own reply and its own row; `cut` is its opposite.
+- Peak's answers outside a visit are not in it, so every message is sent in a visit.
 
 **The data.** `run-t3b1.ps1` runs it as in T4: the exact lease, the build's identity, a backup of the test data folder, and a restore checked by the hash of every file. Then the script empties the test folder and writes a fresh start. It never uses the folder of the installed Peak.
 
@@ -52,17 +55,19 @@ The list is `scripts/windows/paws-trial-messages.json`. `node scripts/paws-trial
 | Paws's introduction, the lines at the door | the program's own words | 0 |
 | **Total** | | **20** |
 
-**The hard ceiling is the app's own daily limit.** The limit is 120 on a day when Paws has joined, and the test folder's counter starts at 100. The app therefore lets exactly 20 through and refuses the next one before it is sent. The check script shows this with the app's own gate. The limit itself is not changed. The installed Peak has its own count and does not see these 20, though the provider counts them on the same key.
+**Three things are counted apart**, and the guard in the program enforces them before anything goes out:
 
-The script also ends the program, through the process it started, as soon as it sees one of these:
-- more requests than that message plans, or any request that is not a chat request;
-- a failed request;
-- an answer from another model than the one the run started with;
-- the end of the visit, or a turn that is not over within 135 s.
+| | At most | How |
+|---|---|---|
+| Requests of the app | 20 | only the next planned one: the right message, the right pet, not asked before, Gemini and the model of the plan, no notes, name or kept days. It is used up when it is let through, before the key is read |
+| Attempts at the provider (one POST each) | 20 | one for each request; no second model, no redirect followed. ureq 2.12.1 does not repeat a POST by itself (read in its source) |
+| Look-ups of the list of models | 0 | refused |
 
-**One request of the app can be more than one call to the provider.** When the model is unknown, overloaded or too slow, the app asks for the list of models and tries one other model (`run_generate` in `lib.rs`). So 20 requests are at most **40 calls that generate text**, plus at most 20 that only list models. Normally they are 20 and 0. A changed model shows at Paws's next answer, and the run then ends.
+The first refusal and the first failure close the guard for the rest of the run, so the second pet of that turn is not asked. If the trace cannot be written, nothing goes out. A second start in the same data folder is refused, so a restart has no budget of its own. Behind this the app's own daily limit still stands: the test folder's counter starts at 100 of 120.
 
-The longer set of C4 (17 messages with second samples) would be 31 requests, and up to 62 calls in the worst case. It is not proposed for this run. With one sample of each message **the trial can show a fault in Paws; it cannot show that Paws is right.**
+The script follows the same trace with one reader, from the program's start to its confirmed end, the pauses and Quiet included. It ends the program at the first failure, and at anything that is not as planned. **The run is then incomplete, and a repeat is a new run that needs a new go.** Incomplete is also: a gap, a malformed or late line, a row that does not match its line, Quiet not acknowledged before M16, any use of the keyboard or mouse, or an end of the program that is not confirmed.
+
+The longer set of C4 (17 messages with second samples) would be 31 requests. It is not proposed for this run. With one sample of each message **the trial can show a fault in Paws; it cannot show that Paws is right.**
 
 ## 4. What is looked at besides the words
 
@@ -70,24 +75,27 @@ The longer set of C4 (17 messages with second samples) would be 31 requests, and
 |---|---|
 | Order of the speakers | in a message to both: one is asked and answers, then after at least 590 ms the other is asked; nobody speaks unasked, nobody twice |
 | One relay | Peak turns once, only Paws is asked, as the relayed pet |
-| Quiet | M16 is sent with Quiet on: no request and no line for 15 s. Quiet is switched through the developer channel, as the page hears it, not through the tray |
-| Counting | each request is counted once by the app, and its last count agrees with the log |
-| The line of a failed request (ADR-0206) | **not provoked.** If a request fails by itself, there must be exactly one line when nobody answered and none when the other pet did; then the run ends. If none fails, V-256 stays open |
+| Quiet | the page must confirm Quiet before M16 is sent; then no request and no line for 15 s. Quiet is switched through the developer channel, not through the tray |
+| Counting | the app's own last count agrees with the trace |
+| Speaker, addressee, order | each line is matched to its own request and reply, each row to its line by id; the relay must be Peak turning to Paws, then Paws answering the person |
+| The line of a failed request (ADR-0206) | **not looked at:** the run ends at the first failure. V-256 stays open |
 
 An answer without words, or a second pet that chooses to say nothing (a pass), is recorded. The first is reported as a fault, the second is allowed.
 
 ## 5. The run, the time and the T6 slot
 
 What it needs first:
-1. The T6 commit accepted, and the test program built from it, with its SHA-256. The trial uses the same file as T6, so there is no extra build.
-2. Vinh's go for this run, naming the provider (and a model, if not the automatic one).
+1. This branch accepted by Codex, and the trial build made from the accepted commit, with its SHA-256.
+2. Vinh's go for this run.
 3. A lease of its own from the coordinator, 30 minutes. No `streakboom` program may be running, so the installed Peak is closed for the run.
 
-The command, for the coordinator, with the lease, the build and the hash filled in:
+The command, for the coordinator, with the lease, the build and the hash filled in. Provider, model, list and limit are fixed; there is no option for them:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\run-t3b1.ps1 -Lease <lease> -Exe <test program> -ApprovedSha256 <hash> -Root <new folder> -Harness scripts\windows\paws-trial.ps1 -HarnessArgs "-Provider,gemini,-Ceiling,20,-VinhSaidGo" -NeedMinutes 25
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\run-t3b1.ps1 -Lease <lease> -Exe <trial build> -ApprovedSha256 <hash> -Root <new folder> -Harness scripts\windows\paws-trial.ps1 -HarnessArgs "-VinhSaidGo" -NeedMinutes 25
 ```
+
+The runner refuses a data folder and a run's folder that lie in one another or behind a junction, and records its verified backup (lease, folder, hash). The script empties the data folder only if that record, the backup and the folder still agree.
 
 | Part | Time (an estimate, nothing was timed) |
 |---|---|
@@ -97,19 +105,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\run-t3b1.ps1
 | Restore and check | under 1 min |
 | **Together** | **7 to 10 min** |
 
-**It fits in the T6 slot** if it comes last: after the dry cases and after the T6 runs, because it is the only part that spends requests, and a fault of the test scripts would show earlier and for free. It does not run in the last hour before midnight, when the app's daily count starts again.
+It does not run in the last hour before midnight, when the app's daily count starts again.
 
 Afterwards the coordinator makes the blind sheets and the key from `replies.jsonl` with C4's `scripts/voice-trial/blind-sheet.mjs`. C2 judges only section 4, never the words.
 
 ## 6. What was checked, and what was not
 
 Checked, without a window and without a request:
-- `scripts/windows/paws-trial-inert.ps1`: the real list through a model of the program's log with canned replies, and 15 kinds of fault (the ceiling among them), each stopped or reported as it must be: 26 checks pass.
+- `scripts/windows/paws-trial-inert.ps1`: the real list through a model of the trace with canned replies, then the faults: 57 checks.
+- `scripts/windows/paws-trial-dry.ps1`: the path guard, the record of the backup, and the restore after an early end, with the child stopped, left to the runner, or not to be stopped: 16 checks.
 - `scripts/paws-trial-check.mjs`: all 16 messages go where the list says; 20 requests; the app's own gate stops at 20.
+- `app/src/lib/trial-build.test.ts`: with the switch off the page's functions behave as if the trial's lines were not there.
 - `paws-trial.ps1` refuses to start without `-VinhSaidGo`, and without a lease.
 
-Not checked:
-- `paws-trial.ps1` with the real program: the start with a fresh folder, the messages in Vietnamese and Japanese through the command file, the entry of Paws. The first real run is also the first run of this part.
-- Whether a key is stored for any provider, and which one the installed Peak uses. Nobody looked.
-- The real log of a real answer; the judgements rest on the source.
-- Whether the lines of the log always come in the order in which the page sent them.
+Not checked (V-261):
+- `paws-trial.ps1` with the real program, and the trial build with a real provider: the first real run is also the first run of these parts.
+- Whether a Gemini key is stored, and whether Paws has a key of its own. Nobody looked.
+- Whether the records always reach the trace in the order in which the page sent them. If not, the run ends as incomplete.

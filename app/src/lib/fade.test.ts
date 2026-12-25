@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
+(globalThis as Record<string, unknown>).__TRIAL__ = false; // the page as every build but the trial's has it (vite.config.js)
 import { HOLD_ACTS_ON_FADE, HoldReporter, answerFadeDone, held, type Pending } from "./fade.ts";
 import { SendQueue } from "./send-queue.ts";
 import { soloIsStable, SoloGate, fakeSoloReply } from "./delivery.ts";

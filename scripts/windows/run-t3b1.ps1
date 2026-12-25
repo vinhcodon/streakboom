@@ -9,6 +9,8 @@ $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here "live-lock.ps1")
 . (Join-Path $here "own-process.ps1")
+. (Join-Path $here "lib\path-guard.ps1")
+. (Join-Path $here "lib\run-backup.ps1")
 if (-not $LockFile) { $LockFile = $script:LiveLockDefault }
 if (-not $Harness) { $Harness = Join-Path $here "duo-t3b1.ps1" }
 if ($Dry -and ($Data -eq "$env:APPDATA\com.streakboom.duospike")) { throw "a dry run needs a scratch -Data folder" }
@@ -16,6 +18,7 @@ $null = Assert-LiveLease $LockFile $Lease $NeedMinutes # before the process chec
 if (-not $Dry -and (Get-Process $ProcessFilter -ErrorAction SilentlyContinue)) { throw "a streakboom program is running: not run (the lock is kept)" }
 if (-not $Dry -and -not (Test-Path $Exe)) { throw "no build at $Exe (the lock is kept)" }
 if (-not $Dry) { . (Join-Path $here "exe-identity.ps1"); Assert-ExeIdentity $Exe $Data -ApprovedSha256 $ApprovedSha256 } # the record and the approved SHA-256, before any backup or start (the lock is kept)
+Assert-RunPaths $Data $Root # never inside one another, never redirected: before any write (the lock is kept)
 if (-not (Test-Path $Data)) { New-Item -ItemType Directory -Force $Data | Out-Null } # absent or empty is a valid start (the program writes its files on a first start); the restore puts it back empty
 if (Test-Path (Join-Path $Root "runner.txt")) { throw "$Root already holds a run: a run never writes over an earlier one (the lock is kept)" }
 New-Item -ItemType Directory -Force $Root | Out-Null
@@ -27,6 +30,7 @@ $before = @(Manifest $Data)
 Copy-Item $Data $bak -Recurse
 if (-not (Test-Path $bak)) { New-Item -ItemType Directory -Force $bak | Out-Null }
 if (@(Manifest $bak).Count -ne $before.Count -or (Compare-Object @(Manifest $bak) @($before))) { Remove-Item $bak -Recurse -Force; throw "the backup does not match the data folder: not run (the lock is kept)" }
+try { Write-BackupRecord $Root $Data $Lease } catch { Remove-Item $bak -Recurse -Force; throw "$($_.Exception.Message): not run (the lock is kept)" } # which backup this is, for a harness that empties the folder
 $out = Join-Path $Root "t3b1"
 $extra = @($HarnessArgs -split "," | Where-Object { $_ })
 $caseArg = @(); if ($Cases.Count -gt 0) { $caseArg = @("-Cases", (($Cases | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join ",")) } # a list or one comma string, passed on as one string

@@ -1,74 +1,127 @@
 # Inert test of the Paws real-model trial (paws-trial-lib.ps1): canned replies on a clock of its own. No program, no window, no key, no request, no app data, no lock.
-# It runs the real message list through a small model of the program's log, then faults of the model, each of which must stop the run or be reported. It proves the
-# counting, the stops and the judgements, not the real program. Exit 0 all pass, 1 a failure.
+# It runs the real message list through a small model of the trial build's trace, then faults, each of which must end the run as incomplete or be reported. It proves
+# the reading, the counting, the stops and the judgements, not the real program; the guard in the program has its own tests (app/src-tauri/src/trial.rs). Exit 0 all pass, 1 a failure.
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here "paws-trial-lib.ps1")
-$order = @(([IO.File]::ReadAllText((Join-Path $here "paws-trial-messages.json"), [Text.Encoding]::UTF8) | ConvertFrom-Json).items)
+$file = Join-Path $here "paws-trial-messages.json"
+$order = @(([IO.File]::ReadAllText($file, [Text.Encoding]::UTF8) | ConvertFrom-Json).items)
 $fails = 0; $n = 0
 function T([bool]$ok, [string]$what) { $script:n++; if (-not $ok) { $script:fails++; Write-Host "FAIL  $what" } else { Write-Host "PASS  $what" } }
-function Log([int]$after, [string]$t) { $M.now += $after; [void]$M.log.Append("$($M.now) $(if ($t.Length -gt 200) { $t.Substring(0, 200) } else { $t })`r`n") }
-function Ask([string]$pet, [string]$role, [string]$to, [string]$words) {
+# a line of the trace; $M.edit may change or drop it
+function W([int]$after, [string]$k, $v) {
+  $M.now += $after; $M.seq++; $o = [ordered]@{ seq = $M.seq; ms = $M.now; k = $k }; foreach ($x in $v.Keys) { $o[$x] = $v[$x] }
+  $s = ($o | ConvertTo-Json -Compress -Depth 8) + "`n"
+  if ($M.edit) { $s = & $M.edit $k $o $s }
+  [void]$M.log.Append($s)
+}
+function L([int]$after, [string]$t) { W $after "log" @{ t = $t } }
+function Hit([string]$fault, [int]$at = 4) { $M.fault -eq $fault -and $M.sent -eq $at }
+function Say([string]$pet, [string]$act, $to, [string]$text) {
+  $M.line++; $id = $M.line; W 5 "line" @{ line = $id; pet = $pet; act = $act; to = @($to); text = $text }
+  if ($act -eq "say" -and -not (Hit "unshown")) {
+    $p = $pet; $w = @($to); if (Hit "rowspeaker") { $p = "peak" }; if (Hit "rowto") { $w = @("peak") }; if (Hit "rowid") { $id = 999 }
+    W 500 "presented" @{ line = $id; pet = $p; to = $w }
+    if (Hit "rowtwice") { W 5 "presented" @{ line = $id; pet = $p; to = $w } }
+  }
+}
+function Ask([string]$pet, [string]$role, $to, [string]$words) {
   if ($M.fault -ne "uncounted") { $M.chat++ }
-  Log 20 "usage chat=$($M.chat) day=2026-12-25 cool=off"; Log 5 "call $pet $role"; Log 5 "provider request: brain_chat"; $M.asked++
-  $f = $M.fault -and $M.sent -eq 4
-  if ($f -and $M.fault -eq "note") { Log 5 "provider request: brain_remember"; $M.asked++ }
-  if ($f -and $M.fault -eq "twice") { Log 5 "provider request: brain_chat"; Log 5 "provider request: brain_chat"; $M.asked += 2 }
-  if ($f -and $M.fault -eq "hang") { return $false }
-  if (($f -and $M.fault -in @("fail", "failsilent")) -or ($M.fault -eq "failsecond" -and $M.sent -eq 5 -and $role -eq "second")) {
-    if ($pet -eq "paws") { Log 900 "brain paws provider=gemini model=m1 ok=false err=Network ms=900" } else { Log 900 "brain peak provider=gemini ok=false ms=900" }
-    Log 5 "brain_failed $pet network"; Log 5 "line $pet gesture to=person "
-    if ($M.fault -eq "fail") { Log 5 "error line peak network"; Log 5 "line peak say to=person I can't reach the internet right now."; Log 500 "presented peak row with idle (mood neutral)" }
-    return $false }
-  if ($pet -eq "paws") { Log 1500 "brain paws provider=gemini model=$(if ($f -and $M.fault -eq 'model') { 'm2' } else { 'm1' }) ok=true err= ms=1500" } else { Log 1500 "brain peak provider=gemini ok=true ms=1500" }
-  if ($M.fault -eq "pass" -and $role -eq "second") { Log 5 "line $pet pass to=person "; return $true }
-  if ($f -and $M.fault -eq "empty") { Log 5 "line $pet gesture to=person "; return $true }
-  Log 5 "line $pet say to=$to $words"
-  if ($M.fault -ne "unshown" -or -not $f) { Log 500 "presented $pet row" }
+  $M.calls++; $id = $order[$M.sent - 1].id
+  L 20 "usage chat=$($M.chat) day=2026-12-25 cool=off"; L 5 "call $pet $role"; L 5 "provider request: brain_chat"
+  if (Hit "note") { L 5 "provider request: brain_remember"; W 1 "refused" @{ what = "request"; why = "brain_remember is not in the plan" }; return $false }
+  W 5 "call" @{ n = $M.calls; id = $id; pet = $pet }
+  if (Hit "nokeylater") { L 5 "brain_failed $pet invalid_key"; return $false }
+  W 5 "attempt" @{ n = $M.calls }
+  if (Hit "twice") { W 5 "attempt" @{ n = $M.calls + 1 } }
+  if (Hit "hang") { return $false }
+  if ((Hit "fail" 5) -and $role -eq "first") { W 900 "result" @{ n = $M.calls; ok = $false; kind = "Server" }; $M.failedAt = $M.now; return $false }
+  $raw = "[curious] $words"; if (Hit "otherwords") { $raw = "something else" }
+  W 1500 "result" @{ n = $M.calls; ok = $true; text = $raw }
+  if ($pet -eq "paws") { L 1 "brain paws provider=gemini model=$(if (Hit 'model') { 'm2' } else { 'm1' }) ok=true err= ms=1500" } else { L 1 "brain peak provider=gemini ok=true ms=1500" }
+  if ($M.fault -eq "pass" -and $role -eq "second") { Say $pet "pass" "person" ""; return $true }
+  if (Hit "empty") { Say $pet "gesture" "person" ""; return $true }
+  if (Hit "wrongto") { $to = @("peak") }
+  if (Hit "wrongspeaker") { $pet = "peak" }
+  Say $pet "say" $to $words
   $true
 }
+$long = ("b" * 260) + [char]::ConvertFromUtf32(0x1F431)
 $io = @{
-  Now = { $M.now }; Sleep = { param($ms) $M.now += $ms }; Log = { $M.log.ToString() }; Kill = { $M.killed = $true }
+  Now = { $M.now }; Exited = { $M.fault -eq "ended" -and $M.sent -ge 4 }
+  Sleep = { param($ms) $M.now += $ms; if ($M.after -and $M.now -ge $M.after.at) { $a = $M.after; $M.after = $null; & $a.do } }
+  Log = { $M.log.ToString() }; Input = { ($M.fault -eq "input" -and $M.sent -ge 4) }
+  Kill = { $M.killed++; if ($M.fault -eq "notstopped") { "process 1 did not end within 10000 ms" } else { "" } }
+  Start = { if ($M.fault -eq "nostart") { return }
+    $items = @($order); if ($M.fault -eq "otherplan") { $items = @($order | Select-Object -Skip 1) }
+    W 300 "start" @{ guard = "streakboom-trial-guard"; run = $(if ($M.fault -eq "otherrun") { "x" } else { "run-1" }); provider = "gemini"; model = "m1"; most = 20; plan = @{ v = 1; items = $items } }
+    if ($M.fault -eq "earlycall") { L 5 "provider request: brain_models" } }
   Send = { param($c)
     if ($M.killed) { throw "sent after the end" }
-    if ($c -eq "quiet:on") { $M.quiet = $true; Log 10 "quiet: the talk is cancelled"; return }
-    $text = $c.Substring(5); $M.sent++; $i = $order[$M.sent - 1]; [void]$M.texts.Add($text)
-    Log 200 "dispatch: $text"
-    if ($M.quiet) { if ($M.fault -eq "loud") { [void](Ask "peak" "first" "person" "hi") } else { Log 5 "line peak gesture to=person "; Log 5 "line paws gesture to=person " }; return }
-    if ($M.fault -eq "left" -and $M.sent -eq 4) { Log 5 "visit ended: the talk of the visit is dropped"; return }
-    if ($M.fault -eq "nokey") { Log 5 "line paws say to=person (authored, no brain) hm"; return }
-    if ($i.relay) { Log 5 "line peak turn to=paws "; Log 800 "peak x"; [void](Ask "paws" "relayed" "person" "one`r`ntwo"); return }
-    $to = @($i.to)
-    if ($to.Count -eq 2) { [void](Ask "peak" "first" "person+paws" "a $($i.id)"); if ($M.fault -ne "nobeat") { $M.now += 700 } else { $M.now -= 500 }; [void](Ask "paws" "second" $(if ($i.id -eq "M05") { "peak" } else { "person" }) ("b" * $(if ($i.id -eq "M12") { 260 } else { 5 }))) }
-    else { [void](Ask $to[0] "first" "person" "c $($i.id)") } }
+    [void]$M.commands.Add($c)
+    if ($c -eq "pawsinvite") { if ($M.fault -ne "nojoin") { L 900 "paws joined the chat" }; return }
+    if ($c -eq "pinbox") { return }
+    if ($c -eq "quiet:on") { $M.quiet = $true; if ($M.fault -eq "quietlate") { $M.after = @{ at = $M.now + 8000; do = { L 0 "quiet: the talk is cancelled" } } } elseif ($M.fault -ne "noquiet") { L 10 "quiet: the talk is cancelled" }; return }
+    $text = $c.Substring(5); $M.sent++; $i = $order[$M.sent - 1]
+    if (Hit "refused") { W 5 "refused" @{ what = "message"; why = "a message that is not M04" }; return }
+    if (Hit "untaken") { return }
+    W 5 "send" @{ id = $i.id; quiet = ($M.quiet -and $M.fault -ne "quietoff") }
+    if ($M.quiet) { if ($M.fault -eq "loud") { [void](Ask "peak" "first" "person" "hi") } elseif ($M.fault -eq "loudline") { Say "peak" "say" "person" "hi" } else { Say "peak" "gesture" "person" ""; Say "paws" "gesture" "person" "" }; return }
+    if (Hit "left") { L 5 "visit ended: the talk of the visit is dropped"; return }
+    if (Hit "nokey" 1) { L 5 "line paws say to=person (authored, no brain) hm"; return }
+    if ($i.relay) {
+      $turnTo = if ($M.fault -eq "relayto") { "peak" } else { "paws" }; $by = if ($M.fault -eq "relayby") { "paws" } else { "peak" }
+      if ($M.fault -notin @("relaylate", "norelay")) { Say $by "turn" $turnTo "" }; $M.now += 800
+      $ok = Ask "paws" "relayed" "person" "one`ntwo"; if ($M.fault -eq "relaylate") { Say "peak" "turn" "paws" "" }
+    } else {
+      $to = @($i.to)
+      if ($to.Count -eq 2) {
+        if (-not (Ask "peak" "first" @("person", "paws") "a $($i.id)")) { return }
+        if ($M.fault -ne "nobeat") { $M.now += 700 }
+        [void](Ask "paws" "second" $(if ($i.id -eq "M05") { "peak" } else { "person" }) $(if ($i.id -eq "M12") { $long } else { "bbbbb" }))
+      } else { [void](Ask $to[0] "first" "person" "c $($i.id)") } }
+    if (Hit "late") { $M.after = @{ at = $M.now + 1200; do = { W 0 "call" @{ n = 99; id = "M04"; pet = "peak" } } } } }
 }
-function Run([string]$fault, [int]$ceiling = 20) {
-  $script:M = @{ now = [long]1766600000000; log = New-Object Text.StringBuilder; chat = 100; asked = 0; sent = 0; quiet = $false; killed = $false; fault = $fault; texts = New-Object Collections.ArrayList }
-  $script:TrialIO = $io
-  Invoke-Trial $order "gemini" "m1" 100 $ceiling
+function Run([string]$fault, [scriptblock]$edit = $null) {
+  $script:M = @{ now = [long]1766600000000; log = New-Object Text.StringBuilder; seq = 0; line = 0; chat = 100; calls = 0; sent = 0; quiet = $false; killed = 0; fault = $fault; edit = $edit; after = $null; failedAt = 0; commands = New-Object Collections.ArrayList }
+  $script:TrialIO = $io; $script:TrialResult = $null
+  Invoke-Trial $order "run-1" "gemini" "m1" 100
+  $script:TrialResult
 }
 $r = Run ""
-T ($r.stop -eq "" -and $r.bad.Count -eq 0 -and $r.sent -eq 16 -and $r.requests -eq 20 -and $M.asked -eq 20 -and -not $M.killed) "the whole list: 16 messages, 20 requests, nothing wrong ($($r.sent), $($r.requests); $($r.stop) $($r.bad -join '; '))"
-T ($r.records.Count -eq 20 -and -not @($r.records | Where-Object { -not $_.text }).Count) "20 replies with words"
-T (($M.texts[13] -eq $order[13].text) -and $order[13].text[0] -eq [char]0x3053) "the text is sent as written, Japanese included"
-$x = @($r.records | Where-Object { $_.id -eq "M04" })[0]; T ($x.pet -eq "paws" -and $x.role -eq "relayed" -and $x.text -eq "one two") "the relay: Paws's line, a line break read as a space"
-T (@($r.records | Where-Object { $_.cut }).Count -eq 1 -and @($r.records | Where-Object { $_.cut })[0].id -eq "M12") "a line cut by the log is marked"
+T ($r.complete -and $r.bad.Count -eq 0 -and $r.sent -eq 16 -and $r.calls -eq 20 -and $r.attempts -eq 20 -and $r.lookups -eq 0 -and $M.killed -eq 1) "the whole list: 16 messages, 20 requests, 20 attempts, no look-up ($($r.sent), $($r.calls), $($r.attempts); $($r.stop) $($r.bad -join '; '))"
+T ($r.records.Count -eq 20 -and -not @($r.records | Where-Object { -not $_.text -or -not $_.complete -or $_.cut }).Count) "20 replies with words, all complete"
+$said = @($M.commands | Where-Object { $_ -like "type:*" }); T (($said[13] -ceq "type:$($order[13].text)") -and $order[13].text[0] -eq [char]0x3053) "the text is sent as written, Japanese included"
+$x = @($r.records | Where-Object { $_.id -eq "M04" })[0]; T ($x.pet -eq "paws" -and $x.role -eq "relayed" -and $x.text -ceq "one`ntwo") "the relay: Paws's line, its line break kept"
+$x = @($r.records | Where-Object { $_.id -eq "M12" -and $_.pet -eq "paws" })[0]; T ($x.text -ceq $long) "a long line is whole, its last character included"
 $x = @($r.records | Where-Object { $_.id -eq "M06" })[0]
 T ($x.earlier.Count -eq 7 -and $x.earlier -contains "person: $($order[4].text)" -and $x.earlier -notcontains "person: $($x.asked)") "what Paws had heard: the last 8 lines, the message itself left out"
 T (-not @($r.records | Where-Object { $_.earlier.Count -gt 7 }).Count) "nobody has heard more, the second pet included"
 $x = @($r.records | Where-Object { $_.id -eq "M05" -and $_.pet -eq "paws" })[0]; T ($x.earlier[-1] -eq "peak: a M05" -and $x.to[0] -eq "peak") "the second pet has heard the first one's line; an aside keeps its addressee"
 $x = @($r.records | Where-Object { $_.id -eq "M12" -and $_.pet -eq "peak" })[0]; T (-not @($x.earlier | Where-Object { $_ -like "*c M07*" }).Count) "Peak has not heard what was said to Paws alone"
-$r = Run "pass"; T ($r.stop -eq "" -and $r.bad.Count -eq 0 -and @($r.records | Where-Object { $_.act -eq "pass" }).Count -eq 5) "a second pet that passes is not a fault"
-# each of these must end the run at once, and the program with it
-foreach ($c in @(@("note", "not a chat request"), @("twice", "planned to make"), @("model", "changed the model"), @("fail", "a request failed"), @("hang", "did not end within"), @("left", "the visit ended"), @("unshown", "did not end within"))) {
-  $r = Run $c[0]; T ($r.stop -match $c[1] -and $M.killed -and $r.sent -eq 4) "stops: $($c[0]): $($r.stop)" }
-$r = Run "nokey"; T ($r.stop -match "no key" -and $r.sent -eq 1 -and $r.requests -eq 0) "stops: no key for the provider: $($r.stop)"
-$r = Run "fail"; T ($r.bad.Count -eq 0 -and @($r.records | Where-Object { $_.id -eq "M04" }).Count -eq 0) "a failed request: its one line is seen and is not taken for a reply ($($r.bad -join '; '))"
-$r = Run "failsilent"; T (($r.bad -join ";") -match "ADR-0206" -and $r.stop) "a failed request without its line is reported"
-$r = Run "failsecond"; T ($r.stop -match "a request failed" -and $r.bad.Count -eq 0) "one pet failed and the other answered: no line about it, and the run ends ($($r.bad -join '; '))"
-$r = Run "loud"; T ($r.stop -match "planned to make 0" -and $M.killed) "a request in Quiet ends the run"
-$r = Run "empty"; T (($r.bad -join ";") -match "no words") "an answer without words is reported"
-$r = Run "uncounted"; T (($r.bad -join ";") -match "the program counted") "a request the app did not count is reported"
-$r = Run "nobeat"; T (($r.bad -join ";") -match "after the line before") "a second pet asked too early is reported"
-$r = Run "" 11; T ($r.stop -match "ceiling" -and $r.requests -le 11 -and $M.asked -le 11) "the ceiling: $($r.requests) of 11, and the next message is not sent"
+$r = Run "pass"; T ($r.complete -and $r.bad.Count -eq 0 -and @($r.records | Where-Object { $_.act -eq "pass" }).Count -eq 5) "a second pet that passes is not a fault ($($r.stop))"
+# each of these ends the run at once, the program with it, as incomplete: fault, reason, messages sent
+foreach ($c in @(
+  @("nostart", "wrote no plan", 0), @("otherplan", "another list", 0), @("otherrun", "another run", 0), @("earlycall", "not a chat request", 0), @("nojoin", "did not join", 0), @("nokey", "no key", 1),
+  @("refused", "the guard refused", 4), @("untaken", "did not enter the talk", 4), @("note", "not a chat request", 4), @("twice", "without its own request", 4), @("model", "answered by", 4), @("nokeylater", "a request failed", 4),
+  @("hang", "did not end within", 4), @("left", "the visit ended", 4), @("unshown", "did not end within", 4), @("late", "late request", 4), @("input", "keyboard or the mouse", 4), @("ended", "ended by itself", 4),
+  @("rowspeaker", "the row of line", 4), @("rowto", "the row of line", 4), @("rowid", "without its line", 4), @("rowtwice", "(late row|without its line)", 4), @("wrongto", "goes to peak", 4), @("wrongspeaker", "not the answer to its own", 4), @("otherwords", "not in its reply", 4),
+  @("relayto", "not as planned", 4), @("relayby", "not as planned", 4), @("relaylate", "before the other turned", 4), @("norelay", "before the other turned", 4),
+  @("noquiet", "Quiet was not acknowledged", 15), @("quietlate", "Quiet was not acknowledged", 15), @("quietoff", "Quiet off", 16), @("loud", "", 16), @("loudline", "spoke in Quiet", 16))) {
+  $r = Run $c[0]; T (-not $r.complete -and $r.stop -match $c[1] -and $M.killed -eq 1 -and @($M.commands | Where-Object { $_ -like "type:*" }).Count -eq $c[2]) "ends: $($c[0]): $($r.stop)" }
+$r = Run "fail"; T (-not $r.complete -and $r.stop -match "provider failed \(Server\)" -and $r.calls -eq 6 -and $M.calls -eq 6 -and $M.now - $M.failedAt -le 400) "the first pet's request fails: ended before the second is asked ($($r.stop))"
+$r = Run "unshown"; $x = @($r.records | Where-Object { $_.id -eq "M04" })[0]; T ($x -and -not $x.complete -and $x.cut) "a line whose row never came is kept as not complete"
+$r = Run "notstopped"; T (-not $r.complete -and $r.stop -match "end of the program is not confirmed" -and $r.sent -eq 16) "a program whose end is not confirmed: $($r.stop)"
+# the trace itself
+$gap = { param($k, $o, $s) if ($o.seq -eq 40) { "" } else { $s } }; $r = Run "" $gap; T (-not $r.complete -and $r.stop -match "from line 39 to line 41") "a missing line: $($r.stop)"
+$twice = { param($k, $o, $s) if ($o.seq -eq 40) { $s + $s } else { $s } }; $r = Run "" $twice; T (-not $r.complete -and $r.stop -match "to line 40") "a line twice: $($r.stop)"
+$broken = { param($k, $o, $s) if ($o.seq -eq 40) { "{broken`n" } else { $s } }; $r = Run "" $broken; T (-not $r.complete -and $r.stop -match "does not read") "a malformed line: $($r.stop)"
+$short = { param($k, $o, $s) if ($k -eq "presented" -and $M.sent -eq 4) { $s -replace '"to":[^\]]*\],?', '' -replace ',}', '}' } else { $s } }; $r = Run "" $short; T (-not $r.complete -and $r.stop -match "does not read") "a line without one of its fields: $($r.stop)"
+$back = { param($k, $o, $s) if ($o.seq -eq 40) { $s -replace '"ms":\d+', '"ms":5' } else { $s } }; $r = Run "" $back; T (-not $r.complete -and $r.stop -match "back in time") "a line from before: $($r.stop)"
+$io.Kill = { $M.killed++; [void]$M.log.Append('{"seq":'); "" }; $r = Run ""; T (-not $r.complete -and $r.stop -match "not whole") "the last line cut off at the end: $($r.stop)"
+$io.Kill = { $M.killed++; W 0 "call" @{ n = 21; id = "M16"; pet = "peak" }; "" }; $r = Run ""; T (-not $r.complete -and $r.calls -eq 21 -and $r.stop) "a request written just before the end is still seen: $($r.stop)"
+$io.Kill = { $M.killed++; "" }
+$r = Run "empty"; T ($r.complete -and ($r.bad -join ";") -match "no words") "an answer without words is reported"
+$r = Run "uncounted"; T ($r.complete -and ($r.bad -join ";") -match "the program counted") "a request the app did not count is reported"
+$r = Run "nobeat"; T ($r.complete -and ($r.bad -join ";") -match "after the line before") "a second pet asked too early is reported"
 Write-Host "$($n - $fails) of $n pass"; exit $(if ($fails) { 1 } else { 0 })

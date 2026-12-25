@@ -100,6 +100,12 @@ impl Provider {
 
 /// One request to the chosen provider.
 pub fn generate_for(p: Provider, key: &str, model: &str, system: &str, turns: &[Turn]) -> Result<String, AiError> {
+    #[cfg(streakboom_trial)]
+    return crate::trial::once(p, key, model, || post_for(p, key, model, system, turns)); // the trial build: one planned POST, counted before it
+    #[cfg(not(streakboom_trial))]
+    post_for(p, key, model, system, turns)
+}
+fn post_for(p: Provider, key: &str, model: &str, system: &str, turns: &[Turn]) -> Result<String, AiError> {
     match p {
         Provider::Gemini => generate(API_BASE, key, model, system, turns),
         Provider::Claude => crate::claude::generate(crate::claude::API_BASE, key, model, system, turns),
@@ -109,6 +115,9 @@ pub fn generate_for(p: Provider, key: &str, model: &str, system: &str, turns: &[
 
 /// Chat models the key can use, best first.
 pub fn models_for(p: Provider, key: &str) -> Result<Vec<String>, AiError> {
+    #[cfg(streakboom_trial)]
+    return { let _ = (p, key); Err(crate::trial::refuse("the list of models")) };
+    #[cfg(not(streakboom_trial))]
     match p {
         Provider::Gemini => Ok(chat_models(&list_models(API_BASE, key)?)),
         Provider::Claude => Ok(crate::claude::chat_models(&crate::claude::list_models(crate::claude::API_BASE, key)?)),
@@ -734,10 +743,12 @@ pub fn chat_models(list: &Value) -> Vec<String> {
 // ------------------------------------------------------------------- HTTP
 
 pub(crate) fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(8))
-        .timeout(Duration::from_secs(20))
-        .build()
+        .timeout(Duration::from_secs(20));
+    #[cfg(streakboom_trial)]
+    let agent = agent.redirects(0); // one attempt is one request
+    agent.build()
 }
 
 fn read_json(resp: Result<ureq::Response, ureq::Error>) -> Result<Value, AiError> {
@@ -815,11 +826,13 @@ pub fn store_key_paws(p: Provider, key: &str) -> Result<(), AiError> {
 }
 
 pub fn load_key_paws(p: Provider) -> Option<String> {
-    keyring::Entry::new(KEY_SERVICE, &paws_user(p)).and_then(|e| e.get_password()).ok().filter(|k| !k.is_empty())
+    paws_entry(cfg!(streakboom_trial), || keyring::Entry::new(KEY_SERVICE, &paws_user(p)).and_then(|e| e.get_password()).ok().filter(|k| !k.is_empty()))
 }
 
 /// The key Paws talks with: its own if it has one, else the shared key of the provider.
 pub fn load_key_for_paws(p: Provider) -> Option<String> { load_key_paws(p).or_else(|| load_key(p)) }
+/// In the trial build Paws's own entry is not looked up at all, so that it is known which key answers: the shared one (V-261).
+fn paws_entry(trial: bool, look_up: impl FnOnce() -> Option<String>) -> Option<String> { if trial { None } else { look_up() } }
 
 pub fn delete_key_paws(p: Provider) -> Result<(), AiError> {
     match keyring::Entry::new(KEY_SERVICE, &paws_user(p)).and_then(|e| e.delete_credential()) {
@@ -839,6 +852,12 @@ pub fn delete_key(p: Provider) -> Result<(), AiError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_trial_build_never_looks_up_a_key_of_paws_alone() {
+        assert_eq!(super::paws_entry(false, || Some("own".into())).as_deref(), Some("own"));
+        assert_eq!(super::paws_entry(true, || panic!("looked up")), None);
+    }
+
     /// A fingerprint of the persona for every language, tier and tone, ignoring runs of spaces (so a stray double space is
     /// not a change): FNV-1a over the words. RX-5 splits the persona into files and must not change a word of it.
     fn persona_fingerprint() -> u64 {
