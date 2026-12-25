@@ -2272,15 +2272,11 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            duo::duo_paws_drag,
-            duo::duo_paws_pos,
-            duo::duo_paws_floor,
             duo::duo_scene_cancel,
             duo::duo_log,
             duo::duo_enabled,
             duo::duo_command,
             duo::duo_bubble_to,
-            duo::duo_paws_out,
             duo_keys::duo_keys_get,
             duo_keys::duo_keys_set,
             duo_keys::duo_keys_reset,
@@ -2301,7 +2297,6 @@ pub fn run() {
             duo::duo_portrait,
             duo::duo_paws_mode,
             duo::chatbox_showing,
-            duo::duo_touch,
             duo::duo_open_box,
             duo::duo_press,
             bubble_keyboard,
@@ -2317,8 +2312,6 @@ pub fn run() {
             duo::chatbox_take_prefill,
             duo::duo_fake,
             duo::duo_test_build,
-            duo::duo_face,
-            duo::duo_nod,
             brain_paws_store_key,
             brain_paws_has_own_key,
             brain_paws_forget_key,

@@ -2880,10 +2880,8 @@
     lineChain = lineChain
       .then(async () => {
         if (g !== lineGen) return; // a step of an older turn: its line already left the talk; it touches nothing of the new turn
-        const other: PetId = l.pet === "peak" ? "paws" : "peak";
         if (l.act === "say") {
-          void invoke("duo_face", { listener: other, speaker: l.pet }).catch(() => {});
-          await pause(500);
+          await pause(500); // a beat before the line (the rhythm people see)
           if (g !== lineGen) return;
           if (!presentable(l, quiet || away)) {
             // Quiet came while the line waited: it leaves the talk, and Peak stops thinking about it
@@ -2901,11 +2899,9 @@
           await sayAs(l.pet, clipReply(l.text, 160), () => g === lineGen); // the bubble shows the head of a long reply cut at the end of a sentence; the talk and the box keep the whole (ADR-0146)
           await pause(readBeat(l.text)); // the time to read it, before the next speaker (lib/delivery.ts)
         } else if (l.act === "turn") {
-          void invoke("duo_face", { listener: l.pet, speaker: l.to[0] }).catch(() => {}); // it turns to the one it was asked to ask
-          await pause(900);
+          await pause(900); // it turns to the one it was asked to ask
         } else {
           if (l.pet === "peak") enter("nod");
-          else await invoke("duo_nod", { pet: "paws" }).catch(() => {});
           await pause(700);
         }
       })
@@ -4155,7 +4151,6 @@
         if (e.payload.hold) { clearTimeout(oneShotTimer); clearTimeout(sleepTimer); clearTimeout(nextTimer); clearInterval(walkTimer); clearTimeout(walkEndTimer); clearInterval(glideTimer); dir = e.payload.dir; pose = e.payload.pose; poseTick++; heldPose = pose; }
         else { if (pose === "walk" || pose === "look" || pose === "sleep") pose = "idle"; scheduleNext(); }
       }));
-      cleanups.push(await win.listen("duo-touch", () => { if (duoOn) cancelTalk("touch"); })); // a touch on Paws ends the talk, as a touch on Peak does
       void initDuo();
       cleanups.push(await win.listen<{ page: string; seq: number; win: number; draft: string; applied: string[] }>("chatbox-ready", (e) => {
         if (!box.ready(e.payload)) return;
@@ -4236,7 +4231,6 @@
         const back = entries.busy() ? [] : sendQueue.takeAll(); // during an entry the entry gives its own text back, in order (T2a)
         if (back.length > 0) { restorer.give(back); void invoke("duo_log", { line: `visit ended: ${back.length} waiting message(s) given back to the field` }).catch(() => {}); }
         cancelTalk("visit-end"); modelTyping = null; void invoke("duo_log", { line: "visit ended: the talk of the visit is dropped" }).catch(() => {}); })); // #17: nothing of a dismissed visit reaches a later one // the portrait went with the chat (issue 15): Paws hears nothing more
-      cleanups.push(await win.listen<{ dir: 1 | -1 }>("duo-face", (e) => { if (pose === "idle") dir = e.payload.dir; })); // the talk: the head turns toward the speaker
       cleanups.push(await win.listen<{ pet: PetId; text: string }>("duo-say", (e) => void sayAs(e.payload.pet, e.payload.text))); // developer channel: a line in Paws' bubble without the model
       const touchEndsScene = () => { if (heldPose) heldLog("met a touch"); if (sceneHold) void invoke("duo_scene_cancel"); if (duoOn) cancelTalk("touch"); };
       window.addEventListener("pointerdown", touchEndsScene, true);

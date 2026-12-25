@@ -762,3 +762,10 @@ test("ADR-0206: Peak says a failure in its own words; Paws has four of its own a
     assert.equal(visitErrorLine("paws", "billing", u), u.err.billing);
   }
 });
+
+test("T6: a line and a turn to the other pet keep their beats (500 and 900 ms) now that no window has to turn its head", () => {
+  const src = readFileSync(new URL("../routes/+page.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(src, /if \(l\.act === "say"\) \{\n\s+await pause\(500\);[^\n]*\n\s+if \(g !== lineGen\) return;/);
+  assert.match(src, /\} else if \(l\.act === "turn"\) \{\n\s+await pause\(900\);/);
+  assert.ok(!/duo_face|duo_nod/.test(src));
+});
