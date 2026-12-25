@@ -52,7 +52,9 @@ $fixtures = Join-Path $repo "app\src\lib\fixtures\upgrade"
 $compare = Join-Path $repo "scripts\upgrade\compare-data.mjs"
 $identifier = "com.streakboom.releasecheck"
 $sampleMs = 50; $maxGapMs = 500; $identityEveryMs = 500
-$identitySec = [Math]::Min(20, $RunSec * 0.5) # the program must have written into its own folders by then
+# the program must have written into its own folders by then. A dry run has a limit of its own, 10 s: its stand-in is a PowerShell script, whose start took 1.1 s
+# as a rule and up to about 5 s on Vinh's machine (2026-12-26), so half of the 6 s of a dry case judged the machine
+$identitySec = if ($Dry) { 10 } else { [Math]::Min(20, $RunSec * 0.5) }
 $lateSec = [Math]::Max(10, $identitySec) # a program that has not is watched this much longer, only to say whether it writes late or not at all: VOID either way
 
 function Refuse([string]$Why) { if ($Root -and (Test-Path $Root)) { Add-Content (Join-Path $Root "runner.txt") "REFUSED: $Why" }; Write-Output "REFUSED: $Why"; exit 2 }
@@ -161,10 +163,11 @@ try {
       }
       else { Start-Sleep -Milliseconds $identityEveryMs }
     }
+    $waitFrom = if ($Dry -and $identity -eq "pass") { $t0.AddSeconds($at) } else { $t0 } # dry: the stand-in's own time runs from its start-up, so a slow one still gets its whole case
     if ($identity -eq "pass") { # nothing is typed before the identity is shown
       if ($case -like "invite*") { $inviteRows = @(Invoke-Invitation -ProcessId $rootPid -Job $job -Out $Root -Texts $chatTexts -ChatFile "$case-chat.txt") }
-      while (([DateTime]::UtcNow - $t0).TotalSeconds -lt $RunSec * 0.9) {
-        if (-not $probed -and ([DateTime]::UtcNow - $t0).TotalSeconds -ge $RunSec * 0.85) { $hot = Get-HotkeysHeld; $probed = $true } # while the program still runs
+      while (([DateTime]::UtcNow - $waitFrom).TotalSeconds -lt $RunSec * 0.9) {
+        if (-not $probed -and ([DateTime]::UtcNow - $waitFrom).TotalSeconds -ge $RunSec * 0.85) { $hot = Get-HotkeysHeld; $probed = $true } # while the program still runs
         Start-Sleep -Milliseconds 100
       }
       if (-not $probed) { $hot = Get-HotkeysHeld; $probed = $true }
