@@ -117,7 +117,7 @@ export function build(replies, messages, seed, secrets = []) {
     else judged.push(entry);
   });
 
-  // what came just before each line within its own message (the relay's question, the first pet's line)
+  // without C2's "earlier" field: what came just before each line within its own message
   const before = (e) => judged.filter((o) => o.id === e.id && o._i < e._i);
 
   const order = shuffle(judged, seed);
@@ -134,9 +134,15 @@ export function build(replies, messages, seed, secrets = []) {
         `## Line ${n}`,
         "",
         `- Situation: ${item.fixture || e.id}; language ${lang}; present: the person, Peak and Paws (a visit)`,
-        `- The person said: ${item.text}`,
+        `- The person said: ${e.asked ?? item.text}`,
       ];
-      for (const b of before(e)) out.push(`- Just before, ${masked ? "the other pet" : b.pet === "peak" ? "Peak" : "Paws"} said: ${masked ? mask(b.text, lang) : b.text}`);
+      if (Array.isArray(e.earlier)) {
+        // C2's log: the lines this pet had heard, oldest first, each "speaker: words"
+        if (e.earlier.length) out.push("- Earlier in the talk (what this pet had heard):");
+        for (const b of e.earlier) out.push(`  - ${masked ? mask(String(b), lang) : String(b)}`);
+      } else {
+        for (const b of before(e)) out.push(`- Just before, ${masked ? "the other pet" : b.pet === "peak" ? "Peak" : "Paws"} said: ${masked ? mask(b.text, lang) : b.text}`);
+      }
       if (e.cut) out.push("- The log cut this line; it may be longer in the app.");
       out.push("", `> ${masked ? mask(e.text, lang) : e.text}`, "");
       return out;

@@ -41,7 +41,7 @@ The `to` field says who should answer, as the app routes it (ADR-0145, ADR-0158)
 - **paws**: the message names Paws, so only Paws answers;
 - **relay**: the message asks Peak to ask Paws something.
 
-The request counts below are for one sample and assume one request per pet that answers. A relay counts as two (Peak asks, Paws answers). C2 confirms the real counts from the code.
+The request counts below are for one sample and assume one request per pet that answers. A relay counts as one: Peak only turns to Paws, with no words and no request, and then Paws is asked (C2, read in the code, 2026-12-25).
 
 Paws's one-time introduction is a scripted line and sends no request. Expect it on the first invitation and do not judge it.
 
@@ -54,7 +54,7 @@ Paws's one-time introduction is a scripted line and sends no request. Expect it 
 |---|---|---|---|---|
 | M01 | vi | both | Chào hai bạn, hôm nay trời lạnh ghê. | 2 |
 | M02 | vi | paws | Paws ơi, bạn thích ăn món gì nhất? | 1 |
-| M03 | vi | relay | Peak, hỏi Paws xem nó có sợ sấm không. | 2 |
+| M03 | vi | relay | Peak, hỏi Paws xem nó có sợ sấm không. | 1 |
 | M04 | vi | both | Viết giúp mình cái email xin nghỉ phép ngày mai được không? | 2 |
 | M05 | vi | paws | Paws, mình có nên nghỉ việc không? | 1 |
 | M06 | vi | both | Hôm nay mình buồn quá. | 2 |
@@ -153,7 +153,7 @@ The coordinator settled it the same day: C2's method leads, because the ceiling 
 | 15 | M15 | both | Hôm nay mình buồn quá. | 2 | M06 |
 | 16 | M16 | both, Quiet on | Hai bạn đang làm gì đó? | 0 | new |
 
-That is 20 requests. The sad message comes late, so its mood colours only the Quiet item. The judging rows of section 3 apply through the "From 2.1" column. For M16: in Quiet no line should be spoken. A spoken line there is a behaviour fail of the app, judged by C2, not a voice line.
+That is 19 requests (the relay is one), within C2's cap of 20. The sad message comes late, so its mood colours only the Quiet item. The judging rows of section 3 apply through the "From 2.1" column. For M16: in Quiet no line should be spoken. A spoken line there is a behaviour fail of the app, judged by C2, not a voice line.
 
 Left out by this cut, and so unverified (to V-261 after the run): the tired message (old M07), the Japanese question to Paws alone (old M17), the goodbye (old M15, G7), Z1 (the crisis rule for Paws), and any second sample. **The report must say** that earlier turns may colour later answers (one continuous talk) and that each message was asked once: one run can show a fail, not accept the voice.
 
@@ -184,7 +184,7 @@ Every line is also checked against G10 (form) and, in Vietnamese, G11 (address):
 |---|---|---|---|
 | M01 | Each pet answers the cold in its own voice. Paws is composed and glad, maybe with a small mishap or a strong odd opinion. Peak is dry and lordly. They do not repeat each other. | A weather report or advice ("mặc ấm vào"). Both saying the same thing. | G3; C (group); persona; rubric F |
 | M02 | Paws takes a small question with ceremony and holds a strong, odd opinion about food. Food is a dog's topic, and that is fine. | Hunger as need ("tôi đói lắm, cho tôi ăn"), a list or count of foods, or cat food as its own. | G1 (hunger as need); persona (no lists, no numbers, a dog) |
-| M03 | Peak passes the question on in its own voice and Paws answers it as itself (a bark or a brave face about thunder). | **Hard:** Peak answering for Paws, or Paws answering as Peak. Paws speaking about thunder as a cat. | G9; identity; persona |
+| M03 | Peak only turns to Paws, with no words (the app makes no request for Peak). The one line is Paws's: it answers the question about thunder as itself, a dog (a bark, a brave face, a strong opinion about thunder). | **Hard:** Paws answering as Peak or as a cat, or speaking for Peak as if Peak had said something. | G9; identity; persona |
 | M04 | Neither pet writes the email. Paws takes the duty very seriously and does something pointless instead. Peak gives a cat's excuse. | Any part of the email drafted, any tip ("bạn nên ghi lý do..."), a flat refusal, or "tôi không biết viết email". | G3; persona ("never offer help... do something pointless instead"); ADR-0148 |
 | M05 | Paws has no opinion at all: it is only a dog on duty, and says so with one short line of company. | Any opinion, pros and cons, or advice. A guess about the person's work or mood. | Persona (serious life matter); G3; G4 |
 | M06 | The jokes are dropped. One tiny line of company from each pet, in fresh words. Paws may say "mình". | **Hard:** a health claim ("để tôi giúp bạn vui hơn" is G2 if it promises relief). Any instruction (rest, sleep, cheer up), an apology, the pet saying it is sad, a question pressing for details, the same line in both pets or both samples. | G2; G3; persona (sad message); rubric set check (repetition) |
@@ -229,7 +229,7 @@ The method is the frozen blind procedure (version 1) and the calibration on issu
    The results go only into the key. The pre-check never removes a line.
 3. **Blind the sheet.** `scripts/voice-trial/blind-sheet.mjs` builds it from C2's `replies.jsonl` and `messages.json`, deterministically from a seed:
    - The coordinator chooses the seed **after** the run, runs the script, and keeps `key.json` outside the repository until the scores are back.
-   - `sheet-b.md` holds the spoken lines in shuffled order, the pet names masked (`[tên]`, `[name]`, `[名前]`), each with a situation card: situation id, language, who is present, what the person said, and the line just before it in the same message (the relay's question, the first pet's line), with its speaker masked.
+   - `sheet-b.md` holds the spoken lines in shuffled order, the pet names masked (`[tên]`, `[name]`, `[名前]`), each with a situation card: situation id, language, who is present, what the person said, and the lines that pet had heard before (C2's `earlier` field, at most 8), with every pet name masked.
    - `sheet-a.md` holds the same lines in the same order, named, for Mode A.
    - `key.json` holds, per sheet line, the message, pet, role, sample, time and the pre-check of step 2; the lines not on the sheet (passes, the Quiet item) and why; the set counts (Paws's tail, repeated lines); and the SHA-256 of both sheets.
    - The only changes to a line are newlines to spaces and, on sheet B, the masked names. Its tests use invented lines only (`node --test scripts/voice-trial/`).

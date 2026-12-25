@@ -104,3 +104,16 @@ test("a reply for a message that is not in the list is refused; no seed is refus
   assert.throws(() => build(replies, messages, ""));
   assert.throws(() => parseJsonl("{bad"));
 });
+
+test("C2's earlier field goes on the card, masked on sheet B and named on sheet A; gestures stay off", () => {
+  const withEarlier = [
+    { id: "M01", n: 1, pet: "paws", role: "second", to: ["person"], act: "say", text: "Tôi đã đứng nghiêm.", cut: false, ms: 1, earlier: ["person: Chào hai bạn, hôm nay trời lạnh ghê.", "peak: Lạnh thì Paws đi sưởi đi."] },
+    { id: "M04", n: 1, pet: "paws", role: "first", to: ["person"], act: "gesture", text: "", cut: false, ms: 1, earlier: [] },
+  ];
+  const { sheetA, sheetB, key } = build(withEarlier, messages, "s");
+  assert.match(sheetA, /  - peak: Lạnh thì Paws đi sưởi đi\./);
+  assert.match(sheetB, /  - \[tên\]: Lạnh thì \[tên\] đi sưởi đi\./);
+  assert.doesNotMatch(sheetB.split("## Line 1")[1].split("> ")[0].replace(/- Situation:.*|- The person said:.*/g, ""), /\bPeak\b|\bPaws\b/i);
+  assert.equal(key.lines.length, 1);
+  assert.equal(key.notOnSheet[0].why, "act gesture");
+});
