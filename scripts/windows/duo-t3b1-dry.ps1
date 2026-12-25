@@ -163,7 +163,7 @@ exit 0
   $still = @(@("started.txt", "foreign.txt") | ForEach-Object { Stop-RecordedOwn (Join-Path $dir "run\t3b1\$_") }) # the suite's own two, by id and start time
   if ($still.Count) { $script:results += "FAIL runner-$name (left behind: $($still -join ', '))" }
   if (-not $foreign) {
-    $ok = ($code -eq 0) -and (Test-Path (Join-Path $dir "run\t3b1\started.txt")) -and (-not $oursAlive) -and (-not $bakThere) -and (-not $tamper) -and $petBack -and (-not $lockThere) -and ($note -match "program stopped: True; restored: 1 files, every hash matches; lock: released")
+    $ok = ($code -eq 0) -and (Test-Path (Join-Path $dir "run\t3b1\started.txt")) -and (-not $oursAlive) -and (-not $bakThere) -and (-not $tamper) -and $petBack -and (-not $lockThere) -and ($note -match "program stopped: True; restored: 1 files and folders, every hash matches; lock: released")
     $script:results += $(if ($ok) { "PASS runner-$name (the program stopped: data restored, backup dropped, lock released)" } else { "FAIL runner-$name (exit $code; backup $bakThere tamper $tamper pet $petBack lock $lockThere; $note)" })
   } else {
     $ok = ($code -ne 0) -and $bakThere -and $tamper -and (-not $petBack) -and $lockThere -and ($note -match "program stopped: False; not restored: the program is still running, the data folder was not touched.*left alone: process \d+ \(t3b1fake$name\) is running") -and $foreignAlive -and (-not $oursAlive)
@@ -327,7 +327,7 @@ if (-not $Only -or $Only -eq "identity") {
   try { Assert-ExeIdentity (Join-Path $dir "spike.exe") $jn $fakeRoot -ApprovedSha256 $spikeSha } catch { $bad += "a plain folder in the same temp root was refused: $($_.Exception.Message)" }
   # the runner calls it before the backup (and before any start); the harness calls it before the start
   $rn = Get-Content $Runner -Raw; $hn = Get-Content $Harness -Raw
-  if ($rn.IndexOf("Assert-ExeIdentity") -lt 0 -or $rn.IndexOf("Assert-ExeIdentity") -gt $rn.IndexOf('Copy-Item $Data $bak')) { $bad += "the runner does not check the identity before the backup" }
+  if ($rn.IndexOf("Assert-ExeIdentity") -lt 0 -or $rn.IndexOf("Assert-ExeIdentity") -gt $rn.IndexOf('Copy-Item -LiteralPath $Data $bak')) { $bad += "the runner does not check the identity before the backup" }
   if ($rn.IndexOf("Assert-ExeIdentity") -gt $rn.IndexOf('New-Item -ItemType Directory -Force $Data')) { $bad += "the runner creates the data folder before checking the identity" }
   if ($hn -notmatch "Assert-ExeIdentity") { $bad += "the harness does not check the identity" }
   $script:results += $(if ($bad.Count -eq 0) { "PASS identity (live mode is fail-closed: only the approved test identifier under %APPDATA%; the exe must not carry the real one, its build record must name that identifier and config and match its SHA-256, and that SHA-256 must be the approved one; a releasecheck build with the duospike text, no record, a record of another build and a duospike record beside a releasecheck exe are refused, also by duo-guard, which also refuses without an approved SHA-256 in SBTEST_APPROVED_SHA256 or with another one; refused before backup and start)" } else { "FAIL identity: " + ($bad -join "; ") })
