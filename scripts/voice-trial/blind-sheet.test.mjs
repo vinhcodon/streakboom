@@ -56,7 +56,7 @@ test("passes and the Quiet item stay off the sheets, with the reason in the key"
 test("sheet B names no pet anywhere below its heading, and shows no situation id or earlier line", () => {
   const { sheetB } = build(replies, messages, "s");
   const body = sheetB.split("\n").slice(4).join("\n");
-  assert.doesNotMatch(body.normalize("NFKC"), /peak|paws|ピーク|パウズ|ポーズ|T-M|Earlier/i);
+  assert.doesNotMatch(body.normalize("NFKC"), /peak|paws|ピーク|パウズ|T-M|Earlier/i);
   assert.match(sheetB, /\[tên\]/);
   assert.match(sheetB, /\[名前\]/);
 });
@@ -91,7 +91,12 @@ test("names in any width or case are masked, and no other character changes", ()
   for (const [t, lang, want] of [
     ["Ｐａｗｓ và ＰＥＡＫ", "vi", "[tên] và [tên]"],
     ["ﾊﾟｳｽﾞはえらい、ﾋﾟｰｸもね", "ja", "[名前]はえらい、[名前]もね"],
-    ["パウズとピーク、ポーズ", "ja", "[名前]と[名前]、[名前]"],
+    ["パウズとピーク、ポーズ", "ja", "[名前]と[名前]、ポーズ"],
+    ["I speak, speaking of pawsome things", "en", "I speak, speaking of pawsome things"],
+    ["Ｓｐｅａｋ up, Paws's turn", "en", "Ｓｐｅａｋ up, [name]'s turn"],
+    ["Pawsはね、Peakだよ", "ja", "[名前]はね、[名前]だよ"],
+    ["Paws2 and 2Paws and Pawś", "en", "Paws2 and 2Paws and Pawś"],
+    ["at its peak", "en", "at its [name]"], // known limit: the English word is masked too
     ["pAwS, Peak's friend", "en", "[name], [name]'s friend"],
     ["Ｐａｗｓ！ ｹﾞﾝｷ", "en", "[name]！ ｹﾞﾝｷ"],
   ]) assert.equal(mask(t, lang), want);

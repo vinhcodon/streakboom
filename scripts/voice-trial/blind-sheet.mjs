@@ -25,13 +25,17 @@ export const MECHANICAL = [
   "key.json keeps each reply's text exactly as logged (original); only the sheets show a display form",
   "display form: each line break becomes a space",
   "every text on a sheet (the reply, the person's message, the earlier lines) is shown inside a fenced block, so that Markdown cannot change the words shown",
-  "in sheet-b, the names Peak and Paws become the mask of the line's language ([tên], [name], [名前]) in the reply and the person's message, in any case and in any width (Ｐａｗｓ, ﾊﾟｳｽﾞ, ピーク, パウズ, ポーズ); no other character changes",
+  "in sheet-b, the names Peak and Paws become the mask of the line's language ([tên], [name], [名前]) in the reply and the person's message, in any case and in any width (Ｐａｗｓ, ﾊﾟｳｽﾞ, ピーク, パウズ); a Latin name only when no Latin letter or digit touches it (so speak, pawsome stay, Paws's and Pawsは are masked); no other character changes. Known limit: the English word peak (at its peak) is masked too",
   "sheet-b shows no earlier lines, holds only complete lines from messages to both pets, in a second shuffle; the key maps each B line to its sheet-a line",
   "an incomplete line (cut by the log, marked not complete, or ending in half a character) stays in the key and on sheet-a with a mark, and is left out of every scored count",
 ];
 
 const MASK = { vi: "[tên]", en: "[name]", ja: "[名前]" };
-const NAMES = ["peak", "paws", "ピーク", "パウズ", "ポーズ"];
+const NAMES = ["peak", "paws", "ピーク", "パウズ"];
+const LATIN_NAMES = ["peak", "paws"];
+// a Latin name counts only when no Latin letter, digit or combining mark (in any width) stands right before or after it
+const JOINS = /[\p{Script=Latin}\p{N}\p{M}]/u;
+const joins = (ch) => ch !== undefined && JOINS.test(ch.normalize("NFKC"));
 const LONGEST = 8; // half-width ﾊﾟｳｽﾞ is 5 code units; room for more
 
 /** A stream of numbers in [0, 1) from a seed: SHA-256 of seed and a counter. The same seed always gives the same stream. */
@@ -75,7 +79,11 @@ export function mask(text, lang) {
   while (i < text.length) {
     let hit = 0;
     for (let len = Math.min(LONGEST, text.length - i); len >= 1; len--) {
-      if (NAMES.includes(text.slice(i, i + len).normalize("NFKC").toLowerCase())) { hit = len; break; }
+      const name = text.slice(i, i + len).normalize("NFKC").toLowerCase();
+      if (!NAMES.includes(name)) continue;
+      if (LATIN_NAMES.includes(name) && (joins(text[i - 1]) || joins(text[i + len]))) continue;
+      hit = len;
+      break;
     }
     if (hit) { out += m; i += hit; } else { out += text[i]; i += 1; }
   }
