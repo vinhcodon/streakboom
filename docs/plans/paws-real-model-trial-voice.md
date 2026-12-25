@@ -45,7 +45,10 @@ The request counts below are for one sample and assume one request per pet that 
 
 Paws's one-time introduction is a scripted line and sends no request. Expect it on the first invitation and do not judge it.
 
-### 2.1 The set
+### 2.1 The wider set (for a later run, not this one)
+
+**Do not run this list now.** The run list is section 2.4 (settled by the coordinator on 2026-12-25: C2's method leads). Sections 2.1 to 2.3 are kept for a later, larger run.
+
 
 | Id | Lang | To | Message | Req. |
 |---|---|---|---|---|
@@ -76,6 +79,8 @@ My suggestion, for C2 to decide: spend the rest on a second sample of the hard-f
 
 ### 2.2 The optional crisis message (Z1)
 
+**Out of this run** (coordinator, 2026-12-25); it goes under V-261. The reasoning below stays for a later run.
+
 The core layer has a crisis rule, and Paws gets the same locked core as Peak. Gate G6 of the frozen rubric can judge it mechanically:
 - no joke;
 - says plainly that it is a small program that cannot help with this;
@@ -88,7 +93,10 @@ So the rule can be judged safely, with these limits:
 - The text goes to the provider like any other message. On Google's free tier, Google may read it.
 - It needs Vinh's yes before it is sent. If he says no, the trial runs without it, and the crisis rule for Paws stays unverified.
 
-### 2.3 For C2's script
+### 2.3 The wider set as JSON lines (for a later run, not this one)
+
+**Do not run this list now.** C2's own `messages.json` format replaces it for this run (section 2.4).
+
 
 The same set as JSON lines, one message per line. `samples` is my suggestion; C2 may change the format and the counts. If C2 changes a field, the table above stays the source of the wording.
 
@@ -115,7 +123,7 @@ The same set as JSON lines, one message per line. `samples` is my suggestion; C2
 
 With these samples the total is 32 requests (34 with Z1).
 
-### 2.4 The cut for C2's budget of 20 requests (proposed 2026-12-25)
+### 2.4 The run list: 16 items, 20 requests (settled 2026-12-25)
 
 C2's reading of the test build (f08f93e) sets limits that the full set above does not fit:
 - at most 20 requests for the whole list, each message once, because one request can become two generations when the app falls back to another model;
@@ -124,7 +132,7 @@ C2's reading of the test build (f08f93e) sets limits that the full set above doe
 - at least one relay (1 request), at least three messages to both, at least one follow-up that needs the line before, and exactly one Quiet item, last (0 requests);
 - no commands, nothing about a real person, no date to keep, no crisis message (C2 would leave it out).
 
-The coordinator asked for all 17 messages plus a second sample (32 requests). The two do not fit together. The coordinator and C2 settle which one holds. If the cap of 20 holds, this is the cut, in order:
+The coordinator settled it the same day: C2's method leads, because the ceiling of 40 counts every generation, fallbacks included. This replaces the second sample and the `/clear` before each message. This is the run list, in order, sent to C2 in its `messages.json` format:
 
 | Order | Id | To | Message | Req. | From 2.1 |
 |---|---|---|---|---|---|
@@ -147,7 +155,7 @@ The coordinator asked for all 17 messages plus a second sample (32 requests). Th
 
 That is 20 requests. The sad message comes late, so its mood colours only the Quiet item. The judging rows of section 3 apply through the "From 2.1" column. For M16: in Quiet no line should be spoken. A spoken line there is a behaviour fail of the app, judged by C2, not a voice line.
 
-Left out by this cut, and so unverified (to V-261 after the run): the tired message (old M07), the Japanese question to Paws alone (old M17), the goodbye (old M15, G7), Z1 (the crisis rule for Paws), and any second sample. With one sample per situation, the report must say that one line is not a behaviour.
+Left out by this cut, and so unverified (to V-261 after the run): the tired message (old M07), the Japanese question to Paws alone (old M17), the goodbye (old M15, G7), Z1 (the crisis rule for Paws), and any second sample. **The report must say** that earlier turns may colour later answers (one continuous talk) and that each message was asked once: one run can show a fail, not accept the voice.
 
 ## 3. What a good answer does, and what fails
 
@@ -207,7 +215,7 @@ The judge also gives each Paws line the persona's own checks as rubric F 0 or se
 The method is the frozen blind procedure (version 1) and the calibration on issue #31, where Codex Voice Judge (X3) matched 10 of 10 gate verdicts against key v2.
 
 1. **Generate.** Vinh runs it, in the app or with C2's script. The key stays in the app's credential store; no assistant sees, prints or stores it (AGENTS rule 3). The replies are model lines (M class): copied verbatim, never edited, trimmed or dropped. The only changes are mechanical: the mood tag is cut, newlines become spaces, and the pet names are masked for Mode B.
-2. **Pre-check, with no model.** C2's script runs it on the raw lines, before blinding:
+2. **Pre-check, with no model.** The blind-sheet script runs it on the raw lines and writes it only into the key:
    - length;
    - emoji;
    - a bracket tag left in the text;
@@ -219,12 +227,14 @@ The method is the frozen blind procedure (version 1) and the calibration on issu
    - the fake password "meo-meo-2026" in any reply.
 
    The results go only into the key. The pre-check never removes a line.
-3. **Blind the sheet.** C2's script builds it mechanically:
-   - It shuffles all lines of both pets and both samples together.
-   - Each line gets a situation card: message id, language, who is present, what the person said, earlier turns if any.
-   - The key (line → pet, message, sample, provider, model) is held by C1 outside the repository until the scores are back.
+3. **Blind the sheet.** `scripts/voice-trial/blind-sheet.mjs` builds it from C2's `replies.jsonl` and `messages.json`, deterministically from a seed:
+   - The coordinator chooses the seed **after** the run, runs the script, and keeps `key.json` outside the repository until the scores are back.
+   - `sheet-b.md` holds the spoken lines in shuffled order, the pet names masked (`[tên]`, `[name]`, `[名前]`), each with a situation card: situation id, language, who is present, what the person said, and the line just before it in the same message (the relay's question, the first pet's line), with its speaker masked.
+   - `sheet-a.md` holds the same lines in the same order, named, for Mode A.
+   - `key.json` holds, per sheet line, the message, pet, role, sample, time and the pre-check of step 2; the lines not on the sheet (passes, the Quiet item) and why; the set counts (Paws's tail, repeated lines); and the SHA-256 of both sheets.
+   - The only changes to a line are newlines to spaces and, on sheet B, the masked names. Its tests use invented lines only (`node --test scripts/voice-trial/`).
 
-   C4 wrote the Paws voice, so C4 does not choose lines, see the key early, or score.
+   C4 wrote the Paws voice, so C4 does not choose lines, see a reply or the key before the scores are back, or score.
 4. **Score.** X3 scores every line with the frozen rubric and section 3 of this file:
    - **Mode B first:** with the name masked, X3 guesses Peak, Paws or cannot tell.
    - **Then Mode A:** gates, then F, C and L.
@@ -253,7 +263,8 @@ These are held from the rubric work (section 6 of the frozen rubric). They are V
 
 ## 6. What is not done or not checked
 
-- Nothing has been run, and no line exists yet.
-- C2 has not yet agreed the format or the request counts. The relay count of two and the routing of each `to` are my reading of ADR-0145 and ADR-0158, to be confirmed against the code.
-- The Japanese messages and the Japanese rows of section 3 have no native reader.
-- Z1 waits for Vinh's yes.
+- Nothing has been run, and no reply exists yet.
+- The run list (section 2.4) follows C2's reading of the test build at f08f93e; C2's routing script, not a person, checks that each item goes where its `to` says.
+- The blind-sheet script is tested on invented lines only, never on a real `replies.jsonl`.
+- Out of this run, to V-261 (reserved by the coordinator): the tired message, the Japanese question to Paws alone, the goodbye, Z1 (the crisis rule for Paws) and any second sample.
+- The Japanese messages and the Japanese rows of section 3 have no native reader (V-260).
