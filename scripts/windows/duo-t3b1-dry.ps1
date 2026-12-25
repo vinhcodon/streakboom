@@ -65,6 +65,7 @@ Case "reopenbox" 1 @("FAIL\s+ending: the box is (hidden and does not come back|s
 Case "nodestroy" 1 @("FAIL\s+recreate: the bubble window is gone") @("-IdleFile", $idle, "-Fault", "nodestroy", "-Cases", "dblclick,recreate")
 Case "strayfront" 2 @("VOID\s+typing stopped: the window in front is neither", "evidence \(typing\): in front: .*; thread: active ", "evidence \(typing\): the program's windows: .*\[\d+ shown ", "evidence \(typing\): the program is running") @("-IdleFile", $idle, "-Fault", "strayfront", "-Cases", "typing", "-Trials", "2")
 Case "idle-notmet" 2 @("VOID\s+the person was not idle long enough") @("-IdleFile", $never, "-IdleCapSec", "3", "-Cases", "dblclick")
+Case "idle-hidden" 2 @("CASE\s+hidden", "VOID\s+the person was not idle long enough") @("-IdleFile", $never, "-IdleCapSec", "3", "-Cases", "tray,hidden")
 # R2: real text loss fails (before: exit 0)
 Case "dropletter" 1 @("FAIL\s+typing trial \d+ \(reply\): the text was not whole") @("-IdleFile", $idle, "-Fault", "dropletter", "-Cases", "typing", "-Trials", "2")
 Case "noline" 2 @("VOID\s+typing: inconclusive", "not counted: no reply arrived") @("-IdleFile", $idle, "-Fault", "noline", "-Cases", "typing", "-Trials", "2")
