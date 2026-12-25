@@ -1,6 +1,6 @@
 //! The duo (ADR-0139, ADR-0205): who is on the screen, Peak and Paws. **On in every build; `STREAKBOOM_DUO=0` switches it
-//! off, for baselines and tests.** The rule is the one of `app/src/lib/duo.ts` (pure logic, tested there);
-//! the tray needs it while the pet page may be hidden, so it is mirrored here with its own tests. The state is `duo.json` in the data
+//! off, for baselines and tests.** The rule lives here, with its tests, because the tray needs
+//! it while the pet page may be hidden. The state is `duo.json` in the data
 //! folder (not `pet.json`: a Stable build rewrites that file and drops fields it does not know).
 //!
 //! Paws has no window (ADR-0164 point 2): its presence is a state, membership of the chat. Peak goes in and out through a door at the edge of the screen.
@@ -774,7 +774,7 @@ mod tests {
         assert_eq!(DuoState::parse("{}").out(), vec![Id::Peak]);
     }
     #[test]
-    fn the_file_round_trips_and_matches_the_shape_of_duo_ts() {
+    fn the_file_round_trips() {
         let mut s = both();
         s.pets.paws.entrance = Some(Entrance { monitor: Some("m2".into()), edge: Edge::Left, along: 0.25 });
         s.pets.peak.tucked_at = 5;
@@ -884,6 +884,26 @@ mod tests {
         assert_eq!((r.monitor.as_deref(), m.id.as_str()), (Some("m1"), "m1"));
         assert!(resolve_entrance(&None, &[]).is_none());
         assert_eq!(resolve_entrance(&None, &[m1()]).unwrap().0.edge, Edge::Bottom);
+    }
+    #[test]
+    fn a_pet_at_any_entrance_stands_inside_the_monitor() {
+        for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+            for along in [0.0, 0.5, 1.0] {
+                let m = m1();
+                let ((x, y), _) = entrance_pos(&Entrance { monitor: None, edge, along }, &m, 120, 10);
+                let (bx, by) = (x + 10, y + 10); // the drawn pet inside its window
+                assert!(bx >= m.x && by >= m.y && bx + 120 <= m.x + m.w && by + 120 <= m.y + m.h, "{edge:?} {along}: {bx},{by}");
+            }
+        }
+    }
+    /// ADR-0090: a file an older build wrote, with everything it may hold about Paws, is read and written again with every field.
+    #[test]
+    fn a_file_of_an_older_build_keeps_every_field() {
+        let raw = r#"{"v":1,"pets":{"peak":{"out":true,"tuckedAt":7,"entrance":{"monitor":"m1","edge":"bottom","along":0.5}},"paws":{"out":true,"tuckedAt":9,"entrance":{"monitor":"m2","edge":"left","along":0.25}}}}"#;
+        let s = DuoState::parse(raw);
+        assert_eq!(s.pets.paws.entrance.as_ref().map(|e| (e.monitor.as_deref(), e.edge)), Some((Some("m2"), Edge::Left)));
+        let again: serde_json::Value = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(again, serde_json::from_str::<serde_json::Value>(raw).unwrap());
     }
     #[test]
     fn the_nearest_edge_is_learned_from_where_a_window_stands() {
