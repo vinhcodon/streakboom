@@ -2451,6 +2451,7 @@ fn hide_box(win: &tauri::WebviewWindow, g: u64) {
 
 /// The system's part of a hide, and the keyboard back to where it was.
 fn hide_window_of_box(win: &tauri::WebviewWindow) {
+    #[cfg(windows)]
     let had_keyboard = has_keyboard(win);
     crate::platform::hide_window(win); // the system call: the ambient box is shown by one too (ADR-0158, the same trap as Peak's window)
     // the keyboard goes back to the program the person was in. Left alone, a hidden box could stay the foreground window: the keys typed next went nowhere,
@@ -2579,7 +2580,7 @@ fn box_gap(app: &AppHandle) {
     let say = |l: &str| log(app, &format!("boxgap: {l}"));
     let Some(old) = app.get_webview_window(BOX_LABEL) else { return say("skipped: no box window") };
     if old.is_visible().unwrap_or(true) { return say("skipped: the box is showing"); }
-    let old_handle = old.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    let old_handle = crate::platform::own_handle(&old).unwrap_or(0);
     drop(old);
     let app2 = app.clone();
     let seen = BOX_COMPOSITION.lock().unwrap().generation;
@@ -2595,7 +2596,7 @@ fn box_gap(app: &AppHandle) {
     say(&format!("showing asked, the old window still recorded: {}", if app.get_webview_window(BOX_LABEL).is_some() { "yes" } else { "no" }));
     open_box_now(app);
     if let Err(why) = destroyer.join().unwrap_or(Err("the destroyer failed")) { say(&format!("rejected: {why}")); }
-    let new_handle = app.get_webview_window(BOX_LABEL).and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    let new_handle = app.get_webview_window(BOX_LABEL).and_then(|w| crate::platform::own_handle(&w)).unwrap_or(0);
     say(&format!("done: a new window: {}", if new_handle != 0 && new_handle != old_handle { "yes" } else { "no" }));
 }
 

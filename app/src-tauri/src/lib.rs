@@ -15,7 +15,7 @@ mod updater;
 
 use brain::{AiError, Kind, Turn};
 use layout::Area;
-use platform::{busy_now, hide_window, last_input_idle_ms, pointer_pos, primary_button_raw, precise_sleep, show_taking_keyboard, show_without_activating, take_keyboard, timer_period, window_rect_of};
+use platform::{busy_now, hide_window, last_input_idle_ms, own_handle, pointer_pos, primary_button_raw, precise_sleep, show_taking_keyboard, show_without_activating, take_keyboard, timer_period, window_rect_of};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -509,7 +509,7 @@ fn cat_covered_at(x: i32, y: i32, scale: f64, own: isize, raise: bool) -> bool {
 
 #[tauri::command]
 fn cover_probe(window: WebviewWindow, points: Vec<(i32, i32)>, raise: bool) -> Result<Vec<bool>, String> {
-    let own = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let own = own_handle(&window).ok_or("no window handle")?;
     let ask = |pts: &[(i32, i32)]| pts.iter().map(|(x, y)| ground::cover_at(own, *x, *y)).collect::<Vec<bool>>();
     let mut out = ask(&points);
     if raise && out.iter().any(|c| *c) {
@@ -749,7 +749,7 @@ fn gap_ensure(app: &AppHandle) {
         say("skipped: the bubble is showing");
         return ensure_bubble(app);
     }
-    let old_handle = old.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    let old_handle = own_handle(&old).unwrap_or(0);
     drop(old);
     let _ = app.run_on_main_thread(|| std::thread::sleep(Duration::from_millis(800)));
     let (posted, was_posted) = std::sync::mpsc::channel();
@@ -780,7 +780,7 @@ fn gap_ensure(app: &AppHandle) {
         Some(false) => say("TIMEOUT: the old window stayed recorded past the bound"),
         None => say("rejected: nothing was destroyed"),
     }
-    let new_handle = app.get_webview_window("bubble").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    let new_handle = app.get_webview_window("bubble").and_then(|w| own_handle(&w)).unwrap_or(0);
     say(&format!("done: replacement handle {new_handle}, a new window: {}", if new_handle != 0 && new_handle != old_handle { "yes" } else { "no" }));
 }
 
@@ -1596,8 +1596,8 @@ fn spawn_hit_test(app: AppHandle, win: WebviewWindow) {
             // 3 seconds while it lasts (it may have been busy the first time)
             if cover_checked.elapsed() >= Duration::from_secs(1) && win.is_visible().unwrap_or(false) {
                 cover_checked = Instant::now();
-                if let (Ok(pos), Ok(scale), Ok(h)) = (win.outer_position(), win.scale_factor(), win.hwnd()) {
-                    let covered = cat_covered_at(pos.x, pos.y, scale, h.0 as isize, true);
+                if let (Ok(pos), Ok(scale), Some(h)) = (win.outer_position(), win.scale_factor(), own_handle(&win)) {
+                    let covered = cat_covered_at(pos.x, pos.y, scale, h, true);
                     if covered != was_covered || (covered && cover_told.elapsed() >= Duration::from_secs(3)) {
                         was_covered = covered;
                         cover_told = Instant::now();
@@ -1645,7 +1645,7 @@ fn spawn_fast_pass(app: AppHandle, win: WebviewWindow) {
         return; // the second condition is for the A/B measurement of the cost (a test build, set by hand)
     }
     std::thread::spawn(move || {
-        let hwnd = win.hwnd().ok().map(|h| h.0 as isize);
+        let hwnd = own_handle(&win);
         let mut scale = win.scale_factor().unwrap_or(1.0);
         let mut scale_at = Instant::now();
         let epoch = Instant::now();
@@ -1829,7 +1829,7 @@ async fn screen_grid(app: AppHandle) -> Option<ScreenGrid> {
     let (gw, gh) = picture::grid_dims(w, h)?;
     // Peak's own windows (the pet, the bubble, the overlay) are taken out of the capture for the moment of taking it (they were found to be in it)
     // (only the ones that are on the screen: a hidden window is not in the picture, and Windows may refuse the change for it)
-    let hwnds: Vec<isize> = ["main", "bubble", "overlay"].iter().filter_map(|l| app.get_webview_window(l)).filter(|w| w.is_visible().unwrap_or(false)).filter_map(|w| w.hwnd().ok()).map(|h| h.0 as isize).collect();
+    let hwnds: Vec<isize> = ["main", "bubble", "overlay"].iter().filter_map(|l| app.get_webview_window(l)).filter(|w| w.is_visible().unwrap_or(false)).filter_map(|w| own_handle(&w)).collect();
     // the diagnostic picture with our windows in it (the count of `own_cells` on the overlay) is taken only while the overlay is open
     let diagnostic = app.get_webview_window("overlay").is_some();
     let hwnds_n = hwnds.len();

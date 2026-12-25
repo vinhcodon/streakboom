@@ -43,6 +43,11 @@ pub fn take_keyboard(win: &WebviewWindow) -> Result<(), String> {
     Err("not checked on this platform".into())
 }
 
+/// No system handle here yet: whoever needs one is told there is none.
+pub fn own_handle(_win: &WebviewWindow) -> Option<isize> {
+    None
+}
+
 pub fn show_without_activating(win: &WebviewWindow) {
     let _ = win.show();
 }
