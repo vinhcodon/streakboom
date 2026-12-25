@@ -53,6 +53,7 @@ $compare = Join-Path $repo "scripts\upgrade\compare-data.mjs"
 $identifier = "com.streakboom.releasecheck"
 $sampleMs = 50; $maxGapMs = 500; $identityEveryMs = 500
 $identitySec = [Math]::Min(20, $RunSec * 0.5) # the program must have written into its own folders by then
+$lateSec = [Math]::Max(10, $identitySec) # a program that has not is watched this much longer, only to say whether it writes late or not at all: VOID either way
 
 function Refuse([string]$Why) { if ($Root -and (Test-Path $Root)) { Add-Content (Join-Path $Root "runner.txt") "REFUSED: $Why" }; Write-Output "REFUSED: $Why"; exit 2 }
 
@@ -149,8 +150,15 @@ try {
       $el = ([DateTime]::UtcNow - $t0).TotalSeconds
       $sf = Get-StartFolder @($Data, $OwnLocal) $realList $startUtc
       if ($sf.other.Count) { $identity = "FAIL"; $idDetail = "the program wrote into another identifier's folder: " + (($sf.other | Select-Object -First 5) -join " ") }
-      elseif ($sf.own.Count) { $identity = "pass"; $idDetail = "wrote into its own folders {0:N1} s after the start, e.g. {1}" -f $el, $sf.own[0] }
-      elseif ($el -ge $identitySec) { $identity = "VOID"; $idDetail = "the program wrote into no releasecheck folder within $identitySec s: its identity is not shown" }
+      elseif ($sf.own.Count) { # judged by the file's own time, not by when this loop saw it: a slow poll does not make a program late
+        $at = Get-FirstWriteSec $sf.own $startUtc; if ($null -eq $at) { $at = $el }
+        if ($at -le $identitySec) { $identity = "pass"; $idDetail = "wrote into its own folders {0:N1} s after the start, e.g. {1}" -f $at, $sf.own[0] }
+        else { $identity = "VOID"; $idDetail = "the program wrote late: the first file in its own folders is from {0:N1} s after the start, the limit is {1} s (a slow start, not a missing write); e.g. {2}" -f $at, $identitySec, $sf.own[0] }
+      }
+      elseif ($el -ge $identitySec + $lateSec) {
+        $gp = Get-Process -Id $rootPid -ErrorAction SilentlyContinue
+        $identity = "VOID"; $idDetail = "the program never wrote into a releasecheck folder: nothing within {0:N0} s (the limit is {1} s); it {2}" -f $el, $identitySec, $(if ($gp) { "is still running and used {0:N1} s of processor time" -f $gp.CPU } else { "had ended" })
+      }
       else { Start-Sleep -Milliseconds $identityEveryMs }
     }
     if ($identity -eq "pass") { # nothing is typed before the identity is shown

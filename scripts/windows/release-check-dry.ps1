@@ -54,12 +54,17 @@ $faults = [ordered]@{
   "dropkey"   = @("upgrade-0.11.11", "upgrade-0.11.11/shortcut kept=FAIL", 1)
   "wrongfolder" = @("plain", "all/real data unchanged=FAIL plain/identity=FAIL", 1)
   "silent"    = @("plain", "plain/identity=VOID", 2)
+  "late"      = @("plain", "plain/identity=VOID", 2)
+  "latewrong" = @("plain", "all/real data unchanged=FAIL plain/identity=FAIL", 1)
 }
+# the row says which it was, so that a slow machine is told from a fault (C1 c1-c3-t6-builds-3)
+$idText = @{ "silent" = "never wrote into a releasecheck folder: .*still running"; "late" = "wrote late: the first file in its own folders is from [\d.]+ s after the start, the limit is"; "latewrong" = "wrote into another identifier's folder" }
 foreach ($f in $faults.Keys) {
   $case = $faults[$f][0]
   $r = Invoke-Check "fault-$f" @("-Fault", $f, "-FaultCase", $case) @($case)
   $np = (@(NotPass $r) | Sort-Object) -join " "
-  Check ($r.code -eq $faults[$f][2] -and $np -eq $faults[$f][1]) "fault ${f}: only '$($faults[$f][1])' (exit $($faults[$f][2])); got exit $($r.code): $np"
+  Check ($r.code -eq $faults[$f][2] -and $np -eq $faults[$f][1]) "fault ${f}: only '$($faults[$f][1])' (exit $($faults[$f][2])); got exit $($r.code): $np$(if ($np -ne $faults[$f][1]) { '; ' + (@($r.rows | Where-Object { $_.check -eq 'identity' } | ForEach-Object { $_.detail }) -join ' ') })"
+  if ($idText[$f]) { $d = (@($r.rows | Where-Object { $_.check -eq "identity" }) | Select-Object -First 1).detail; Check ($d -match $idText[$f]) "fault ${f}: the identity row says which it was; got: $d" }
 }
 $r = Invoke-Check "fault-exit" @("-Fault", "exit", "-FaultCase", "plain") @("plain")
 Check ($r.code -eq 2 -and (@(NotPass $r) -contains "plain/started=VOID")) "fault exit: a program that ends early is VOID, not passed; got exit $($r.code): $((NotPass $r) -join ' ')"
@@ -76,9 +81,19 @@ $cf = Join-Path $Scratch "conn.txt"; "0,142.250.1.1,443,Established" | Set-Conte
 Check ((@(Get-RemoteConnections @(4242) $cf)).Count -eq 0 -and (@(Get-RemoteConnections @(0) $cf)).Count -eq 1) "the connection probe counts only the given processes"
 "0,127.0.0.1,443,Established`n0,::1,443,Established`n0,10.0.0.5,80,Listen`n0,10.0.0.6,443,SynSent" | Set-Content $cf
 Check (((@(Get-RemoteConnections @(0) $cf)) -join "|") -eq "10.0.0.6:443 SynSent") "loopback and listening sockets are not counted; an attempt (SynSent) is"
-$tm = @([ReleaseProbe.Tcp]::Rows() | Where-Object { $_[3] -eq "Established" } | ForEach-Object { "$($_[0]),$($_[1]),$($_[2])" } | Sort-Object)
-$tn = @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | ForEach-Object { "$($_.OwningProcess),$($_.RemoteAddress),$($_.RemotePort)" } | Sort-Object)
-Check (@(Compare-Object $tm $tn).Count -le 2) "the fast table reader agrees with Get-NetTCPConnection ($($tm.Count) and $($tn.Count) established rows; at most 2 may differ as connections come and go)"
+# the two readers are read in turn, slow, fast, slow, fast: a connection that both slow reads have must be in the fast read between them, and one that both fast
+# reads have must be in the slow read between them. One that comes or goes meanwhile is in only one of a pair and says nothing, so no difference is allowed.
+function Get-TableMisses([string[]]$Slow1, [string[]]$Fast1, [string[]]$Slow2, [string[]]$Fast2) {
+  @($Slow1 | Where-Object { $_ -and $Slow2 -contains $_ -and $Fast1 -notcontains $_ } | ForEach-Object { "the fast reader misses $_" })
+  @($Fast1 | Where-Object { $_ -and $Fast2 -contains $_ -and $Slow2 -notcontains $_ } | ForEach-Object { "Get-NetTCPConnection misses $_" })
+}
+Check (@(Get-TableMisses @("a", "b", "gone") @("a", "b", "new") @("a", "b", "new", "blip") @("a", "b", "new2")).Count -eq 0) "the table comparison: connections that come and go between the reads are not counted"
+Check ((@(Get-TableMisses @("a", "b") @("a") @("a", "b") @("a")) -join "|") -eq "the fast reader misses b" -and (@(Get-TableMisses @("a") @("a", "c") @("a") @("a", "c")) -join "|") -eq "Get-NetTCPConnection misses c") "the table comparison: one missing connection that stays is found, on either side"
+$readFast = { @([ReleaseProbe.Tcp]::Rows() | Where-Object { $_[3] -eq "Established" } | ForEach-Object { "$($_[0]),$($_[1]),$($_[2])" } | Sort-Object -Unique) }
+$readSlow = { @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | ForEach-Object { "$($_.OwningProcess),$($_.RemoteAddress),$($_.RemotePort)" } | Sort-Object -Unique) }
+$ts1 = & $readSlow; $tf1 = & $readFast; $ts2 = & $readSlow; $tf2 = & $readFast
+$miss = @(Get-TableMisses $ts1 $tf1 $ts2 $tf2); $stay = @($ts1 | Where-Object { $ts2 -contains $_ }).Count
+Check ($stay -gt 0 -and $miss.Count -eq 0) "the fast table reader agrees with Get-NetTCPConnection on every connection that stayed ($stay of $(@($ts1).Count) and $(@($ts2).Count) read)$(if ($miss.Count) { ': ' + ($miss.Count) + ' missed' })"
 
 # the invitation step's two rules, on their own (C2 on f1d0f4a): the click only on the primary screen; input only to a process of the program's own job
 . (Join-Path $here "lib\proc-sample.ps1"); . (Join-Path $here "lib\release-invite.ps1")

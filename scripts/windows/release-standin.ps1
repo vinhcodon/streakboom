@@ -4,11 +4,12 @@
 #   -Fault connect: a real TCP connection to this machine's own non-loopback address (a listener in this process), held for a second. Nothing leaves the machine.
 #   -Fault blip: the same connection, opened and closed within about 10 ms (the watch may miss it: that is the stated limit).
 #   At its start it writes into its own local folder (-Local), as WebView2 does in the real build; -Fault wrongfolder writes into another identifier's folder
-#   (-Real) instead, as a duospike build would; -Fault silent writes nowhere.
+#   (-Real) instead, as a duospike build would; -Fault silent writes nowhere; late and latewrong write there only after the check's identity limit (half of -Sec).
 param([string]$Data, [double]$Sec = 6, [string]$Fault = "none", [string]$Real = "", [string]$Local = "")
 $ErrorActionPreference = "Stop"
 Start-Sleep -Milliseconds 300
-$startDir = switch ($Fault) { "wrongfolder" { $Real } "silent" { "" } default { $Local } }
+if ($Fault -in @("late", "latewrong")) { Start-Sleep -Milliseconds ([int]($Sec * 500 + 1000)) }
+$startDir = switch ($Fault) { { $_ -in @("wrongfolder", "latewrong") } { $Real } "silent" { "" } default { $Local } }
 if ($startDir) { New-Item -ItemType Directory -Path (Join-Path $startDir "EBWebView") -Force | Out-Null; Set-Content -LiteralPath (Join-Path $startDir "EBWebView\standin-start.txt") "start" }
 switch ($Fault) {
   "readcmd" { Remove-Item -LiteralPath (Join-Path $Data "duo-cmd.txt") -ErrorAction SilentlyContinue } # a test build: runs the line and removes the file

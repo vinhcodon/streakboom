@@ -85,7 +85,7 @@ It runs on `release-standin.ps1` in scratch folders, with a scratch lock and a s
 - Each fault gives only its own outcome:
   - FAIL for: the command file read; a log, dump or result file written; a shortcut held; a saved shortcut forgotten; the real data touched; a real connection; a field dropped; a value reset;
   - VOID for: both files left unwritten, a program that ends early, and a watch that missed 900 ms;
-  - the identity: a write into another identifier's folder is FAIL, no write at the start is VOID, and either stops the run before the next case.
+  - the identity: a write into another identifier's folder is FAIL, no write within the limit is VOID, and either stops the run before the next case. A VOID says which it was: a program that wrote late, and when, or one that never wrote (it is watched at least 10 s past the limit to tell). Nothing is typed in that time;
 - Its 10 ms connection is recorded as caught or missed, without a verdict.
 - The upgrade compare's tests pass (`scripts/upgrade/compare-data.test.mjs`). In a copy, each exactness check is weakened in turn: the kind of a filled empty list or object, `tour.done` only from false to true, `keptCheck` only to a day of the run. With any one weakened, a test must then fail.
 - The table reader is compared with `Get-NetTCPConnection`.

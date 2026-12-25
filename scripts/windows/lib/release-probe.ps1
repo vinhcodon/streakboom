@@ -279,6 +279,16 @@ function Get-StartFolder([string[]]$Own, [string[]]$Other, [DateTime]$Since) {
   $newer = { param($fs) @(foreach ($f in $fs) { if (Test-Path -LiteralPath $f) { Get-ChildItem -LiteralPath $f -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -gt $Since -or $_.CreationTimeUtc -gt $Since } | ForEach-Object { $_.FullName } } }) }
   [pscustomobject]@{ own = (& $newer $Own); other = (& $newer $Other) }
 }
+# When the first of the given files was written, in seconds after $Since (its creation, or its last write if it was there before); $null if none can be read.
+function Get-FirstWriteSec([string[]]$Files, [DateTime]$Since) {
+  $first = $null
+  foreach ($p in $Files) {
+    $i = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; if (-not $i) { continue }
+    $t = if ($i.CreationTimeUtc -gt $Since) { $i.CreationTimeUtc } else { $i.LastWriteTimeUtc }
+    if ($null -eq $first -or $t -lt $first) { $first = $t }
+  }
+  if ($null -eq $first) { $null } else { ($first - $Since).TotalSeconds }
+}
 
 # The no-provider guarantee (the coordinator's choice, 2026-12-25): the build's commit contains the commit that makes the provider guard refuse the releasecheck
 # identifier. The checked build therefore differs from the release in that one refusal.
