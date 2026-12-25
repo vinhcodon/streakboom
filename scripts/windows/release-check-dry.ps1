@@ -27,7 +27,7 @@ if (@(Get-HotkeysHeld).Count) { "VOID: Ctrl+Alt+P or Ctrl+Alt+Shift+P is held by
 
 # 1. the clean stand-in, all four cases
 $r = Invoke-Check "clean" @() @("plain", "flags", "upgrade-0.10.0", "upgrade-0.11.11")
-Check ($r.code -eq 0 -and $r.rows.Count -eq 29 -and @(NotPass $r).Count -eq 0) "clean: every check of the four cases passes, identity and real data included (29 rows, exit 0); got exit $($r.code), $($r.rows.Count) rows, not passed: $((NotPass $r) -join ' ')"
+Check ($r.code -eq 0 -and $r.rows.Count -eq 32 -and @(NotPass $r).Count -eq 0) "clean: every check of the four cases passes, identity, shortcut and real data included (32 rows, exit 0); got exit $($r.code), $($r.rows.Count) rows, not passed: $((NotPass $r) -join ' ')"
 Check (-not (Test-Path $r.data) -and -not (Test-Path $r.lock)) "clean: the data folder is removed and the scratch lock released"
 $rt = Get-Content (Join-Path $r.root "runner.txt") -Raw
 Check ($rt -match 'case flags: env \[STREAKBOOM_DUO_FAKE=1 STREAKBOOM_DUO_NOBRAIN=1 STREAKBOOM_TEST_NO_BRAIN=1\]' -and $rt -match 'case plain: env \[\]') "clean: the flags case has the three variables and the plain case none"
@@ -47,6 +47,7 @@ $faults = [ordered]@{
   "lose"      = @("upgrade-0.11.11", "upgrade-0.11.11/pet kept=FAIL", 1)
   "reset"     = @("upgrade-0.10.0", "upgrade-0.10.0/pet kept=FAIL", 1)
   "nowrite"   = @("upgrade-0.10.0", "upgrade-0.10.0/memory kept=VOID upgrade-0.10.0/pet kept=VOID", 2)
+  "dropkey"   = @("upgrade-0.11.11", "upgrade-0.11.11/shortcut kept=FAIL", 1)
   "wrongfolder" = @("plain", "all/real data unchanged=FAIL plain/identity=FAIL", 1)
   "silent"    = @("plain", "plain/identity=VOID", 2)
 }

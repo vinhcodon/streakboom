@@ -46,7 +46,7 @@
 # and log lines, its own Peak, bubble and box windows, read with UI Automation), the window in front is the one the stand-in program says (never taken),
 # letters are set through UI Automation, Esc, clearing and the real shortcut go to the stand-in through a file, a fake idle file is used. What stays live-only:
 # SendInput, SetForegroundWindow and the real window in front, the idle reading, the real program's routing, windows, keyboard rights and lines.
-param([string]$Exe = "", [Parameter(Mandatory = $true)][string]$Out,
+param([string]$Exe = "", [Parameter(Mandatory = $true)][string]$Out, [string]$ApprovedSha256 = "",
       [string]$Data = "$env:APPDATA\com.streakboom.duospike",
       [string[]]$Cases = @("dblclick,shortcut,tray,hidden,asleep,second,visit,ending,passive,recreate,typing"), # a list or one comma string (-File passes a list as one string)
       [int]$Trials = 20, [int]$KeyMs = 70, [int]$Seed = 0, [int]$RecreateWaitSec = 55, [int]$StartWaitSec = 9,
@@ -502,7 +502,7 @@ $runStart = NowMs; $code = 0; $script:proc = $null; $script:standinProc = $null;
 Note "INFO" ("T3b1 harness; cases {0}; seed {1}; {2}" -f ($list -join ","), $Seed, $(if ($Dry) { "DRY RUN (the stand-in program; no key sent)" } else { "exe sha256 " + (Get-FileHash $Exe -Algorithm SHA256).Hash }))
 try {
   if (-not $Dry -or $Lease) { $lk = Assert-LiveLease $LockFile $Lease $(if ($Dry) { 0 } else { $NeedMinutes }); Note "INFO" ("holds the live-test lease {0} (owner {1}, ticket {2}), expires {3}" -f $lk.id, $lk.owner, $lk.ticket, $lk.expires.ToString("o")) }
-  if (-not $Dry) { . (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "exe-identity.ps1"); try { Assert-ExeIdentity $Exe $Data } catch { VoidErr $_.Exception.Message } }
+  if (-not $Dry) { . (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "exe-identity.ps1"); try { Assert-ExeIdentity $Exe $Data -ApprovedSha256 $ApprovedSha256 } catch { VoidErr $_.Exception.Message } }
   if (-not $Dry -and (Get-Process streakboom* -ErrorAction SilentlyContinue)) { VoidErr "a streakboom program is running: not touching it" }
   if (-not (Test-Path $Data)) { VoidErr "no data folder $Data (the runner makes it)" }
   CheckNoProvider # the earlier program's log, before it is removed

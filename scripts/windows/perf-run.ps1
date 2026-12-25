@@ -23,13 +23,13 @@
 # WebView2 processes stay in it), the real program's lines and timings, exe identity.
 #
 # Example (live, once the coordinator has booked the slot and Vinh has given the go):
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\perf-run.ps1 -Lease <id> -Exe <T3 build>\streakboom.exe -Root D:\perf\t5-seg1 `
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\perf-run.ps1 -Lease <id> -Exe <T3 build>.exe -ApprovedSha256 <its SHA-256> -Root D:\perf\t5-seg1 `
 #     -Plan scripts\perf\scenarios\baseline-solo.json=3,scripts\perf\scenarios\t5-duo.json=3,scripts\perf\scenarios\baseline-solo.json=3
 param([Parameter(Mandatory = $true)][string]$Lease, [Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Root,
       [Parameter(Mandatory = $true)][string[]]$Plan, [string]$BaselineExe = "",
       [string]$Data = "$env:APPDATA\com.streakboom.duospike", [string]$LockFile = "", [string]$ProcessFilter = "streakboom*",
       [switch]$Dry, [double]$TimeScale = 1, [string]$FakeProgram = "", [string]$Fault = "none",
-      [switch]$AllowBattery, [string]$DryPower = "", [string]$DryPowerEvents = "")
+      [switch]$AllowBattery, [string]$DryPower = "", [string]$DryPowerEvents = "", [string]$ApprovedSha256 = "") # one SHA-256, or the build's and the baseline's with a comma
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent (Split-Path -Parent $here)
@@ -79,7 +79,7 @@ if (-not $Dry) {
   foreach ($b in $builds) { if (Test-Path $b) { Assert-ProviderGuard $b } } # before the identity and the process checks: reads the exe only
   if (Get-Process $ProcessFilter -ErrorAction SilentlyContinue) { throw "a streakboom program is running: not run (the lock is kept)" }
   . (Join-Path $here "exe-identity.ps1")
-  foreach ($b in $builds) { if (-not (Test-Path $b)) { throw "no build at $b (the lock is kept)" }; Assert-ExeIdentity $b $Data }
+  foreach ($b in $builds) { if (-not (Test-Path $b)) { throw "no build at $b (the lock is kept)" }; Assert-ExeIdentity $b $Data -ApprovedSha256 @($ApprovedSha256 -split ',') }
 }
 . (Join-Path $here "lib\proc-sample.ps1")
 

@@ -3,7 +3,8 @@
 # shows, from outside the program:
 #   - the developer command file duo-cmd.txt is neither read nor removed, and no duo-log.txt, duo-dump.txt or duo-cmd-result.txt appears;
 #   - STREAKBOOM_DUO_FAKE, STREAKBOOM_DUO_NOBRAIN and STREAKBOOM_TEST_NO_BRAIN change none of that (case "flags");
-#   - no global shortcut is held: Ctrl+Alt+P and Ctrl+Alt+Shift+P stay free while the program runs (they must be free before it starts);
+#   - no global shortcut is held on fresh data: Ctrl+Alt+P and Ctrl+Alt+Shift+P stay free while the program runs (they must be free before it starts), and
+#     none is saved; in upgrade-0.11.11 a shortcut the person saved (duo-keys.json, Ctrl+Alt+P) stays registered and saved (Codex on #29);
 #   - files written by 0.10.0 and 0.11.11 (synthetic, made by those versions' own code) still read: what the program writes back keeps every field and value
 #     they had, except what a run moves by itself (scripts/upgrade/compare-data.mjs). A file the program did not write in the run is VOID, never a pass;
 #   - the main process opens no TCP connection to another machine, watched every 50 ms from its start to its end (a second line, see below);
@@ -17,7 +18,7 @@
 # is the provider guard, which refuses the identifier com.streakboom.releasecheck before any key is read (the coordinator's choice, 2026-12-25). So THE CHECKED
 # BUILD DIFFERS FROM THE RELEASE IN THAT ONE REFUSAL. The run refuses to start unless the build record's commit contains the guard's commit (-GateCommit).
 # Identity (c1-c3-live-72): every build carries the text of both test identifiers, so the exe's strings do not decide. The build record next to the exe
-# (release-check-build.ps1: config, commit, SHA-256) must match, and in each case the program must write into the releasecheck folders and into no other
+# (test-build.ps1: identifier, config, commit, SHA-256) must match, the exe's SHA-256 must be the approved one (-ApprovedSha256), and in each case the program must write into the releasecheck folders and into no other
 # identifier's within the first seconds; otherwise the run stops there, before anything is typed (FAIL if it wrote elsewhere, VOID if it wrote nowhere).
 # The connection watch is the second line: it samples the TCP table every 50 ms, so a connection that opens and closes inside one gap can be missed; a gap over
 # 500 ms anywhere from the program's start to its end makes the case VOID.
@@ -25,15 +26,15 @@
 #
 # Live (the coordinator's slot and Vinh's go; holds the lease of D:\Claude\projects\streakboom-live.lock):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\release-check.ps1 -Lease <id> -Exe <releasecheck build> -Root <new folder>
-#     -NoProviderBy Gate -GateCommit <sha>
+#     -NoProviderBy Gate -GateCommit <sha> -ApprovedSha256 <the build's SHA-256>
 # Exit 0: every check passed; 1: a check failed; 2: refused, or a check VOID (not shown) and none failed.
 param(
   [string]$Lease = "", [string]$Exe = "", [string]$Root = "", [string]$Data = "$env:APPDATA\com.streakboom.releasecheck",
   [string]$RealData = "$env:APPDATA\com.streakboom.app,$env:LOCALAPPDATA\com.streakboom.app,$env:APPDATA\com.streakboom.preview,$env:LOCALAPPDATA\com.streakboom.preview,$env:APPDATA\com.streakboom.duospike,$env:LOCALAPPDATA\com.streakboom.duospike",
   [string]$OwnLocal = "$env:LOCALAPPDATA\com.streakboom.releasecheck",
   [string]$LockFile = "D:\Claude\projects\streakboom-live.lock", [ValidateSet("", "Gate")][string]$NoProviderBy = "",
-  [string]$GateCommit = "", [double]$RunSec = 90, [string]$Cases = "plain,flags,upgrade-0.10.0,upgrade-0.11.11,invite,invite-flags",
-  [switch]$Dry, [string]$Fault = "none", [string]$FaultCase = "", [string]$DryConnections = "", [switch]$DryHotkeyTaken, [int]$DryStallMs = 0
+  [string]$GateCommit = "", [string]$ApprovedSha256 = "", [double]$RunSec = 90, [string]$Cases = "plain,flags,upgrade-0.10.0,upgrade-0.11.11,invite,invite-flags",
+  [string]$SavedShortcutCase = "upgrade-0.11.11", [switch]$Dry, [string]$Fault = "none", [string]$FaultCase = "", [string]$DryConnections = "", [switch]$DryHotkeyTaken, [int]$DryStallMs = 0
 )
 $ErrorActionPreference = "Stop"
 $caseList = @($Cases -split "[,\s]+" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -62,12 +63,12 @@ try { $null = Assert-LiveLease $LockFile $Lease 15 } catch { Refuse $_.Exception
 if ((Split-Path ([IO.Path]::GetFullPath($Data).TrimEnd('\')) -Leaf) -ne $identifier -and -not $Dry) { Refuse "the data folder must be $identifier's own" }
 foreach ($r in @($realList + $OwnLocal)) { if ($r -ne $OwnLocal -and [IO.Path]::GetFullPath($r).TrimEnd('\') -ieq [IO.Path]::GetFullPath($Data).TrimEnd('\')) { Refuse "the data folder is one of the real data folders" } }
 if (-not $Dry) {
-  try { Assert-ExeIdentity -Exe $Exe -Data $Data -Approved @($identifier) } catch { Refuse $_.Exception.Message }
+  try { Assert-ExeIdentity -Exe $Exe -Data $Data -Approved @($identifier) -ApprovedSha256 $ApprovedSha256 } catch { Refuse $_.Exception.Message } # the record and the approved SHA-256
   if (@(Get-Process "streakboom*" -ErrorAction SilentlyContinue).Count) { Refuse "a Streakboom program is running: the machine is not quiet, and the real data folder could change" }
 }
 if ($NoProviderBy -ne "Gate") { Refuse "no -NoProviderBy Gate: the key entry is shared by every identifier, so a run needs the provider guard's refusal of $identifier in the build" }
-if (-not $Dry) { $bad = @(Test-BuildRecord $Exe $repo $GateCommit); if ($bad.Count) { Refuse ("the build record does not match: " + ($bad -join "; ")) } }
 $BuildCommit = if ($Dry) { "dry" } else { Get-BuildCommit $Exe }
+if (-not $Dry -and -not (Test-GateInBuild $repo $GateCommit $BuildCommit)) { Refuse "the build record's commit '$BuildCommit' does not contain the guard's commit '$GateCommit'" }
 if (Test-Path -LiteralPath $Data) {
   if (-not (Test-Path -LiteralPath (Join-Path $Data ".releasecheck-seeded"))) { Refuse "$Data exists and was not made by this check: look at it first" }
   Remove-Item -LiteralPath $Data -Recurse -Force
@@ -99,6 +100,9 @@ try {
       $old = Join-Path $fixtures $v
     } else { Set-ReturningUser $Data }
     Set-Content -LiteralPath (Join-Path $Data "duo-cmd.txt") "dump" -Encoding ascii
+    # the shortcut (ADR-0205; Codex on #29): fresh data has none and must keep none; upgrade-0.11.11 carries one the person saved, which must stay set
+    $savedKey = $case -eq $SavedShortcutCase
+    if ($savedKey) { [IO.File]::WriteAllText((Join-Path $Data "duo-keys.json"), '{"box":"Ctrl+Alt+P"}', [Text.Encoding]::ASCII) }
     $before = Get-DevFileState $Data
     $stamp = @{}; foreach ($k in @("pet", "memory")) { $p = Join-Path $Data "$k.json"; $stamp[$k] = $(if (Test-Path $p) { (Get-Item $p).LastWriteTimeUtc } else { [DateTime]::MinValue }) }
     Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | ForEach-Object { Remove-Item "env:$($_.Name)" }
@@ -151,7 +155,15 @@ try {
     Result $case "cmd file kept" (PassFail ($after.cmdPresent -and $after.cmdHash -eq $before.cmdHash)) $(if (-not $after.cmdPresent) { "duo-cmd.txt was removed" } elseif ($after.cmdHash -ne $before.cmdHash) { "duo-cmd.txt changed" } else { "" })
     Result $case "no dev files" (PassFail ($after.written.Count -eq 0)) ($after.written -join " ")
     foreach ($ir in $inviteRows) { Result $case $ir.check $ir.outcome $ir.detail }
-    Result $case "no shortcut" $(if (-not $probed) { "VOID" } else { PassFail ($hot.Count -eq 0) }) ($hot -join " ")
+    $kp = Join-Path $Data "duo-keys.json"
+    $keyBox = if (Test-Path -LiteralPath $kp) { try { [string](Get-Content -LiteralPath $kp -Raw | ConvertFrom-Json).box } catch { "unreadable" } } else { "" }
+    if ($savedKey) {
+      $okKept = $probed -and (($hot | Sort-Object) -join ",") -eq "Ctrl+Alt+P" -and $keyBox -eq "Ctrl+Alt+P"
+      Result $case "shortcut kept" $(if (-not $probed) { "VOID" } else { PassFail $okKept }) ("held while running: [{0}]; saved in duo-keys.json: '{1}' (expected Ctrl+Alt+P for both)" -f ($hot -join " "), $keyBox)
+    } else {
+      Result $case "no shortcut" $(if (-not $probed) { "VOID" } else { PassFail ($hot.Count -eq 0) }) ($hot -join " ")
+      Result $case "shortcut unset" (PassFail ($keyBox -eq "")) $(if ($keyBox) { "duo-keys.json holds '$keyBox' on fresh data" } else { "no shortcut saved" })
+    }
     $watchDetail = "{0} samples, largest gap {1:N0} ms (start to first sample included){2}" -f $samples, $maxGap, $(if ($w.error) { "; the watch stopped: $($w.error)" } else { "" })
     $connOutcome = if ($conns.Count) { "FAIL" } elseif ($maxGap -gt $maxGapMs -or $w.error -or -not $w.finished -or $samples -lt 2) { "VOID" } else { "pass" }
     Result $case "no remote connection" $connOutcome $(if ($conns.Count) { ((@($conns | Select-Object -Unique)) -join " ") + "; $watchDetail" } else { $watchDetail })

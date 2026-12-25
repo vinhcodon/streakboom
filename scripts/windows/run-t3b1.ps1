@@ -4,7 +4,7 @@
 # Needs the coordinator's booked slot and Vinh's go. Hands off the machine for the whole run (about 25 minutes).
 param([Parameter(Mandatory = $true)][string]$Lease, [Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Root,
       [string]$Data = "$env:APPDATA\com.streakboom.duospike", [string]$LockFile = "", [string[]]$Cases = @(),
-      [string]$Harness = "", [int]$NeedMinutes = 35, [switch]$Dry, [string]$HarnessArgs = "", [string]$ProcessFilter = "streakboom*", [string]$Repeat = "") # -Repeat "k/n": which of the planned repeats this is, recorded
+      [string]$Harness = "", [int]$NeedMinutes = 35, [switch]$Dry, [string]$HarnessArgs = "", [string]$ProcessFilter = "streakboom*", [string]$Repeat = "", [string]$ApprovedSha256 = "") # -Repeat "k/n": which of the planned repeats this is, recorded
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here "live-lock.ps1")
@@ -14,7 +14,7 @@ if ($Dry -and ($Data -eq "$env:APPDATA\com.streakboom.duospike")) { throw "a dry
 $null = Assert-LiveLease $LockFile $Lease $NeedMinutes # before the process check, the backup or any data use
 if (-not $Dry -and (Get-Process $ProcessFilter -ErrorAction SilentlyContinue)) { throw "a streakboom program is running: not run (the lock is kept)" }
 if (-not $Dry -and -not (Test-Path $Exe)) { throw "no build at $Exe (the lock is kept)" }
-if (-not $Dry) { . (Join-Path $here "exe-identity.ps1"); Assert-ExeIdentity $Exe $Data } # before any backup or start (the lock is kept)
+if (-not $Dry) { . (Join-Path $here "exe-identity.ps1"); Assert-ExeIdentity $Exe $Data -ApprovedSha256 $ApprovedSha256 } # the record and the approved SHA-256, before any backup or start (the lock is kept)
 if (-not (Test-Path $Data)) { New-Item -ItemType Directory -Force $Data | Out-Null } # absent or empty is a valid start (the program writes its files on a first start); the restore puts it back empty
 if (Test-Path (Join-Path $Root "runner.txt")) { throw "$Root already holds a run: a run never writes over an earlier one (the lock is kept)" }
 New-Item -ItemType Directory -Force $Root | Out-Null
@@ -33,7 +33,7 @@ $dryArg = @(); if ($Dry) { $dryArg = @("-Dry") }
 $code = $null; $same = $false; $stopped = $false
 try {
   $ErrorActionPreference = "Continue" # the harness's own exit code is the result; a line on its error stream must not stop the restore
-  & powershell -NoProfile -ExecutionPolicy Bypass -File $Harness -Exe $Exe -Out $out -Data $Data -Lease $Lease -LockFile $LockFile @caseArg @dryArg @extra *> "$out-console.txt"
+  & powershell -NoProfile -ExecutionPolicy Bypass -File $Harness -Exe $Exe -Out $out -Data $Data -Lease $Lease -LockFile $LockFile -ApprovedSha256 "$ApprovedSha256" @caseArg @dryArg @extra *> "$out-console.txt"
   $code = $LASTEXITCODE
   $ErrorActionPreference = "Stop"
 } finally {

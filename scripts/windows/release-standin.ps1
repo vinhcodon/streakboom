@@ -21,6 +21,15 @@ switch ($Fault) {
     [void][StandIn.Hk]::RegisterHotKey([IntPtr]::Zero, 7, 0x4003, 0x50) # Ctrl+Alt+P, held until the process ends
   }
 }
+# a saved shortcut is registered as the app does (duo_keys.rs), unless -Fault dropkey forgets it
+$kp = Join-Path $Data "duo-keys.json"
+if (Test-Path -LiteralPath $kp) {
+  if ($Fault -eq "dropkey") { [IO.File]::WriteAllText($kp, '{"box":""}') }
+  elseif ((Get-Content -LiteralPath $kp -Raw | ConvertFrom-Json).box -eq "Ctrl+Alt+P") {
+    Add-Type -Namespace StandIn -Name Hk2 -MemberDefinition '[DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint m, uint vk);'
+    [void][StandIn.Hk2]::RegisterHotKey([IntPtr]::Zero, 8, 0x4003, 0x50)
+  }
+}
 if ($Fault -in @("connect", "blip")) {
   $ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' -and $_.AddressState -eq "Preferred" } | Select-Object -First 1
   if ($ip) {

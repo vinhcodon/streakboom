@@ -135,21 +135,9 @@ function Compare-FolderPrint([string[]]$Before, [string[]]$After) {
 
 # The build's identity (C1 c1-c3-live-72): since 84091a8 every build carries the text of both test identifiers, so the exe's strings cannot tell the release-check
 # build from duospike. Two things decide instead, both before anything is typed:
-#   1. the build record written by release-check-build.ps1 next to the exe: the releasecheck config, a commit that contains the guard's commit, and the exe's
-#      SHA-256 as it is now;
+#   1. the build record written by test-build.ps1 next to the exe, checked by Assert-ExeIdentity (exe-identity.ps1) with the approved SHA-256, and its
+#      commit, which must contain the guard's commit (Test-GateInBuild);
 #   2. at its start, the program writes into the releasecheck data folders and into no other identifier's (Get-StartFolder, polled after the start).
-function Test-BuildRecord([string]$Exe, [string]$Repo, [string]$GateCommit) {
-  $p = "$Exe.build.json"
-  if (-not (Test-Path -LiteralPath $p)) { return @("no build record $p (made by release-check-build.ps1)") }
-  $r = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
-  $bad = @()
-  if ($r.identifier -ne "com.streakboom.releasecheck") { $bad += "the record's identifier is '$($r.identifier)'" }
-  if ($r.config -ne "src-tauri/tauri.releasecheck.conf.json") { $bad += "the record's config is '$($r.config)'" }
-  $sha = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
-  if ($r.sha256 -ne $sha) { $bad += "the exe's SHA-256 $sha is not the record's $($r.sha256)" }
-  if (-not (Test-GateInBuild $Repo $GateCommit $r.commit)) { $bad += "the record's commit '$($r.commit)' does not contain the guard's commit '$GateCommit'" }
-  $bad
-}
 function Get-BuildCommit([string]$Exe) { $p = "$Exe.build.json"; if (Test-Path -LiteralPath $p) { (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json).commit } else { "" } }
 # Files under the given folders written after $Since: "own" (the releasecheck folders) and "other" (every other identifier's folders, the real ones included).
 function Get-StartFolder([string[]]$Own, [string[]]$Other, [DateTime]$Since) {
@@ -159,7 +147,7 @@ function Get-StartFolder([string[]]$Own, [string[]]$Other, [DateTime]$Since) {
 
 # The no-provider guarantee (the coordinator's choice, 2026-12-25): the build's commit contains the commit that makes the provider guard refuse the releasecheck
 # identifier. The checked build therefore differs from the release in that one refusal.
-function Test-GateInBuild([string]$Repo, [string]$GateCommit, [string]$BuildCommit) { # called by Test-BuildRecord with the record's commit
+function Test-GateInBuild([string]$Repo, [string]$GateCommit, [string]$BuildCommit) { # with the build record's commit
   if (-not $GateCommit -or -not $BuildCommit) { return $false }
   & git -C $Repo merge-base --is-ancestor $GateCommit $BuildCommit 2>$null
   $LASTEXITCODE -eq 0

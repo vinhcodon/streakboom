@@ -2,8 +2,8 @@
 # against any other build they would type into a program that answers with the person's own key. Call it before anything is started:
 #   . (Join-Path $PSScriptRoot "duo-guard.ps1") $Exe
 param([string]$GuardExe)
+# Since 84091a8 every build carries the duospike text, so the text alone cannot tell (Codex on #29): the build record beside the exe decides (exe-identity.ps1).
 if (-not $GuardExe -or -not (Test-Path -LiteralPath $GuardExe)) { throw "no build at '$GuardExe': refused, nothing was started" }
-$guardText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($GuardExe))
-if (-not $guardText.Contains("com.streakboom.duospike") -or $guardText.Contains("com.streakboom.app")) {
-  throw "$GuardExe is not the duospike test build (tauri.duospike.conf.json): canned replies and the command file do not work there. Refused, nothing was started"
-}
+. (Join-Path $PSScriptRoot "exe-identity.ps1")
+try { Assert-ExeIdentity -Exe $GuardExe -Data "$env:APPDATA\com.streakboom.duospike" -NoPin }
+catch { throw "$GuardExe is not shown to be the duospike test build (tauri.duospike.conf.json): $($_.Exception.Message)" }

@@ -7,10 +7,13 @@ ADR-0205 ships Paws on for everyone in Stable 0.12.0. Its point 5 says the duo's
 ## The build
 - The build is made from the release source with its own identifier, `com.streakboom.releasecheck`. It has its own data folder and its own single-instance lock, and it is never `com.streakboom.app`. The config is C2's `app/src-tauri/tauri.releasecheck.conf.json` (the only one), and the command, from `app/`, is `npm run tauri build -- --no-bundle --config src-tauri/tauri.releasecheck.conf.json`.
 - `--no-bundle` makes no installer and no updater artifact, so no signing key is involved. The exe lands where every build lands (`src-tauri/target/release`), so it is copied to a named file before another build overwrites it.
-- **Build it with `scripts/windows/release-check-build.ps1 -Out <new folder>`.** It refuses a checkout with changes, builds with C2's config, copies the exe to `streakboom-releasecheck-<commit>.exe`, and writes the build record beside it (`.build.json`: identifier, config, commit, SHA-256).
+- **Build it with `scripts/windows/test-build.ps1 -Identifier releasecheck -Out <new folder>`.** The same script builds duospike (`-Identifier duospike`). It refuses a checkout with changes, builds with the identifier's config, copies the exe to `streakboom-<identifier>-<commit>.exe`, and writes the build record beside it (`.build.json`: identifier, config, commit, SHA-256).
 - **The identity rests on the record and on the program's start, not on the exe's text** (the coordinator, 2026-12-25). Since `84091a8` every build carries the text of both test identifiers, so the strings cannot tell this build from duospike. Before anything starts:
   - `Assert-ExeIdentity -Approved com.streakboom.releasecheck` still refuses an exe with `com.streakboom.app` in it, and a data folder that is not `%APPDATA%\com.streakboom.releasecheck`, directly under `%APPDATA%` and not a link;
-  - the record must name the releasecheck config, its SHA-256 must be the exe's as it is now, and its commit must contain the guard's commit.
+  - the record must name the releasecheck identifier and config, and its SHA-256 must be the exe's as it is now;
+  - the exe's SHA-256 must be the one the caller approved (`-ApprovedSha256`);
+  - the record's commit must contain the guard's commit.
+- **The duospike runners use the same gate** (Codex on #29, 2026-12-25). `run-t3b1.ps1`, `duo-t3b1.ps1`, `perf-run.ps1` and `release-check.ps1` take `-ApprovedSha256` and refuse before any data write, backup, launch or input. The old single-test scripts go through `duo-guard.ps1`, which needs the duospike record but no approved SHA-256. The T3b1 dry suite's identity block has the fixtures: a duospike build with its record (accepted); a releasecheck build with the duospike text and not the Stable text, no record, a record of another SHA-256, a duospike record beside a releasecheck exe (all refused).
 - **In every case, the program must show where it writes.** Within the first seconds it must write into `%APPDATA%\com.streakboom.releasecheck` or `%LOCALAPPDATA%\com.streakboom.releasecheck` (WebView2's folder), and into no other identifier's folder (the installed Peak's, Preview's, duospike's).
   - A write elsewhere is FAIL. No write within 20 s is VOID.
   - Either way the run stops there, before anything is typed, and later cases do not run.
@@ -41,10 +44,10 @@ Six launches, about 90 s each, on synthetic data in the build's own folder. A co
 
 | Case | Seed | Shown |
 |---|---|---|
-| plain | returning user, no `STREAKBOOM_*` variable | the program runs; `duo-cmd.txt` is neither read nor removed (same hash); no `duo-log.txt`, `duo-dump.txt` or `duo-cmd-result.txt`; Ctrl+Alt+P and Ctrl+Alt+Shift+P stay free; no remote connection |
+| plain | returning user, no `STREAKBOOM_*` variable | the program runs; `duo-cmd.txt` is neither read nor removed (same hash); no `duo-log.txt`, `duo-dump.txt` or `duo-cmd-result.txt`; Ctrl+Alt+P and Ctrl+Alt+Shift+P stay free and no shortcut is saved; no remote connection |
 | flags | the same, with `STREAKBOOM_DUO_FAKE=1`, `STREAKBOOM_DUO_NOBRAIN=1`, `STREAKBOOM_TEST_NO_BRAIN=1` | the same: the variables open no developer channel |
 | upgrade-0.10.0 | `pet.json` and `memory.json` as 0.10.0 wrote them | the same, and what the program wrote back keeps every field and value of the old files except what a run moves by itself (`scripts/upgrade/compare-data.mjs`) |
-| upgrade-0.11.11 | the same for 0.11.11 | the same |
+| upgrade-0.11.11 | the same for 0.11.11, and a shortcut the person saved (`duo-keys.json`, Ctrl+Alt+P) | the same, except that the saved shortcut must stay: Ctrl+Alt+P held while the program runs, Ctrl+Alt+Shift+P free, and `duo-keys.json` still holds it |
 | invite | returning user, no variable | the same as plain, and: one double click on Peak's own window, then an invitation (`call Paws`) typed into Peak's own input, read back before Enter; the group chat window opens; one message is typed into the chat's own field and sent; after 12 s the chat shows none of the test build's canned replies (its text is kept in `invite-chat.txt`) |
 | invite-flags | the same, with the three variables | the same: with FAKE set, a canned reply would show it working in a release |
 
@@ -71,9 +74,9 @@ Six launches, about 90 s each, on synthetic data in the build's own folder. A co
 
 ## Dry suite (`scripts/windows/release-check-dry.ps1`)
 It runs on `release-standin.ps1` in scratch folders, with a scratch lock and a scratch "real data" folder. It starts no Streakboom program, touches no window, and sends nothing off this machine: the connecting stand-in connects to this machine's own address.
-- The clean stand-in passes all 29 rows: the four cases with their identity rows, and the real data. The invitation cases are not in the dry suite: the stand-in has no windows.
+- The clean stand-in passes all 32 rows: the four cases with their identity and shortcut rows, and the real data. The invitation cases are not in the dry suite: the stand-in has no windows.
 - Each fault gives only its own outcome:
-  - FAIL for: the command file read; a log, dump or result file written; a shortcut held; the real data touched; a real connection; a field dropped; a value reset;
+  - FAIL for: the command file read; a log, dump or result file written; a shortcut held; a saved shortcut forgotten; the real data touched; a real connection; a field dropped; a value reset;
   - VOID for: both files left unwritten, a program that ends early, and a watch that missed 900 ms;
   - the identity: a write into another identifier's folder is FAIL, no write at the start is VOID, and either stops the run before the next case.
 - Its 10 ms connection is recorded as caught or missed, without a verdict.

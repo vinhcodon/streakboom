@@ -2064,7 +2064,8 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let quiet_item = CheckMenuItem::with_id(app, "quiet", "Quiet mode", true, quiet, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    // with the duo flag the menu is only Quiet mode, Settings and Quit: a click on the icon opens the chat, and the pets are called in the chat (ADR-0160)
+    // with the duo flag the menu has no Show / Hide (Quiet mode, Settings and Quit, and the Paws item below); a click on the icon is routed as a press
+    // (`duo::tray_single`, then `press.rs`): in solo it hides or shows Peak, in a visit it goes to the chat box (ADR-0164 point 5)
     let menu = if duo::enabled() { Menu::with_items(app, &[&settings, &quiet_item, &quit])? } else { Menu::with_items(app, &[&toggle, &settings, &quiet_item, &quit])? };
     // ADR-0200 decision 2a: with Paws as a chat member the menu opens with one Paws item, whose text follows Paws's presence; it works without AI and goes
     // through the one entry path (duo::paws_invite) or the one leave path (duo::paws_leave), decided by Paws's presence when it is chosen
@@ -2107,7 +2108,8 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
         .on_tray_icon_event(|tray, event| {
             match event {
                 TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => {
-                    // with the duo flag a click shows or hides the chat box and never a pet; there is no double click (ADR-0160); without it, as before
+                    // with the duo flag a click is a press decided in press.rs (ADR-0164 point 5): in solo Peak is hidden or shown, in a visit the chat box
+                    // takes it; there is no double click (ADR-0160). Without the flag, as before
                     if duo::enabled() { duo::tray_single(tray.app_handle()); } else { toggle_visibility(tray.app_handle()); }
                 }
                 _ => {}

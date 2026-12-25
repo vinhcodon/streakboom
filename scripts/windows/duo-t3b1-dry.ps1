@@ -226,11 +226,18 @@ if (-not $Only -or $Only -eq "identity") {
   . (Join-Path $here "exe-identity.ps1")
   $dir = Join-Path $Scratch "identity"; if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }; New-Item -ItemType Directory -Force $dir | Out-Null
   $enc = [System.Text.Encoding]::ASCII
-  [System.IO.File]::WriteAllBytes((Join-Path $dir "spike.exe"), $enc.GetBytes("MZ junk com.streakboom.duospike junk"))
+  # since 84091a8 every build carries both test identifiers' text (Codex on #29): a duospike and a releasecheck build differ only by their record
+  [System.IO.File]::WriteAllBytes((Join-Path $dir "spike.exe"), $enc.GetBytes("MZ junk com.streakboom.duospike com.streakboom.releasecheck junk spike"))
+  function Record($exe, $id, $sha = "") {
+    $p = Join-Path $dir $exe; if (-not $sha) { $sha = (Get-FileHash $p -Algorithm SHA256).Hash }
+    [ordered]@{ identifier = "com.streakboom.$id"; config = "src-tauri/tauri.$id.conf.json"; commit = "f16b820"; sha256 = $sha } | ConvertTo-Json | Set-Content "$p.build.json" -Encoding utf8
+  }
+  Record "spike.exe" "duospike"
+  $spikeSha = (Get-FileHash (Join-Path $dir "spike.exe") -Algorithm SHA256).Hash
   [System.IO.File]::WriteAllBytes((Join-Path $dir "app.exe"), $enc.GetBytes("MZ junk com.streakboom.app junk"))
   [System.IO.File]::WriteAllBytes((Join-Path $dir "both.exe"), $enc.GetBytes("MZ com.streakboom.duospike com.streakboom.app"))
   $spikeData = "$env:APPDATA\com.streakboom.duospike"; $realData = "$env:APPDATA\com.streakboom.app"
-  function Refuses($exe, $data, $word) { try { Assert-ExeIdentity (Join-Path $dir $exe) $data; return $false } catch { return ($_.Exception.Message -match $word) } }
+  function Refuses($exe, $data, $word, $pin = $spikeSha) { try { Assert-ExeIdentity (Join-Path $dir $exe) $data -ApprovedSha256 $pin; return $false } catch { return ($_.Exception.Message -match $word) } }
   $bad = @()
   if (Refuses "spike.exe" $spikeData "x") { $bad += "the matching test build and test data were refused" }
   if (-not (Refuses "app.exe" $spikeData "does not carry the identifier com\.streakboom\.duospike")) { $bad += "an app build for the test data was accepted" }
@@ -241,20 +248,39 @@ if (-not $Only -or $Only -eq "identity") {
   if (-not (Refuses "spike.exe" "$env:APPDATA\anything-else" "not an approved test identifier")) { $bad += "an arbitrary leaf was accepted" }
   if (-not (Refuses "spike.exe" "$env:APPDATA\com.streakboom.other" "not an approved test identifier")) { $bad += "an unknown streakboom identifier was accepted" }
   if (-not (Refuses "spike.exe" "C:\x\com.streakboom.duospike" "not directly under")) { $bad += "the test identifier outside %APPDATA% was accepted" }
+  # the build record and the approved SHA-256 (Codex on #29, C1 c1-c3-live-74 point 3)
+  $rcText = "MZ junk com.streakboom.duospike com.streakboom.releasecheck junk releasecheck" # a releasecheck build: the duospike text, not the Stable text
+  foreach ($n in @("rc.exe", "rc-norecord.exe", "rc-spikerecord.exe")) { [System.IO.File]::WriteAllBytes((Join-Path $dir $n), $enc.GetBytes($rcText)) }
+  [System.IO.File]::WriteAllBytes((Join-Path $dir "spike-other.exe"), $enc.GetBytes("MZ junk com.streakboom.duospike com.streakboom.releasecheck junk spike 2"))
+  Record "rc.exe" "releasecheck"
+  Record "spike-other.exe" "duospike" $spikeSha # a record for another build's SHA-256
+  Copy-Item (Join-Path $dir "spike.exe.build.json") (Join-Path $dir "rc-spikerecord.exe.build.json") # a duospike record placed beside a releasecheck exe
+  $rcSha = (Get-FileHash (Join-Path $dir "rc.exe") -Algorithm SHA256).Hash
+  if (Refuses "spike.exe" $spikeData "x") { $bad += "a duospike build with its right record and approved SHA-256 was refused" }
+  if (-not (Refuses "rc.exe" $spikeData "names 'com\.streakboom\.releasecheck'" $rcSha)) { $bad += "a releasecheck build carrying the duospike text was accepted for the duospike data" }
+  if (-not (Refuses "rc-norecord.exe" $spikeData "no build record")) { $bad += "an exe without a build record was accepted" }
+  if (-not (Refuses "spike-other.exe" $spikeData "is not its record's")) { $bad += "a record for another SHA-256 was accepted" }
+  if (-not (Refuses "rc-spikerecord.exe" $spikeData "is not its record's" $rcSha)) { $bad += "a duospike record beside a releasecheck exe was accepted" }
+  if (-not (Refuses "spike.exe" $spikeData "not the approved one" $rcSha)) { $bad += "a SHA-256 other than the approved one was accepted" }
+  if (-not (Refuses "spike.exe" $spikeData "no approved SHA-256" "")) { $bad += "a run without an approved SHA-256 was accepted" }
+  $g = Join-Path $here "duo-guard.ps1"
+  try { . $g (Join-Path $dir "spike.exe") } catch { $bad += "duo-guard refused the duospike build with its record: $($_.Exception.Message)" }
+  try { . $g (Join-Path $dir "rc.exe"); $bad += "duo-guard accepted a releasecheck build" } catch { if ($_.Exception.Message -notmatch "not shown to be the duospike") { $bad += "duo-guard refused the releasecheck build for another reason: $($_.Exception.Message)" } }
+  try { . $g (Join-Path $dir "rc-norecord.exe"); $bad += "duo-guard accepted an exe without a record" } catch { }
   # a junction named like the test folder (scratch only: a temp "APPDATA" with a junction inside it, never the real one)
   $fakeRoot = Join-Path $dir "appdata"; $elsewhere = Join-Path $dir "elsewhere"; New-Item -ItemType Directory -Force $fakeRoot, $elsewhere | Out-Null
   $jn = Join-Path $fakeRoot "com.streakboom.duospike"; if (Test-Path $jn) { (Get-Item $jn -Force).Delete() }
   New-Item -ItemType Junction -Path $jn -Target $elsewhere | Out-Null
-  try { Assert-ExeIdentity (Join-Path $dir "spike.exe") $jn $fakeRoot; $bad += "a junction as the test data folder was accepted" } catch { if ($_.Exception.Message -notmatch "is a link") { $bad += "the junction was refused for another reason: $($_.Exception.Message)" } }
+  try { Assert-ExeIdentity (Join-Path $dir "spike.exe") $jn $fakeRoot -ApprovedSha256 $spikeSha; $bad += "a junction as the test data folder was accepted" } catch { if ($_.Exception.Message -notmatch "is a link") { $bad += "the junction was refused for another reason: $($_.Exception.Message)" } }
   (Get-Item $jn -Force).Delete()
   New-Item -ItemType Directory -Force $jn | Out-Null
-  try { Assert-ExeIdentity (Join-Path $dir "spike.exe") $jn $fakeRoot } catch { $bad += "a plain folder in the same temp root was refused: $($_.Exception.Message)" }
+  try { Assert-ExeIdentity (Join-Path $dir "spike.exe") $jn $fakeRoot -ApprovedSha256 $spikeSha } catch { $bad += "a plain folder in the same temp root was refused: $($_.Exception.Message)" }
   # the runner calls it before the backup (and before any start); the harness calls it before the start
   $rn = Get-Content $Runner -Raw; $hn = Get-Content $Harness -Raw
   if ($rn.IndexOf("Assert-ExeIdentity") -lt 0 -or $rn.IndexOf("Assert-ExeIdentity") -gt $rn.IndexOf('Copy-Item $Data $bak')) { $bad += "the runner does not check the identity before the backup" }
   if ($rn.IndexOf("Assert-ExeIdentity") -gt $rn.IndexOf('New-Item -ItemType Directory -Force $Data')) { $bad += "the runner creates the data folder before checking the identity" }
   if ($hn -notmatch "Assert-ExeIdentity") { $bad += "the harness does not check the identity" }
-  $script:results += $(if ($bad.Count -eq 0) { "PASS identity (live mode is fail-closed: only the approved test identifier under %APPDATA%, the exe must carry it and not the real one; refused before backup and start)" } else { "FAIL identity: " + ($bad -join "; ") })
+  $script:results += $(if ($bad.Count -eq 0) { "PASS identity (live mode is fail-closed: only the approved test identifier under %APPDATA%; the exe must not carry the real one, its build record must name that identifier and config and match its SHA-256, and that SHA-256 must be the approved one; a releasecheck build with the duospike text, no record, a record of another build and a duospike record beside a releasecheck exe are refused, also by duo-guard; refused before backup and start)" } else { "FAIL identity: " + ($bad -join "; ") })
 }
 # -Cases as a list (the form that failed on 2026-12-10 with "Cannot convert value to type System.String")
 if (-not $Only -or $Only -eq "runner-caselist") {
