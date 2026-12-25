@@ -94,6 +94,26 @@ $w = Get-OwnInputWindow $OWN ([IntPtr]::Zero) "Streakboom bubble" 40
 $r = if ($w) { Send-OwnText $OWN ([IntPtr]::Zero) "call Paws" 0 -Window $w.h } else { "no window" }
 Out-Fixture "input-is-the-bubble" @($(if (-not $w -or $w.h -ne 102) { "bound to window $($w.h), not the bubble" }), $(if ($r) { "stopped: $r" }), $(if (@($st.log | Where-Object { $_ -eq "enter" }).Count -ne 1) { "Enter not sent once" }) | Where-Object { $_ })
 
+# the network line (ADR-0206): the chat's field tells whether a key is stored; with one, Peak's network line in that language must follow the message
+$T = @{ en = [pscustomobject]@{ network = "I can't reach the internet right now."; say = "Say something" + [char]0x2026; noBrain = "No brain connected: commands only" }
+        vi = [pscustomobject]@{ network = "Gi" + [char]0x1edd + " m" + [char]0xec + "nh kh" + [char]0xf4 + "ng k" + [char]0x1ebf + "t n" + [char]0x1ed1 + "i " + [char]0x111 + "" + [char]0x1b0 + [char]0x1ee3 + "c internet."; say = "N" + [char]0xf3 + "i g" + [char]0xec + " " + [char]0x111 + [char]0xf3 + " " + [char]0x111 + "i" + [char]0x2026; noBrain = "Ch" + [char]0x1b0 + "a c" + [char]0xf3 + " b" + [char]0x1ed9 + " n" + [char]0xe3 + "o" } }
+$msg = "hello, both of you"
+$head = "call Paws`nPaws came in`n"
+$netCases = [ordered]@{
+  "net-pass"        = @(($head + "$msg`nPeak`n$($T.en.network)`nIn this chat: Peak, Paws`n$($T.en.say)`nSend"), "pass")
+  "net-missing"     = @(($head + "$msg`nIn this chat: Peak, Paws`n$($T.en.say)`nSend"), "FAIL")
+  "net-before-only" = @(($head + "$($T.en.network)`n$msg`nIn this chat: Peak, Paws`n$($T.en.say)`nSend"), "FAIL")
+  "net-nokey"       = @(($head + "$msg`nIn this chat: Peak, Paws`n$($T.en.noBrain)`nSend"), "VOID")
+  "net-neither"     = @(($head + "$msg`nSend"), "VOID")
+  "net-vi"          = @(($head + "$msg`nPeak`n$($T.vi.network)`n$($T.vi.say)`nSend"), "pass")
+  "net-other-lang"  = @(($head + "$msg`nPeak`n$($T.vi.network)`n$($T.en.say)`nSend"), "FAIL")
+}
+foreach ($k in $netCases.Keys) {
+  $nl = Test-NetworkLine $netCases[$k][0] $msg $T
+  $extra = if ($k -eq "net-nokey" -and $nl[1] -notmatch "no key is stored") { "not told apart as no key: $($nl[1])" } else { "" }
+  Out-Fixture $k @($(if ($nl[0] -ne $netCases[$k][1]) { "got $($nl[0]), wanted $($netCases[$k][1])" }), $extra | Where-Object { $_ })
+}
+
 # the guard's refusals say nothing read from the element (a key field's name is not printed)
 $script:InviteIO.ElementInfo = { param($e) [pscustomobject]@{ pid = 500; text = $true; password = $false; keyLike = $true } }
 $script:InviteIO.Focused = { "own" }; $script:InviteIO.ForegroundWindow = { 100 }

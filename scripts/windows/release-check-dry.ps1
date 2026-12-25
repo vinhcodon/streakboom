@@ -91,8 +91,8 @@ Check $ownOk "input goes only to the main process or a process in the program's 
 # the order of the invitation's checks, offline, with fakes (Codex on #29): every fixture ok on the library; with one check removed, its fixture turns bad
 $fx = Join-Path $here "release-invite-fixtures.ps1"; $lib = Join-Path $here "lib\release-invite.ps1"
 $out = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $fx -Lib $lib 2>&1 | ForEach-Object { "$_" })
-Check ($out.Count -eq 10 -and @($out | Where-Object { $_ -notmatch ' ok$' }).Count -eq 0) "the invitation's order fixtures pass: focus lost during the read-back (nothing read or recorded, no Enter), focus moved during the read (no Enter), the window in front lost during the read (no Enter), another window of the program in front of the chat (no Enter), the click target changed (no second click), a window that lets the pointer through until hovered (pointer moved, then both clicks), a point never the program's (no click), the invitation bound to the bubble by its title though Peak's main window was in front first, a key field's name not printed, and the control; got: $($out -join ' | ')"
-foreach ($m in @(@("readback-before", "readback-focus-lost"), @("readback-same", "readback-focus-moved"), @("click-again", "click-target-changed"), @("readback-after", "readback-front-lost"), @("expected-window", "expected-window"), @("click-first", "click-never-own"), @("input-by-title", "input-is-the-bubble"))) {
+Check ($out.Count -eq 17 -and @($out | Where-Object { $_ -notmatch ' ok$' }).Count -eq 0) "the invitation's order fixtures pass: focus lost during the read-back (nothing read or recorded, no Enter), focus moved during the read (no Enter), the window in front lost during the read (no Enter), another window of the program in front of the chat (no Enter), the click target changed (no second click), a window that lets the pointer through until hovered (pointer moved, then both clicks), a point never the program's (no click), the invitation bound to the bubble by its title though Peak's main window was in front first, a key field's name not printed, the network line (with a key: present after the message passes, missing or only before it FAILs, in another language FAILs; no key or no placeholder VOID), and the control; got: $($out -join ' | ')"
+foreach ($m in @(@("readback-before", "readback-focus-lost"), @("readback-same", "readback-focus-moved"), @("click-again", "click-target-changed"), @("readback-after", "readback-front-lost"), @("expected-window", "expected-window"), @("click-first", "click-never-own"), @("input-by-title", "input-is-the-bubble"), @("net-nokey", "net-nokey"), @("net-after", "net-before-only"), @("net-line", "net-missing"))) {
   $copy = Join-Path $Scratch "mutant-$($m[0]).ps1"
   # removed, except [input-by-title], which is replaced by the old binding (whatever window of the program is in front when the guard first passes)
   @(Get-Content -LiteralPath $lib | ForEach-Object { if ($_ -notmatch [regex]::Escape("[check:$($m[0])]")) { $_ } elseif ($m[0] -eq "input-by-title") { '    $w = [pscustomobject]@{ h = (& $io.ForegroundWindow); title = "" }' } }) | Set-Content -LiteralPath $copy -Encoding ascii
@@ -162,6 +162,10 @@ $t = [DateTime]::UtcNow; while ($wpid -and (Get-Process -Id $wpid -ErrorAction S
 $left = $wpid -and [bool](Get-Process -Id $wpid -ErrorAction SilentlyContinue)
 if ($left) { Stop-Process -Id $wpid -Force -ErrorAction SilentlyContinue }
 Check ($wpid -and -not $left) "a watch whose script is killed ends by itself within 5 s (watch pid $wpid)"
+
+# the chat texts of the network-line check, read with the same reader the live run uses on the build's commit (here: this checkout's files)
+$ct = & node (Join-Path $here "lib\chat-texts.mjs") (Join-Path $repo "app\src\lib") 2>&1 | ConvertFrom-Json
+Check (@("en", "vi", "ja" | Where-Object { $ct.$_.network -and $ct.$_.say -and $ct.$_.noBrain }).Count -eq 3) "the chat texts read from the sources: Peak's network line and both placeholders in en, vi and ja"
 
 # the upgrade compare (C1 c1-c3-live-79): its tests pass, and with each exactness check weakened in a copy, a test fails (a real loss would pass)
 $cmpDir = Join-Path $Scratch "compare-mut"; $upDir = Join-Path $cmpDir "scripts\upgrade"; $fxDir = Join-Path $cmpDir "app\src\lib\fixtures"

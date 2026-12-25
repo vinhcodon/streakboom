@@ -204,8 +204,27 @@ function Invoke-OwnDoubleClick([int]$ProcessId, [int]$X, [int]$Y) {
   ""
 }
 
+# ADR-0206 in the release identifier (C1 c1-c3-live-83, -85): the provider guard refuses the request as a network error, and Peak is out, so after the
+# message the chat must show Peak's network line. The chat's own field tells the two states apart, with the texts read from the build's commit
+# ($Texts: language -> network, say, noBrain; lib/chat-texts.mjs): its "no brain" placeholder means no key is stored, so no request is made and the
+# refusal cannot show (VOID); its "say" placeholder means a key is stored, so the network line in that same language must follow the message (FAIL if not);
+# neither placeholder is VOID. The key store is never touched: only the program's own chat window is read. Returns outcome and detail.
+function Test-NetworkLine([string]$Text, [string]$Message, $Texts) {
+  $langs = @($Texts.Keys)
+  if (@($langs | Where-Object { $Text.Contains($Texts[$_].noBrain) }).Count) { return @("VOID", "the chat's field says no brain is connected: no key is stored, so no request is made and the guard's refusal cannot show") } # [check:net-nokey]
+  $lang = @($langs | Where-Object { $Text.Contains($Texts[$_].say) }) | Select-Object -First 1
+  if (-not $lang) { return @("VOID", "the chat's field shows neither placeholder: whether a key is stored cannot be told") }
+  $at = $Text.LastIndexOf($Message)
+  if ($at -lt 0) { return @("VOID", "the message sent is not in the chat's text") }
+  $scope = $Text
+  $scope = $Text.Substring($at + $Message.Length) # only what follows the message sent [check:net-after]
+  $outcome = "VOID"
+  $outcome = if ($scope.Contains($Texts[$lang].network)) { "pass" } else { "FAIL" } # [check:net-line]
+  @($outcome, $(if ($outcome -eq "pass") { "Peak's network line ($lang) follows the message: the guard's refusal is put into words" } else { "a key is stored ($lang) and no network line of Peak's follows the message" }))
+}
+
 # The step. Returns rows: check, outcome (pass, FAIL, VOID), detail. A VOID stops it: the checks after it are not shown.
-function Invoke-Invitation([int]$ProcessId, [IntPtr]$Job, [string]$Out, [string]$Invite = "call Paws", [string]$Message = "hello, both of you") {
+function Invoke-Invitation([int]$ProcessId, [IntPtr]$Job, [string]$Out, [string]$Invite = "call Paws", [string]$Message = "hello, both of you", $Texts = $null, [string]$ChatFile = "invite-chat.txt") {
   $rows = New-Object System.Collections.Generic.List[object]
   function Row($c, $o, $d) { $rows.Add([pscustomobject]@{ check = $c; outcome = $o; detail = $d }) }
   $main = Wait-Until { @(Get-OwnWindows $ProcessId | Where-Object { $_.title -eq "Streakboom" }) | Select-Object -First 1 } 10
@@ -236,9 +255,10 @@ function Invoke-Invitation([int]$ProcessId, [IntPtr]$Job, [string]$Out, [string]
   Start-Sleep -Seconds 12 # a canned reply comes in about 0.4 s; a refused request shows its note
   $text = Get-OwnWindowText $ProcessId $box # our own chat window, by its handle, checked again
   if ($null -eq $text) { Row "no canned reply" "VOID" "the chat window's handle no longer belongs to the program: nothing read"; return $rows }
-  Set-Content -LiteralPath (Join-Path $Out "invite-chat.txt") $text -Encoding utf8
+  Set-Content -LiteralPath (Join-Path $Out $ChatFile) $text -Encoding utf8
   $canned = @($script:CannedLines | Where-Object { $text.Contains($_) })
   if (-not $text) { Row "no canned reply" "VOID" "the chat's text could not be read"; return $rows }
-  Row "no canned reply" $(if ($canned.Count) { "FAIL" } else { "pass" }) $(if ($canned.Count) { "canned: " + ($canned -join " | ") } else { "the chat's text is in invite-chat.txt" })
+  Row "no canned reply" $(if ($canned.Count) { "FAIL" } else { "pass" }) $(if ($canned.Count) { "canned: " + ($canned -join " | ") } else { "the chat's text is in $ChatFile" })
+  if ($Texts) { $nl = Test-NetworkLine $text $Message $Texts; Row "network line" $nl[0] $nl[1] } else { Row "network line" "VOID" "the build's texts could not be read" }
   $rows
 }

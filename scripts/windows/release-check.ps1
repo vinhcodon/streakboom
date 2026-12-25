@@ -72,6 +72,15 @@ if (-not $Dry) {
 if ($NoProviderBy -ne "Gate") { Refuse "no -NoProviderBy Gate: the key entry is shared by every identifier, so a run needs the provider guard's refusal of $identifier in the build" }
 $BuildCommit = if ($Dry) { "dry" } else { Get-BuildCommit $Exe }
 if (-not $Dry -and -not (Test-GateInBuild $repo $GateCommit $BuildCommit)) { Refuse "the build record's commit '$BuildCommit' does not contain the guard's commit '$GateCommit'" }
+# the chat's own words for the network-line check, read from the build's own commit (never from the checkout, which may be newer)
+$chatTexts = $null
+if (-not $Dry -and @($caseList | Where-Object { $_ -like "invite*" }).Count) {
+  $td = Join-Path $Root "texts"; New-Item -ItemType Directory -Force $td | Out-Null
+  foreach ($f in @("ui.ts", "chatbox-ui.ts")) { $c = & git -C $repo show "${BuildCommit}:app/src/lib/$f" 2>$null; if ($LASTEXITCODE -ne 0) { Refuse "app/src/lib/$f could not be read at the build's commit $BuildCommit" }; [IO.File]::WriteAllText((Join-Path $td $f), (($c -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false)) }
+  $j = & node (Join-Path $here "lib\chat-texts.mjs") $td 2>$null
+  try { $o = $j | ConvertFrom-Json; $chatTexts = @{}; foreach ($p in $o.PSObject.Properties) { $chatTexts[$p.Name] = $p.Value } } catch { Refuse "the chat's texts of the build's commit could not be read" }
+  if (-not $chatTexts.Count) { Refuse "no chat texts were read from the build's commit" }
+}
 if (Test-Path -LiteralPath $Data) {
   if (-not (Test-Path -LiteralPath (Join-Path $Data ".releasecheck-seeded"))) { Refuse "$Data exists and was not made by this check: look at it first" }
   Remove-Item -LiteralPath $Data -Recurse -Force
@@ -139,7 +148,7 @@ try {
       else { Start-Sleep -Milliseconds $identityEveryMs }
     }
     if ($identity -eq "pass") { # nothing is typed before the identity is shown
-      if ($case -like "invite*") { $inviteRows = @(Invoke-Invitation -ProcessId $rootPid -Job $job -Out $Root) }
+      if ($case -like "invite*") { $inviteRows = @(Invoke-Invitation -ProcessId $rootPid -Job $job -Out $Root -Texts $chatTexts -ChatFile "$case-chat.txt") }
       while (([DateTime]::UtcNow - $t0).TotalSeconds -lt $RunSec * 0.9) {
         if (-not $probed -and ([DateTime]::UtcNow - $t0).TotalSeconds -ge $RunSec * 0.85) { $hot = Get-HotkeysHeld; $probed = $true } # while the program still runs
         Start-Sleep -Milliseconds 100
