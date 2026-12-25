@@ -119,12 +119,14 @@ $script:InviteIO = @{
 
 # The guard of one element: no Settings window, the window in front is one of the program's own windows (handle and process), and the element is a text
 # field of a process of the program's job that is not a password or key field. Returns "" or why it stopped (no content).
-function Test-Target([int]$ProcessId, [IntPtr]$Job, $Element) {
+# $Window: when given, the window in front must be that very window (the chat's), not just any of the program's.
+function Test-Target([int]$ProcessId, [IntPtr]$Job, $Element, $Window = $null) {
   $io = $script:InviteIO
   $wins = @(& $io.OwnWindows $ProcessId)
   if (@($wins | Where-Object { $_.title -eq "Streakboom" }).Count -gt 1) { return "a second window titled Streakboom is open (Settings): stopped" }
   $fg = & $io.ForegroundWindow
   if (@($wins | Where-Object { $_.h -eq $fg }).Count -eq 0 -or (& $io.WindowPid $fg) -ne $ProcessId) { return "the window in front is not one of the program's windows (pid $(& $io.WindowPid $fg)): stopped" }
+  if ($null -ne $Window -and $fg -ne $Window) { return "the window in front is not the expected window of the program: stopped" } # [check:expected-window]
   $info = & $io.ElementInfo $Element
   if (-not $info) { return "no element has the focus: stopped" }
   if (-not (Test-OwnProcess $info.pid $ProcessId $Job)) { return "the focused element belongs to pid $($info.pid), not to the program's job: stopped" }
@@ -132,22 +134,22 @@ function Test-Target([int]$ProcessId, [IntPtr]$Job, $Element) {
   if ($info.password -or $info.keyLike) { return "the focused field is a password or key field: stopped" }
   ""
 }
-function Test-InputSafe([int]$ProcessId, [IntPtr]$Job) { Test-Target $ProcessId $Job (& $script:InviteIO.Focused) }
+function Test-InputSafe([int]$ProcessId, [IntPtr]$Job, $Window = $null) { Test-Target $ProcessId $Job (& $script:InviteIO.Focused) $Window }
 
 # Types the text one key at a time with the guard before each; then resolves the focused element once, validates it, reads that same element, validates it
 # again (still focused, still the program's), and only then sends Enter. Returns "" on success or why it stopped; never what was read.
-function Send-OwnText([int]$ProcessId, [IntPtr]$Job, [string]$Text, [int]$KeyMs = 60) {
+function Send-OwnText([int]$ProcessId, [IntPtr]$Job, [string]$Text, [int]$KeyMs = 60, $Window = $null) {
   $io = $script:InviteIO
   foreach ($ch in $Text.ToCharArray()) {
-    $why = Test-InputSafe $ProcessId $Job; if ($why) { return $why }
+    $why = Test-InputSafe $ProcessId $Job $Window; if ($why) { return $why }
     & $io.Key $ch; & $io.Sleep $KeyMs
   }
   & $io.Sleep 200
   $el = & $io.Focused
-  $why = Test-Target $ProcessId $Job $el; if ($why) { return "before the read-back: $why (nothing read, Enter not sent)" } # [check:readback-before]
+  $why = Test-Target $ProcessId $Job $el $Window; if ($why) { return "before the read-back: $why (nothing read, Enter not sent)" } # [check:readback-before]
   $v = & $io.Read $el
   if (-not (& $io.SameElement $el (& $io.Focused))) { return "the focus moved during the read-back: Enter not sent" } # [check:readback-same]
-  $why = Test-Target $ProcessId $Job $el; if ($why) { return "after the read-back: $why (Enter not sent)" } # [check:readback-after]
+  $why = Test-Target $ProcessId $Job $el $Window; if ($why) { return "after the read-back: $why (Enter not sent)" } # [check:readback-after]
   if ($v.Trim() -ne $Text) { return "the field did not match what was typed ($($Text.Length) characters typed, $($v.Trim().Length) read): Enter not sent" }
   & $io.Enter; ""
 }
@@ -184,7 +186,8 @@ function Invoke-Invitation([int]$ProcessId, [IntPtr]$Job, [string]$Out, [string]
   if ($why) { Row "invitation typed" "VOID" $why; return $rows }
   $ready = Wait-Until { if (-not (Test-InputSafe $ProcessId $Job)) { $true } } 6
   if (-not $ready) { Row "invitation typed" "VOID" ("Peak's input did not take the keyboard: " + (Test-InputSafe $ProcessId $Job)); return $rows }
-  $why = Send-OwnText $ProcessId $Job $Invite
+  $inputWin = & $script:InviteIO.ForegroundWindow # the program's window that took the keyboard after the double click (validated just above)
+  $why = Send-OwnText $ProcessId $Job $Invite -Window $inputWin # typed only while that very window is in front
   if ($why) { Row "invitation typed" "VOID" $why; return $rows }
   Row "invitation typed" "pass" "'$Invite' in Peak's own input, read back before Enter"
   $box = Wait-Until { @(Get-OwnWindows $ProcessId | Where-Object { $_.title -eq "Streakboom chat" }) | Select-Object -First 1 } 15
@@ -192,7 +195,7 @@ function Invoke-Invitation([int]$ProcessId, [IntPtr]$Job, [string]$Out, [string]
   Row "group chat opened" "pass" ("the chat window opened; Paws's window: " + [bool](@(Get-OwnWindows $ProcessId | Where-Object { $_.title -eq "Streakboom Paws" }).Count))
   $ready = Wait-Until { if (-not (Test-InputSafe $ProcessId $Job) -and (& $script:InviteIO.ForegroundWindow) -eq $box.h) { $true } } 10
   if (-not $ready) { Row "message sent" "VOID" ("the chat's field did not take the keyboard: " + (Test-InputSafe $ProcessId $Job)); return $rows }
-  $why = Send-OwnText $ProcessId $Job $Message
+  $why = Send-OwnText $ProcessId $Job $Message -Window $box.h # the chat's own window, checked on every key and around the read-back
   if ($why) { Row "message sent" "VOID" $why; return $rows }
   Row "message sent" "pass" "'$Message' in the chat's own field"
   Start-Sleep -Seconds 12 # a canned reply comes in about 0.4 s; a refused request shows its note

@@ -54,7 +54,7 @@ Six launches, about 90 s each, on synthetic data in the build's own folder. A co
 **The input rules of the invitation step** (`scripts/windows/lib/release-invite.ps1`):
 - Nothing is clicked but Peak's own window, and only if the point is on the primary screen (the absolute click maps to it alone) and the window under that point is the program's, checked again before the second click of the double click.
 - Before every key, all of these must hold, or the step stops at once, VOID:
-  - the window in front belongs to the program's main process;
+  - the window in front belongs to the program's main process and is the expected one: for the invitation, the window that took the keyboard after the double click; for the message, the chat's own window. Another window of the same program is a VOID;
   - the focused element is a text field of a process in the program's own job: WebView2's content runs in `msedgewebview2.exe`, which other programs run too, so membership of the job the program was started into decides, read live, never the name;
   - that field is not a password field and is not named like a key field;
   - no second window titled `Streakboom` (Settings) is open.
@@ -83,7 +83,7 @@ It runs on `release-standin.ps1` in scratch folders, with a scratch lock and a s
   - the identity: a write into another identifier's folder is FAIL, no write at the start is VOID, and either stops the run before the next case.
 - Its 10 ms connection is recorded as caught or missed, without a verdict.
 - The table reader is compared with `Get-NetTCPConnection`.
-- The order of the invitation's checks is tested with fakes (`release-invite-fixtures.ps1`): focus lost during the read-back (nothing read or recorded, no Enter), focus moved during the read (no Enter), the click target changed between the two clicks (no second click), and a key field's name not printed. Each new check is also removed in a copy of the library, and its fixture must then fail.
+- The order of the invitation's checks is tested with fakes (`release-invite-fixtures.ps1`): focus lost during the read-back (nothing read or recorded, no Enter), focus moved during the read (no Enter), the window in front lost during the read (no Enter), another window of the program in front of the chat while the message is typed (no Enter), the click target changed between the two clicks (no second click), and a key field's name not printed. Each new check is also removed in a copy of the library, and its fixture must then fail.
 - The invitation step's two rules are checked on their own: a point off the primary screen is refused, and a process outside the program's job is refused while one inside it is accepted.
 - Seven refusals come before anything starts.
 - The first version (without the watch, the real data and the identity) ran 2026-12-25 with 20 ok, 0 FAIL. This version ran 2026-12-25 on `ecf8351` plus its fixes with 30 ok, 0 FAIL (largest gap of a clean case 342 ms; the 10 ms connection was missed). Its first run found four faults of the suite and the watch, fixed before it: the watch thread's own start-up counted as a gap (it now starts and waits before the program), a one-line connection list flattened into its fields, a 3 s dry run too short for the stand-in's start, and a variable that overwrote the suite's counter.

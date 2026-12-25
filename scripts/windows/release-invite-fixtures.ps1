@@ -14,8 +14,8 @@ function New-Fake([hashtable]$Plan) {
   $st = @{ log = (New-Object System.Collections.Generic.List[string]); flipped = $false; pidAtCalls = 0 }
   $script:InviteIO = @{
     ForegroundWindow = { if ($st.flipped) { $Plan.fgAfter } else { 100 } }.GetNewClosure()
-    WindowPid        = { param($h) if ($h -eq 100) { 500 } else { 999 } }
-    OwnWindows       = { param($p) @([pscustomobject]@{ h = 100; title = "Streakboom" }) }
+    WindowPid        = { param($h) if ($h -in @(100, 101)) { 500 } else { 999 } }
+    OwnWindows       = { param($p) @([pscustomobject]@{ h = 100; title = "Streakboom chat" }, [pscustomobject]@{ h = 101; title = "Streakboom" }) }
     Focused          = { if ($st.flipped) { $Plan.focusAfter } else { "own" } }.GetNewClosure()
     ElementInfo      = { param($e) if (-not $e) { $null } elseif ($e -like "own*") { [pscustomobject]@{ pid = 500; text = $true; password = $false; keyLike = $false } } else { [pscustomobject]@{ pid = 999; text = $true; password = $false; keyLike = $false } } }
     SameElement      = { param($a, $b) $a -eq $b }
@@ -48,6 +48,16 @@ Out-Fixture "readback-focus-lost" @(
 $st = New-Fake @{ focusAfter = "own2"; fgAfter = 100; flipOn = "read"; pidAt = @(500) }
 $r = Send-OwnText $OWN ([IntPtr]::Zero) "call Paws" 0
 Out-Fixture "readback-focus-moved" @($(if (-not $r) { "went on to Enter" }), $(if ($st.log -contains "enter") { "Enter sent" }) | Where-Object { $_ })
+
+# the window in front turns to another program's during the read, the focused element unchanged: no Enter
+$st = New-Fake @{ focusAfter = "own"; fgAfter = 200; flipOn = "read"; pidAt = @(500) }
+$r = Send-OwnText $OWN ([IntPtr]::Zero) "call Paws" 0
+Out-Fixture "readback-front-lost" @($(if (-not $r) { "went on to Enter" }), $(if ($st.log -contains "enter") { "Enter sent" }) | Where-Object { $_ })
+
+# the chat message expects the chat's own window: another window of the program in front stops it, though it is the program's
+$st = New-Fake @{ focusAfter = "own"; fgAfter = 101; flipOn = "wait"; pidAt = @(500) }
+$r = Send-OwnText $OWN ([IntPtr]::Zero) "call Paws" 0 -Window 100
+Out-Fixture "expected-window" @($(if (-not $r) { "went on to Enter" }), $(if ($st.log -contains "enter") { "Enter sent" }), $(if (@($st.log | Where-Object { $_ -like "read:*" }).Count) { "read after the window changed" }) | Where-Object { $_ })
 
 # the window under the point changes owner between the two clicks: one click only
 $st = New-Fake @{ focusAfter = "own"; fgAfter = 100; flipOn = ""; pidAt = @(500, 999) }
