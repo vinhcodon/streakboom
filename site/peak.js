@@ -159,7 +159,7 @@ export function startPeak(canvas, chipBox) {
     if (!reduceMotion && !raf) wake();
   });
   canvas.addEventListener("click", () => (tour ? tour.select(HAPPY) : showScene(HAPPY, { user: true })));
-  // a right click on the picture of Peak itself (not on the page around it) shows the fright, like the push of the app
+  // a right click on the picture of Peak itself (not on the page around it) shows the fright (in the app a right click asks Peak to step aside)
   canvas.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     if (tour) tour.select(GASP);
