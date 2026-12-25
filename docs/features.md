@@ -18,7 +18,6 @@ The reference for what Peak does and how you use it. The short version is in the
 - 👋 **It steps aside when asked.** Right-click on Peak, or type xê ra, tránh ra, move over or どいて: it looks at the pointer, then walks away from it until it is clear (it nods and stays if there is no room). It never leaves and never falls. A double right-click sends it to its usual place.
 - 📍 **A usual place.** Say sit here (ngồi đây nhé, ここが定位置) where Peak stands and that spot along the floor becomes its place; say go to your spot (về chỗ đi) and it walks there. Until you teach it, its place is near the right end of the floor. Settings, Memory shows it and can go back to the default.
 - 📅 **Days it keeps for you (with a brain).** Tell Peak in the chat about a birthday or another day that matters; it asks whether to keep it, and keeps it only if you say yes. On the day it says one cheerful line with your own words. It is not an alarm. Settings, Memory lists the days and can remove any of them.
-- 🔲 **An optional picture of the screen, off by default.** In Settings, Privacy you can let Peak look at a tiny grey picture of the screen, about every ten seconds while it is awake, to walk or hop to a clear place when it covers what you see. It does not recognise text, and the picture is never saved or sent; see [`privacy.md`](privacy.md).
 - 🔄 **Updates itself, your way.** Install automatically when you are idle, ask first (the default), or never check. It can also start with Windows (off by default; it asks once, politely).
 
 ## Using it
