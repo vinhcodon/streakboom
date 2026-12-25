@@ -32,11 +32,12 @@ function Ask([string]$pet, [string]$role, $to, [string]$words) {
   if (Hit "note") { L 5 "provider request: brain_remember"; W 1 "refused" @{ what = "request"; why = "brain_remember is not in the plan" }; return $false }
   W 5 "call" @{ n = $M.calls; id = $id; pet = $pet }
   if (Hit "nokeylater") { L 5 "brain_failed $pet invalid_key"; return $false }
-  W 5 "attempt" @{ n = $M.calls }
-  if (Hit "twice") { W 5 "attempt" @{ n = $M.calls + 1 } }
+  W 5 "attempt" @{ n = $M.calls; sent = ($M.mode -eq "real" -xor (Hit "sent")) }
+  if (Hit "twice") { W 5 "attempt" @{ n = $M.calls + 1; sent = $true } }
   if (Hit "hang") { return $false }
   if ((Hit "fail" 5) -and $role -eq "first") { W 900 "result" @{ n = $M.calls; ok = $false; kind = "Server" }; $M.failedAt = $M.now; return $false }
   $raw = "[curious] $words"; if (Hit "otherwords") { $raw = "something else" }
+  if ($M.mode -eq "smoke" -xor (Hit "canned")) { $raw = "[smoke] $words" }
   W 1500 "result" @{ n = $M.calls; ok = $true; text = $raw }
   if ($pet -eq "paws") { L 1 "brain paws provider=gemini model=$(if (Hit 'model') { 'm2' } else { 'm1' }) ok=true err= ms=1500" } else { L 1 "brain peak provider=gemini ok=true ms=1500" }
   if ($M.fault -eq "pass" -and $role -eq "second") { Say $pet "pass" "person" ""; return $true }
@@ -54,7 +55,7 @@ $io = @{
   Kill = { $M.killed++; if ($M.fault -eq "notstopped") { "process 1 did not end within 10000 ms" } else { "" } }
   Start = { if ($M.fault -eq "nostart") { return }
     $items = @($order); if ($M.fault -eq "otherplan") { $items = @($order | Select-Object -Skip 1) }
-    W 300 "start" @{ guard = "streakboom-trial-guard"; run = $(if ($M.fault -eq "otherrun") { "x" } else { "run-1" }); provider = "gemini"; model = "m1"; most = 20; plan = @{ v = 1; items = $items } }
+    W 300 "start" @{ guard = "streakboom-trial-guard"; run = $(if ($M.fault -eq "otherrun") { "x" } else { "run-1" }); mode = $(if ($M.fault -eq "othermode") { "real" } else { $M.mode }); provider = "gemini"; model = "m1"; most = 20; plan = @{ v = 1; items = $items } }
     if ($M.fault -eq "earlycall") { L 5 "provider request: brain_models" } }
   Send = { param($c)
     if ($M.killed) { throw "sent after the end" }
@@ -82,14 +83,14 @@ $io = @{
       } else { [void](Ask $to[0] "first" "person" "c $($i.id)") } }
     if (Hit "late") { $M.after = @{ at = $M.now + 1200; do = { W 0 "call" @{ n = 99; id = "M04"; pet = "peak" } } } } }
 }
-function Run([string]$fault, [scriptblock]$edit = $null) {
-  $script:M = @{ now = [long]1766600000000; log = New-Object Text.StringBuilder; seq = 0; line = 0; chat = 100; calls = 0; sent = 0; quiet = $false; killed = 0; fault = $fault; edit = $edit; after = $null; failedAt = 0; commands = New-Object Collections.ArrayList }
+function Run([string]$fault, [scriptblock]$edit = $null, [string]$mode = "real") {
+  $script:M = @{ mode = $mode; now = [long]1766600000000; log = New-Object Text.StringBuilder; seq = 0; line = 0; chat = 100; calls = 0; sent = 0; quiet = $false; killed = 0; fault = $fault; edit = $edit; after = $null; failedAt = 0; commands = New-Object Collections.ArrayList }
   $script:TrialIO = $io; $script:TrialResult = $null
-  Invoke-Trial $order "run-1" "gemini" "m1" 100
+  Invoke-Trial $order "run-1" $mode "gemini" "m1" 100
   $script:TrialResult
 }
 $r = Run ""
-T ($r.complete -and $r.bad.Count -eq 0 -and $r.sent -eq 16 -and $r.calls -eq 20 -and $r.attempts -eq 20 -and $r.lookups -eq 0 -and $M.killed -eq 1) "the whole list: 16 messages, 20 requests, 20 attempts, no look-up ($($r.sent), $($r.calls), $($r.attempts); $($r.stop) $($r.bad -join '; '))"
+T ($r.complete -and $r.bad.Count -eq 0 -and $r.sent -eq 16 -and $r.calls -eq 20 -and $r.attempts -eq 20 -and $M.killed -eq 1) "the whole list: 16 messages, 20 requests, 20 attempts ($($r.sent), $($r.calls), $($r.attempts); $($r.stop) $($r.bad -join '; '))"
 T ($r.records.Count -eq 20 -and -not @($r.records | Where-Object { -not $_.text -or -not $_.complete -or $_.cut }).Count) "20 replies with words, all complete"
 $said = @($M.commands | Where-Object { $_ -like "type:*" }); T (($said[13] -ceq "type:$($order[13].text)") -and $order[13].text[0] -eq [char]0x3053) "the text is sent as written, Japanese included"
 $x = @($r.records | Where-Object { $_.id -eq "M04" })[0]; T ($x.pet -eq "paws" -and $x.role -eq "relayed" -and $x.text -ceq "one`ntwo") "the relay: Paws's line, its line break kept"
@@ -99,6 +100,16 @@ T ($x.earlier.Count -eq 7 -and $x.earlier -contains "person: $($order[4].text)" 
 T (-not @($r.records | Where-Object { $_.earlier.Count -gt 7 }).Count) "nobody has heard more, the second pet included"
 $x = @($r.records | Where-Object { $_.id -eq "M05" -and $_.pet -eq "paws" })[0]; T ($x.earlier[-1] -eq "peak: a M05" -and $x.to[0] -eq "peak") "the second pet has heard the first one's line; an aside keeps its addressee"
 $x = @($r.records | Where-Object { $_.id -eq "M12" -and $_.pet -eq "peak" })[0]; T (-not @($x.earlier | Where-Object { $_ -like "*c M07*" }).Count) "Peak has not heard what was said to Paws alone"
+$r = Run "" $null "smoke"; T ($r.complete -and $r.bad.Count -eq 0 -and $r.sent -eq 16 -and $r.calls -eq 20 -and $r.records.Count -eq 20 -and -not @($r.records | Where-Object { $_.text -match "smoke" }).Count) "a smoke run: the same list, canned answers ($($r.stop))"
+$r = Run "othermode" $null "smoke"; T (-not $r.complete -and $r.stop -match "a real run, wanted a smoke one" -and -not $M.commands.Count -and $M.killed -eq 1) "a program in the real mode when a smoke run was asked: ended before Paws is invited ($($r.stop))"
+$r = Run "sent" $null "smoke"; T (-not $r.complete -and $r.stop -match "not of a smoke run" -and $r.sent -eq 4) "an attempt that was sent, in a smoke run: $($r.stop)"
+$r = Run "sent"; T (-not $r.complete -and $r.stop -match "not of a real run") "an attempt that was not sent, in a real run: $($r.stop)"
+$r = Run "canned"; T (-not $r.complete -and $r.stop -match "not of a real run") "a canned answer in a real run: $($r.stop)"
+$tmp = [IO.Path]::GetTempFileName()
+function Smoke($change) { $o = @{ mode = "smoke"; outcome = "complete"; exit = 0; build = "B"; messages = "L" }; foreach ($k in $change.Keys) { $o[$k] = $change[$k] }; $o | ConvertTo-Json | Set-Content $tmp -Encoding utf8; try { Assert-SmokeRun $tmp "B" "L"; "" } catch { $_.Exception.Message } }
+T ((Smoke @{}) -eq "") "a real run is let through after a smoke run of this build that passed"
+T (-not @(@{ mode = "real" }, @{ outcome = "incomplete" }, @{ exit = 1 }, @{ exit = $null }, @{ build = "X" }, @{ messages = "X" } | Where-Object { (Smoke $_) -notmatch "did not pass" }).Count) "and not after any other"
+$m = ""; try { Assert-SmokeRun "" "B" "L" } catch { $m = $_.Exception.Message }; T ($m -match "needs the run.json") "nor without one"; Remove-Item $tmp
 $r = Run "pass"; T ($r.complete -and $r.bad.Count -eq 0 -and @($r.records | Where-Object { $_.act -eq "pass" }).Count -eq 5) "a second pet that passes is not a fault ($($r.stop))"
 # each of these ends the run at once, the program with it, as incomplete: fault, reason, messages sent
 foreach ($c in @(

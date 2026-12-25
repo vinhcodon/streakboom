@@ -793,8 +793,18 @@ pub fn list_models(base: &str, key: &str) -> Result<Value, AiError> {
 
 // ------------------------------------------------------------ credential store
 
+/// The one way to the credential store (`write`: to store or delete). In the trial build (V-261) nothing is ever stored or deleted, and only the shared Gemini
+/// entry may be read, by a real run; anything else is refused here, before the store.
+fn entry(user: &str, write: bool) -> keyring::Result<keyring::Entry> {
+    #[cfg(streakboom_trial)]
+    if !crate::trial::store_open(user == KEY_USER_GEMINI, write) { return Err(keyring::Error::NoStorageAccess("the trial build".into())); }
+    #[cfg(not(streakboom_trial))]
+    let _ = write;
+    keyring::Entry::new(KEY_SERVICE, user)
+}
+
 pub fn store_key(p: Provider, key: &str) -> Result<(), AiError> {
-    keyring::Entry::new(KEY_SERVICE, p.key_user())
+    entry(p.key_user(), true)
         .and_then(|e| e.set_password(key.trim()))
         .map_err(|_| AiError::new(Kind::Storage, "credential store"))
 }
@@ -803,14 +813,16 @@ pub fn store_key(p: Provider, key: &str) -> Result<(), AiError> {
 /// person can also revoke it in Groq's console. Silent when there is none.
 pub fn forget_retired_keys() {
     for user in [KEY_USER_GROQ_RETIRED, KEY_USER_GROQ_PAWS_RETIRED] {
-        if let Ok(e) = keyring::Entry::new(KEY_SERVICE, user) {
+        if let Ok(e) = entry(user, true) {
             let _ = e.delete_credential();
         }
     }
 }
 
 pub fn load_key(p: Provider) -> Option<String> {
-    keyring::Entry::new(KEY_SERVICE, p.key_user())
+    #[cfg(streakboom_trial)]
+    if crate::trial::is_smoke() { return (p == Provider::Gemini).then(|| "smoke: no key was read".to_string()); } // no request is made with it
+    entry(p.key_user(), false)
         .and_then(|e| e.get_password())
         .ok()
         .filter(|k| !k.is_empty())
@@ -820,13 +832,13 @@ pub fn load_key(p: Provider) -> Option<String> {
 fn paws_user(p: Provider) -> String { format!("{}-paws", p.key_user()) }
 
 pub fn store_key_paws(p: Provider, key: &str) -> Result<(), AiError> {
-    keyring::Entry::new(KEY_SERVICE, &paws_user(p))
+    entry(&paws_user(p), true)
         .and_then(|e| e.set_password(key.trim()))
         .map_err(|_| AiError::new(Kind::Storage, "credential store"))
 }
 
 pub fn load_key_paws(p: Provider) -> Option<String> {
-    paws_entry(cfg!(streakboom_trial), || keyring::Entry::new(KEY_SERVICE, &paws_user(p)).and_then(|e| e.get_password()).ok().filter(|k| !k.is_empty()))
+    paws_entry(cfg!(streakboom_trial), || entry(&paws_user(p), false).and_then(|e| e.get_password()).ok().filter(|k| !k.is_empty()))
 }
 
 /// The key Paws talks with: its own if it has one, else the shared key of the provider.
@@ -835,14 +847,14 @@ pub fn load_key_for_paws(p: Provider) -> Option<String> { load_key_paws(p).or_el
 fn paws_entry(trial: bool, look_up: impl FnOnce() -> Option<String>) -> Option<String> { if trial { None } else { look_up() } }
 
 pub fn delete_key_paws(p: Provider) -> Result<(), AiError> {
-    match keyring::Entry::new(KEY_SERVICE, &paws_user(p)).and_then(|e| e.delete_credential()) {
+    match entry(&paws_user(p), true).and_then(|e| e.delete_credential()) {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(_) => Err(AiError::new(Kind::Storage, "credential store")),
     }
 }
 
 pub fn delete_key(p: Provider) -> Result<(), AiError> {
-    match keyring::Entry::new(KEY_SERVICE, p.key_user()).and_then(|e| e.delete_credential()) {
+    match entry(p.key_user(), true).and_then(|e| e.delete_credential()) {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(_) => Err(AiError::new(Kind::Storage, "credential store")),
     }
@@ -856,6 +868,34 @@ mod tests {
     fn the_trial_build_never_looks_up_a_key_of_paws_alone() {
         assert_eq!(super::paws_entry(false, || Some("own".into())).as_deref(), Some("own"));
         assert_eq!(super::paws_entry(true, || panic!("looked up")), None);
+    }
+
+    /// No real store: a stand-in is put in its place that writes down every entry somebody opens. Here no trial run was started, as after a refused start.
+    #[test]
+    fn the_trial_build_reaches_no_entry_of_the_store_and_every_other_build_all_of_them() {
+        use keyring::credential::{Credential, CredentialBuilderApi};
+        use std::sync::{Arc, Mutex};
+        struct Watch(Arc<Mutex<Vec<String>>>);
+        impl CredentialBuilderApi for Watch {
+            fn build(&self, _: Option<&str>, _: &str, user: &str) -> keyring::Result<Box<Credential>> { self.0.lock().unwrap().push(user.into()); Ok(Box::new(keyring::mock::MockCredential::default())) }
+            fn as_any(&self) -> &dyn std::any::Any { self }
+        }
+        let seen = Arc::new(Mutex::new(vec![]));
+        keyring::set_default_credential_builder(Box::new(Watch(seen.clone())));
+        let mut done = vec![];
+        for p in super::Provider::ALL {
+            done.push(super::store_key(p, "made-up").is_ok()); done.push(super::store_key_paws(p, "made-up").is_ok());
+            done.push(super::delete_key(p).is_ok()); done.push(super::delete_key_paws(p).is_ok());
+            assert_eq!(super::load_key(p), None); assert_eq!(super::load_key_for_paws(p), None);
+        }
+        super::forget_retired_keys();
+        let seen = seen.lock().unwrap().clone();
+        if cfg!(streakboom_trial) { assert!(seen.is_empty(), "{seen:?}"); assert!(done.iter().all(|ok| !ok), "refused, not silently done"); }
+        else {
+            assert!(done.iter().all(|ok| *ok));
+            for p in super::Provider::ALL { for u in [p.key_user().to_string(), super::paws_user(p)] { assert!(seen.iter().filter(|s| **s == u).count() >= 3, "{u}"); } }
+            assert!(seen.iter().any(|s| s == super::KEY_USER_GROQ_RETIRED) && seen.iter().any(|s| s == super::KEY_USER_GROQ_PAWS_RETIRED));
+        }
     }
 
     /// A fingerprint of the persona for every language, tier and tone, ignoring runs of spaces (so a stray double space is

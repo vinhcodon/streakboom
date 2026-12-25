@@ -1,6 +1,6 @@
 # The trial of Paws with a real model: the method
 
-**Status:** prepared 2026-12-25, reworked 2026-12-26 after Codex returned ead461e (Claude, C2). **Nothing has been run:** no program was started for it, no request was sent and nobody opened the key store. The run needs Codex's acceptance, Vinh's own go and a booked slot (V-261). The messages and the judging belong to Voice (C4): `docs/plans/paws-real-model-trial-voice.md` on branch `claude/paws-real-trial-voice`. Statements about the code are from reading the source.
+**Status:** prepared 2026-12-25, reworked 2026-12-26 after Codex returned ead461e and 1afc601 (Claude, C2). **Nothing has been run:** no program was started for it, no request was sent and nobody opened the key store. The run needs Codex's acceptance, Vinh's own go and a booked slot (V-261). The messages and the judging belong to Voice (C4): `docs/plans/paws-real-model-trial-voice.md` on branch `claude/paws-real-trial-voice`. Statements about the code are from reading the source.
 
 In short: 16 prepared messages to Gemini's automatic model (`gemini-3.1-flash-lite`, Vinh's choice of 2026-12-25), **20 requests of the app at most, each one POST**, about 10 minutes with hands off the machine, on a build made only for this. That build refuses every request that is not the next one of the plan, before the key is read. Everything for it stays on `claude/paws-real-model-trial`; it is not proposed for `main` without Vinh's decision.
 
@@ -15,7 +15,11 @@ In short: 16 prepared messages to Gemini's automatic model (`gemini-3.1-flash-li
 
 The persona files, the situation text and the talk's rules are the same as in the tag `v0.12.0`.
 
-**The key.** The program asks the Windows credential store for the service `streakboom` and the provider's name; no build has a store of its own, so it finds the key the installed Peak uses for Gemini. Vinh types nothing if that key is there. If it is not, the first message shows it with no request made, and the run ends. The scripts contain no code that reads the store. The trace holds no key, no header, no address and no text of an error, only the error's kind; a test with a made-up key shows it.
+**The key.** The program asks the Windows credential store for the service `streakboom` and the provider's name; no build has a store of its own, so it finds the key the installed Peak uses for Gemini. Vinh types nothing if that key is there. If it is not, the first message shows it with no request made, and the run ends. The scripts contain no code that reads the store.
+
+**The trial build never changes the store.** There is one way to it in the program (`entry` in `brain.rs`), and in this build it lets through one thing only: a real run reading the shared Gemini key. Storing a key, deleting a key, and the clean-up of the retired Groq keys are refused before the store, and an attempt ends the run. The guard's start comes before everything else of the program: with another identifier, without a run and a mode named by the script, or with a run already started in the data folder, the program ends there. A test with a stand-in for the store shows that no entry is opened after a refused start.
+
+The trace holds no key, no header, no address and no text of an error, only the error's kind; a test with a made-up key shows it.
 
 ## 2. How the talk is captured, and what of a person could reach a request
 
@@ -55,13 +59,13 @@ The list is `scripts/windows/paws-trial-messages.json`. `node scripts/paws-trial
 | Paws's introduction, the lines at the door | the program's own words | 0 |
 | **Total** | | **20** |
 
-**Three things are counted apart**, and the guard in the program enforces them before anything goes out:
+**Requests and attempts are counted apart, look-ups are refused**, and the guard in the program enforces them before anything goes out:
 
 | | At most | How |
 |---|---|---|
 | Requests of the app | 20 | only the next planned one: the right message, the right pet, not asked before, Gemini and the model of the plan, no notes, name or kept days. It is used up when it is let through, before the key is read |
 | Attempts at the provider (one POST each) | 20 | one for each request; no second model, no redirect followed. ureq 2.12.1 does not repeat a POST by itself (read in its source) |
-| Look-ups of the list of models | 0 | refused |
+| Look-ups of the list of models | none | refused by the guard before any request. `run.json` says so in words: it is not a measured count |
 
 The first refusal and the first failure close the guard for the rest of the run, so the second pet of that turn is not asked. If the trace cannot be written, nothing goes out. A second start in the same data folder is refused, so a restart has no budget of its own. Behind this the app's own daily limit still stands: the test folder's counter starts at 100 of 120.
 
@@ -87,15 +91,25 @@ An answer without words, or a second pet that chooses to say nothing (a pass), i
 What it needs first:
 1. This branch accepted by Codex, and the trial build made from the accepted commit, with its SHA-256.
 2. Vinh's go for this run.
-3. A lease of its own from the coordinator, 30 minutes. No `streakboom` program may be running, so the installed Peak is closed for the run.
+3. A lease from the coordinator for each stage, 30 minutes. No `streakboom` program may be running, so the installed Peak is closed for the run.
 
-The command, for the coordinator, with the lease, the build and the hash filled in. Provider, model, list and limit are fixed; there is no option for them:
+**The slot has two stages, with the same exe:**
+1. **Smoke** (`-Mode smoke`): the whole way with the real windows, the command file, the Vietnamese and Japanese messages, the trace, Quiet and the restore. In the place of the POST the program gives a canned answer. No key is read and nothing is sent. The first line of the trace names the mode, and the script accepts only the one it asked for.
+2. **Real** (`-Mode real`): only with Vinh's go, and only when `run.json` of a smoke run of this very build says that everything was as it must be.
+
+A smoke run says nothing about Gemini: neither the request itself, nor the time it takes, nor whether a key is stored. Its answers are kept in `smoke-replies.jsonl`, never for the judges.
+
+The command of each stage, for the coordinator, with a lease of its own (the runner releases it at the end), a new folder, the build and the hash filled in. Provider, model, list and limit are fixed; there is no option for them:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\run-t3b1.ps1 -Lease <lease> -Exe <trial build> -ApprovedSha256 <hash> -Root <new folder> -Harness scripts\windows\paws-trial.ps1 -HarnessArgs "-VinhSaidGo" -NeedMinutes 25
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\run-t3b1.ps1 -Lease <lease> -Exe <trial build> -ApprovedSha256 <hash> -Root <smoke folder> -Harness scripts\windows\paws-trial.ps1 -HarnessArgs "-Mode,smoke" -NeedMinutes 25
 ```
 
-The runner refuses a data folder and a run's folder that lie in one another or behind a junction, and records its verified backup (lease, folder, hash). The script empties the data folder only if that record, the backup and the folder still agree.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\run-t3b1.ps1 -Lease <lease> -Exe <trial build> -ApprovedSha256 <hash> -Root <real folder> -Harness scripts\windows\paws-trial.ps1 -HarnessArgs "-Mode,real,-SmokeRun,<smoke folder>\t3b1\run.json,-VinhSaidGo" -NeedMinutes 25
+```
+
+The runner refuses a data folder and a run's folder that lie in one another or behind a junction, and one whose output folder is already there or redirected. It records its verified backup (lease, folder, hash). One digest over every file and folder, hidden ones included, serves the backup, the script's own check and the restore; if the restore does not match, the backup and the lock are kept. The script empties the data folder only if that record, the backup and the folder still agree.
 
 | Part | Time (an estimate, nothing was timed) |
 |---|---|
@@ -103,20 +117,22 @@ The runner refuses a data folder and a run's folder that lie in one another or b
 | Start, Paws joins | 30 s |
 | 16 messages | 2 to 5 min |
 | Restore and check | under 1 min |
-| **Together** | **7 to 10 min** |
+| **Together, for each of the two stages** | **7 to 10 min** |
 
 It does not run in the last hour before midnight, when the app's daily count starts again.
+
+**A repeat.** A smoke run may be repeated. A real run that stopped, for whatever reason, is not repeated without a new go from Vinh.
 
 Afterwards the coordinator makes the blind sheets and the key from `replies.jsonl` with C4's `scripts/voice-trial/blind-sheet.mjs`. C2 judges only section 4, never the words.
 
 ## 6. What was checked, and what was not
 
 Checked, without a window and without a request:
-- `scripts/windows/paws-trial-inert.ps1`: the real list through a model of the trace with canned replies, then the faults: 57 checks.
-- `scripts/windows/paws-trial-dry.ps1`: the path guard, the record of the backup, and the restore after an early end, with the child stopped, left to the runner, or not to be stopped: 16 checks.
+- `scripts/windows/paws-trial-inert.ps1`: the real list through a model of the trace with canned replies, then the faults, in the real and in the smoke mode: 65 checks.
+- `scripts/windows/paws-trial-dry.ps1`: the path guard, the record of the backup, and the restore after an early end, with the child stopped, left to the runner, or not to be stopped; a hidden file and folder in the data; an output folder already there or redirected: 23 checks.
 - `scripts/paws-trial-check.mjs`: all 16 messages go where the list says; 20 requests; the app's own gate stops at 20.
 - `app/src/lib/trial-build.test.ts`: with the switch off the page's functions behave as if the trial's lines were not there.
-- the guard's own Rust tests (`trial.rs`, 9 of them, a made-up key among them) and all others, compiled as an ordinary and as the trial build: 202 pass in each. None of them reaches the network.
+- the guard's own Rust tests (`trial.rs`, 10 of them, a made-up key among them), the one with a stand-in for the credential store, and all others, compiled as an ordinary and as the trial build: 204 pass in each. None of them reaches the network.
 - `paws-trial.ps1` refuses to start without `-VinhSaidGo`, and without a lease.
 
 Not checked (V-261):

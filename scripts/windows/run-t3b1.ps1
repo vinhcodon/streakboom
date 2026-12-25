@@ -19,17 +19,17 @@ if (-not $Dry -and (Get-Process $ProcessFilter -ErrorAction SilentlyContinue)) {
 if (-not $Dry -and -not (Test-Path $Exe)) { throw "no build at $Exe (the lock is kept)" }
 if (-not $Dry) { . (Join-Path $here "exe-identity.ps1"); Assert-ExeIdentity $Exe $Data -ApprovedSha256 $ApprovedSha256 } # the record and the approved SHA-256, before any backup or start (the lock is kept)
 Assert-RunPaths $Data $Root # never inside one another, never redirected: before any write (the lock is kept)
+foreach ($leaf in "t3b1", "backup", "backup.json", "runner.txt", "t3b1-console.txt", "done.txt") { Assert-FreshLeaf (Join-Path $Root $leaf) } # what this run writes: none there yet, none redirected
 if (-not (Test-Path $Data)) { New-Item -ItemType Directory -Force $Data | Out-Null } # absent or empty is a valid start (the program writes its files on a first start); the restore puts it back empty
 if (Test-Path (Join-Path $Root "runner.txt")) { throw "$Root already holds a run: a run never writes over an earlier one (the lock is kept)" }
 New-Item -ItemType Directory -Force $Root | Out-Null
 $bak = Join-Path $Root "backup"
 if (Test-Path $bak) { throw "a backup is already there ($bak): an earlier run was not restored; look before running again (the lock is kept)" }
-function Manifest([string]$dir) { @(Get-ChildItem $dir -Recurse -File | ForEach-Object { "{0} {1}" -f $_.FullName.Substring($dir.Length).TrimStart('\'), (Get-FileHash $_.FullName -Algorithm SHA256).Hash } | Sort-Object) }
 "runner: lease $Lease; build sha256 $(if ($Dry) { 'dry' } else { (Get-FileHash $Exe -Algorithm SHA256).Hash }); data $Data (the approved test identifier, checked before backup and start); harness sha256 $((Get-FileHash $Harness -Algorithm SHA256).Hash)$(if ($Repeat) { "; repeat $Repeat" })" | Set-Content (Join-Path $Root "runner.txt")
-$before = @(Manifest $Data)
-Copy-Item $Data $bak -Recurse
+$before = Get-FolderHash $Data # one digest for the backup, the harness's check and the restore: every file and folder, hidden ones included
+Copy-Item -LiteralPath $Data $bak -Recurse -Force
 if (-not (Test-Path $bak)) { New-Item -ItemType Directory -Force $bak | Out-Null }
-if (@(Manifest $bak).Count -ne $before.Count -or (Compare-Object @(Manifest $bak) @($before))) { Remove-Item $bak -Recurse -Force; throw "the backup does not match the data folder: not run (the lock is kept)" }
+if ((Get-FolderHash $bak) -ne $before) { Remove-Item $bak -Recurse -Force; throw "the backup does not match the data folder: not run (the lock is kept)" }
 try { Write-BackupRecord $Root $Data $Lease } catch { Remove-Item $bak -Recurse -Force; throw "$($_.Exception.Message): not run (the lock is kept)" } # which backup this is, for a harness that empties the folder
 $out = Join-Path $Root "t3b1"
 $extra = @($HarnessArgs -split "," | Where-Object { $_ })
@@ -56,15 +56,15 @@ try {
     if ($stopped) { break }
   }
   $restoreNote = "not restored: the program is still running, the data folder was not touched, the backup is kept in $bak; left alone: $($left -join ', ')"
-  $after = @(); $released = $false
+  $after = ""; $released = $false
   if ($stopped) {
     Get-ChildItem $Data -Force | Remove-Item -Recurse -Force
     if (@(Get-ChildItem $bak -Force).Count -gt 0) { Copy-Item (Join-Path $bak "*") $Data -Recurse -Force }
-    $after = @(Manifest $Data)
-    $same = $after.Count -eq $before.Count -and -not (Compare-Object @($after) @($before))
+    $after = Get-FolderHash $Data
+    $same = $after -eq $before
     if ($same) { Remove-Item $bak -Recurse -Force }
     if ($same) { $released = Remove-LiveLease $LockFile $Lease }
-    $restoreNote = "restored: {0} files, {1}" -f $after.Count, $(if ($same) { "every hash matches" } else { "RESTORE MISMATCH" })
+    $restoreNote = "restored: {0} files and folders, {1}" -f ($after -split ":")[1], $(if ($same) { "every hash matches" } else { "RESTORE MISMATCH" })
   }
   Add-Content (Join-Path $Root "runner.txt") ("run finished (exit {0}: 0 every case passed, 1 a FAIL, 2 VOID); program stopped: {1}; {2}; lock: {3}" -f $code, $stopped, $restoreNote, $(if ($released) { "released" } else { "KEPT (report it to the coordinator)" }))
 }

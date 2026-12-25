@@ -1,5 +1,6 @@
 # A stand-in for paws-trial.ps1 in paws-trial-dry.ps1: on scratch folders only it does what the real one does to the data and to a child process, then ends early.
-# STREAKBOOM_TRIAL_FAKE: stopped (the child is ended here), left (the child is left to the runner), abort (ends before the folder is emptied).
+# STREAKBOOM_TRIAL_FAKE: stopped (the child is ended here), left (the child is left to the runner), abort (ends before the folder is emptied),
+# spoilt (the backup is changed meanwhile, in a hidden file only, so the restore cannot match).
 param([string]$Exe, [string]$Out, [string]$Data, [string]$Lease, [string]$LockFile, [switch]$Dry)
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -14,5 +15,6 @@ Set-Content (Join-Path $Data "trial-trace.jsonl") "{}" -Encoding ascii; Set-Cont
 $p = Start-Process powershell -ArgumentList "-NoProfile", "-Command", "Start-Sleep 60" -WindowStyle Hidden -PassThru
 Add-OwnProcess (Join-Path $Out "started.txt") $p "stand-in"
 Set-Content (Join-Path $root "child.txt") $p.Id -Encoding ascii
-if ($env:STREAKBOOM_TRIAL_FAKE -eq "stopped") { $why = Stop-OwnProcess $p; if ($why) { throw $why } }
+if ($env:STREAKBOOM_TRIAL_FAKE -eq "spoilt") { $h = Get-Item -LiteralPath (Join-Path $root "backup\hidden.txt") -Force; $h.Attributes = "Normal"; Set-Content $h.FullName "spoilt" -Encoding ascii; $h.Attributes = "Hidden" }
+if ($env:STREAKBOOM_TRIAL_FAKE -in "stopped", "spoilt") { $why = Stop-OwnProcess $p; if ($why) { throw $why } }
 exit 2

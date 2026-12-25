@@ -3,6 +3,7 @@
 //!
 //! The plan is part of the build. One request to the provider goes out only when it is the next one the plan allows; the first thing that is not in the plan,
 //! or the first failure, closes the guard for the rest of the run. Everything is written to one numbered trace before it happens; no trace, no request.
+//! A smoke run (STREAKBOOM_TRIAL_MODE=smoke) goes the same way up to the place of the POST and gets a canned answer there: no key is read, nothing is sent.
 //! The trace holds no key, no header, no address and no text of an error: of an error only its kind.
 #![cfg_attr(not(streakboom_trial), allow(dead_code))]
 
@@ -127,7 +128,7 @@ impl Guard {
 /// The key never comes back in a reply; if a text ever held it, it would not be written or shown.
 fn scrub(text: &str, key: &str) -> String { if key.is_empty() { text.to_string() } else { text.replace(key, "[key]") } }
 
-struct Run { guard: Guard, out: Box<dyn Write + Send>, seq: u64, broken: bool, now: fn() -> u64 }
+struct Run { guard: Guard, smoke: bool, out: Box<dyn Write + Send>, seq: u64, broken: bool, now: fn() -> u64 }
 
 impl Run {
     /// One line of the trace, handed to Windows whole when this returns true. After a failed write nothing more goes out.
@@ -142,7 +143,7 @@ impl Run {
     fn refused(&mut self, what: &str, why: &str) { self.write("refused", json!({ "what": what, "why": why })); }
     fn start(&mut self, run: &str) -> bool {
         let plan: Value = serde_json::from_str(PLAN).unwrap_or(Value::Null);
-        self.write("start", json!({ "guard": MARKER, "run": run, "provider": "gemini", "model": MODEL, "most": MOST, "version": env!("CARGO_PKG_VERSION"), "plan": plan }))
+        self.write("start", json!({ "guard": MARKER, "run": run, "mode": if self.smoke { "smoke" } else { "real" }, "provider": "gemini", "model": MODEL, "most": MOST, "version": env!("CARGO_PKG_VERSION"), "plan": plan }))
     }
     fn send(&mut self, text: &str, quiet: bool) -> bool {
         match self.guard.send(text, quiet) {
@@ -158,7 +159,7 @@ impl Run {
     }
     fn attempt(&mut self, p: Provider, model: &str) -> Result<u32, AiError> {
         match self.guard.attempt(p, model) {
-            Ok(n) => if self.write("attempt", json!({ "n": n })) { Ok(n) } else { Err(no()) },
+            Ok(n) => if self.write("attempt", json!({ "n": n, "sent": !self.smoke })) { Ok(n) } else { Err(no()) },
             Err(why) => { self.refused("attempt", &why); Err(no()) }
         }
     }
@@ -170,7 +171,22 @@ impl Run {
         }
     }
 }
+/// The answers of a smoke run: three languages, a line break, and a line longer than the 200 characters of the ordinary log. "[smoke]" is a tag the page takes off.
+fn canned(n: u32) -> String {
+    let words = match n % 4 {
+        0 => "Dòng một đây.\nDòng hai đây, đó là chạy thử.".to_string(),
+        1 => "Chào bạn, đây là câu trả lời giả để chạy thử.".to_string(),
+        2 => "こんにちは、これはテストの返事です。".to_string(),
+        _ => format!("A long canned answer: {}end.", "abcdefghijklmnop ".repeat(13)),
+    };
+    format!("[smoke] {words} ({n})")
+}
+/// Which entry of the credential store may be opened: the shared Gemini one, to read it, in a real run. `run`: the mode of the run, None when none was started.
+fn store_may(run: Option<bool>, shared: bool, write: bool) -> bool { run == Some(false) && shared && !write }
 fn no() -> AiError { AiError::new(Kind::Network, "trial: refused") }
+
+/// The mode has no default: exactly one of the two words. True for a smoke run.
+fn mode(word: Option<&str>) -> Option<bool> { match word { Some("smoke") => Some(true), Some("real") => Some(false), _ => None } }
 
 static RUN: OnceLock<Mutex<Run>> = OnceLock::new();
 /// The guard of this process; before its start, or after a panic inside it, nothing is allowed.
@@ -182,10 +198,16 @@ pub fn refuse(what: &str) -> AiError {
     no()
 }
 pub fn call(a: &Ask) -> Result<(), AiError> { with(|r| r.call(a)).unwrap_or_else(|| Err(no())) }
+pub fn is_smoke() -> bool { with(|r| r.smoke).unwrap_or(false) }
+/// Asked by the one function that opens the credential store (brain.rs). An attempt to change it also ends the run.
+pub fn store_open(shared: bool, write: bool) -> bool {
+    if write { refuse("a change of a stored key"); }
+    store_may(with(|r| r.smoke), shared, write)
+}
 /// The one place where a POST is made: counted and written before it, its outcome after it.
 pub fn once(p: Provider, key: &str, model: &str, post: impl FnOnce() -> Result<String, AiError>) -> Result<String, AiError> {
     let n = with(|r| r.attempt(p, model)).unwrap_or_else(|| Err(no()))?;
-    let out = post(); // not under the lock: the page goes on writing to the trace meanwhile
+    let out = if is_smoke() { std::thread::sleep(std::time::Duration::from_millis(400)); Ok(canned(n)) } else { post() }; // not under the lock: the page goes on writing to the trace meanwhile
     with(|r| r.answered(n, out, key)).unwrap_or_else(|| Err(no()))
 }
 /// The page's own log lines, whole, in the same numbering.
@@ -196,19 +218,20 @@ pub use build::*;
 #[cfg(streakboom_trial)]
 mod build {
     use super::*;
-    use std::{fs, path::Path};
-    use tauri::AppHandle;
+    use std::{fs, path::PathBuf};
 
     fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
 
-    /// At the program's start, before anything else of it: the test identifier, a run named by the harness, and a data folder in which no run was started yet.
-    /// An error ends the program, so a second start in the same run has no budget of its own.
-    pub fn start(app: &AppHandle, dir: &Path) -> Result<(), String> {
-        if !crate::duo::test_build(app) { return Err("the trial build runs with the test identifier only".into()); }
+    /// The first thing the program does: the test identifier, a run and a mode named by the harness, and the test data folder, there already and with no run started in it.
+    /// An error ends the program before it does anything, so a second start in the same run has no budget of its own.
+    pub fn start(identifier: &str) -> Result<(), String> {
+        if !crate::duo::is_test_build(identifier) { return Err("the trial build runs with the test identifier only".into()); }
+        let smoke = mode(std::env::var("STREAKBOOM_TRIAL_MODE").ok().as_deref()).ok_or("no mode was named")?;
+        let dir = PathBuf::from(std::env::var_os("APPDATA").ok_or("no data folder")?).join(identifier);
         let run = std::env::var("STREAKBOOM_TRIAL_RUN").ok().filter(|r| r.len() >= 8 && r.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).ok_or("the trial build is started by its harness only")?;
         let guard = Guard::new(PLAN)?;
         let file = fs::OpenOptions::new().write(true).create_new(true).open(dir.join(TRACE_FILE)).map_err(|_| "a run was already started in this data folder")?;
-        let mut r = Run { guard, out: Box::new(file), seq: 0, broken: false, now };
+        let mut r = Run { guard, smoke, out: Box::new(file), seq: 0, broken: false, now };
         if !r.start(&run) { return Err("the trace could not be written".into()); }
         RUN.set(Mutex::new(r)).map_err(|_| "started twice".to_string())
     }
@@ -236,7 +259,7 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
     }
     impl Mem { fn text(&self) -> String { String::from_utf8(self.0.lock().unwrap().clone()).unwrap() } }
-    fn run() -> (Run, Mem) { let m = Mem::default(); (Run { guard: Guard::new(PLAN).unwrap(), out: Box::new(m.clone()), seq: 0, broken: false, now: || 7 }, m) }
+    fn run() -> (Run, Mem) { let m = Mem::default(); (Run { guard: Guard::new(PLAN).unwrap(), smoke: false, out: Box::new(m.clone()), seq: 0, broken: false, now: || 7 }, m) }
     fn turn(text: &str) -> Vec<Turn> { vec![Turn { role: "user".into(), text: text.into() }] }
     fn ask<'a>(pet: &'a str, h: &'a [Turn], relay: bool) -> Ask<'a> {
         Ask { pet: Some(pet), duo: true, provider: Provider::Gemini, model: MODEL, lang: "vi", gentle: false, history: h, situation: if relay { "The person asked Peak to ask you something, and Peak has turned to you." } else { "The person is talking to you." }, extras: false }
@@ -334,6 +357,19 @@ mod tests {
         }
     }
     #[test]
+    fn a_smoke_run_says_so_and_only_a_real_one_may_read_the_shared_key() {
+        assert_eq!((mode(Some("smoke")), mode(Some("real")), mode(Some("")), mode(Some("Real")), mode(None)), (Some(true), Some(false), None, None, None));
+        for (run, shared, write, want) in [(Some(false), true, false, true), (Some(false), true, true, false), (Some(false), false, false, false), (Some(true), true, false, false), (None, true, false, false), (None, true, true, false)] {
+            assert_eq!(store_may(run, shared, write), want, "{run:?} {shared} {write}");
+        }
+        for smoke in [true, false] {
+            let (mut r, m) = run(); r.smoke = smoke; assert!(r.start("test-run-1"));
+            let t = r.guard.items[0].text.clone(); r.send(&t, false); r.call(&ask("peak", &turn(&t), false)).unwrap(); r.attempt(Provider::Gemini, MODEL).unwrap();
+            assert!(m.text().contains(if smoke { "\"mode\":\"smoke\"" } else { "\"mode\":\"real\"" }) && m.text().contains(if smoke { "\"sent\":false" } else { "\"sent\":true" }));
+        }
+        assert!((1..=20).all(|n| canned(n).starts_with("[smoke] ") && canned(n).split_whitespace().count() <= 40) && canned(3).chars().count() > 200);
+    }
+    #[test]
     fn a_plan_over_the_limit_is_no_plan() {
         let many: Vec<String> = (0..21).map(|i| format!("{{\"id\":\"X{i}\",\"text\":\"t{i}\",\"to\":[\"paws\"]}}")).collect();
         assert!(Guard::new(&format!("{{\"items\":[{}]}}", many.join(","))).is_err() && Guard::new("{\"items\":[]}").is_err() && Guard::new("x").is_err());
@@ -342,5 +378,6 @@ mod tests {
     fn before_its_start_the_guard_allows_nothing() {
         assert!(call(&ask("peak", &turn("Chào hai bạn, hôm nay trời lạnh ghê."), false)).is_err());
         assert!(once(Provider::Gemini, "k", MODEL, || panic!("no POST")).is_err());
+        assert!(!is_smoke() && !store_open(true, false) && !store_open(true, true));
     }
 }

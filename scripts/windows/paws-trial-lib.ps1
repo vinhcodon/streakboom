@@ -5,12 +5,18 @@
 $script:TrialCap = 120   # the program's own chat cap on a day when Paws has joined (AI_CHAT_DAILY_CAP_PAWS in state.ts)
 $script:TrialMost = 20   # requests of the app, and attempts at the provider, in one run
 $script:TrialGuard = "streakboom-trial-guard"
-$script:TrialFields = @{ start = "guard run provider model most plan"; send = "id quiet"; call = "n id pet"; attempt = "n"; result = "n ok"; line = "line pet act to text"; presented = "line pet to"; log = "t"; refused = "what why" }
+$script:TrialFields = @{ start = "guard run mode provider model most plan"; send = "id quiet"; call = "n id pet"; attempt = "n sent"; result = "n ok"; line = "line pet act to text"; presented = "line pet to"; log = "t"; refused = "what why" }
 
 # SHA-256 of a text file with its line ends as LF, so that a checkout with CRLF gives the same
 function Get-TrialHash([string]$file) {
   $sha = [System.Security.Cryptography.SHA256]::Create()
   try { [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.File]::ReadAllText($file, [Text.Encoding]::UTF8).Replace("`r`n", "`n")))) -replace "-", "" } finally { $sha.Dispose() }
+}
+# Throws unless $file is the run.json of a smoke run of this build and this list in which everything was as it must be
+function Assert-SmokeRun([string]$file, [string]$build, [string]$list) {
+  if (-not $file -or -not (Test-Path -LiteralPath $file)) { throw "a real run needs the run.json of the smoke run of this build (-SmokeRun)" }
+  try { $s = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json } catch { throw "$file does not read" }
+  if (-not $build -or $s.mode -cne "smoke" -or $s.outcome -cne "complete" -or $s.exit -isnot [int] -or $s.exit -ne 0 -or $s.build -ne $build -or $s.messages -ne $list) { throw "the smoke run in $file did not pass, or was of another build or list" }
 }
 function Trial-Asks($item) { if ($item.quiet) { @() } elseif ($item.relay) { @([string]$item.relay) } else { @($item.to) } }
 function Trial-PlanText($items) { (@($items) | ForEach-Object { "$($_.id)|$($_.text)|$(@($_.to) -join '+')|$($_.relay)|$([bool]$_.quiet)" }) -join "`n" }
@@ -35,9 +41,9 @@ function Read-Trial($R, [string]$raw, [switch]$End) {
 }
 
 # ---------------------------------------------------------------- the judge: one line at a time
-function New-TrialState($items, [string]$run, [string]$provider, [string]$model) {
-  @{ items = @($items); run = $run; provider = $provider; model = $model; started = $false; expect = ""; joined = $false; quietAsked = $false; quietAck = $false; turn = $null; sent = 0
-     calls = 0; attempts = 0; results = 0; lookups = 0; usage = $null; lines = @{}; waiting = (New-Object Collections.ArrayList); talk = (New-Object Collections.ArrayList); records = (New-Object Collections.ArrayList); stop = ""; bad = (New-Object Collections.ArrayList) }
+function New-TrialState($items, [string]$run, [string]$mode, [string]$provider, [string]$model) {
+  @{ items = @($items); run = $run; mode = $mode; provider = $provider; model = $model; started = $false; expect = ""; joined = $false; quietAsked = $false; quietAck = $false; turn = $null; sent = 0
+     calls = 0; attempts = 0; results = 0; usage = $null; lines = @{}; waiting = (New-Object Collections.ArrayList); talk = (New-Object Collections.ArrayList); records = (New-Object Collections.ArrayList); stop = ""; bad = (New-Object Collections.ArrayList) }
 }
 function Stop-Trial($S, [string]$why) { if (-not $S.stop) { $S.stop = $(if ($S.turn -and -not $S.turn.over) { "$($S.turn.item.id): $why" } else { $why }) } }
 function Same-List($a, $b) { ((@($a) | Sort-Object) -join "+") -ceq ((@($b) | Sort-Object) -join "+") }
@@ -58,6 +64,7 @@ function Step-Trial($S, $e) {
       if ($S.started) { Stop-Trial $S "a second start"; return }
       $S.started = $true
       if ($e.guard -cne $script:TrialGuard -or $e.run -cne $S.run -or $e.provider -cne $S.provider -or $e.model -cne $S.model -or $e.most -ne $script:TrialMost) { Stop-Trial $S "the program carries another run, provider, model or limit" }
+      elseif ($e.mode -cne $S.mode) { Stop-Trial $S "a $($e.mode) run, wanted a $($S.mode) one" } # before Paws is invited, so before any request
       elseif ((Trial-PlanText $e.plan.items) -cne (Trial-PlanText $S.items)) { Stop-Trial $S "the program carries another list of messages" }
     }
     "refused" { Stop-Trial $S "the guard refused: $($e.what), $($e.why)" }
@@ -86,12 +93,14 @@ function Step-Trial($S, $e) {
     "attempt" {
       $S.attempts++; $c = if ($live) { @($t.calls)[-1] }
       if (-not $c -or $c.attempt -or $e.n -ne $S.attempts -or $S.attempts -ne $S.calls) { Stop-Trial $S "an attempt without its own request"; return }
+      if ([bool]$e.sent -ne ($S.mode -ceq "real")) { Stop-Trial $S "an attempt that is not of a $($S.mode) run"; return }
       $c.attempt = $e.n
     }
     "result" {
       $S.results++; $c = if ($live) { @($t.calls)[-1] }
       if (-not $e.ok) { Stop-Trial $S "the provider failed ($($e.kind))"; return } # at the first one: nothing more is asked
       if (-not $c -or $c.attempt -ne $e.n -or $null -ne $c.reply) { Stop-Trial $S "an answer without its own request"; return }
+      if (([string]$e.text).StartsWith("[smoke] ") -ne ($S.mode -ceq "smoke")) { Stop-Trial $S "an answer that is not of a $($S.mode) run"; return }
       $c.reply = [string]$e.text
     }
     "line" {
@@ -168,9 +177,9 @@ function Wait-Trial($S, $R, [int]$ms, [scriptblock]$until = $null) {
     & $io.Sleep 200
   }
 }
-# Returns {complete, records, sent, calls, attempts, lookups, stop, bad}. complete: every message was sent and everything seen to the confirmed end.
-function Invoke-Trial($items, [string]$run, [string]$provider, [string]$model, [int]$start, [int]$turnMs = 135000, [int]$quietMs = 15000) {
-  $io = $script:TrialIO; $S = New-TrialState $items $run $provider $model; $R = New-TrialReader
+# $mode: "smoke" (canned answers in the program, nothing sent, no key read) or "real"; the program must say the same. Returns {complete, records, sent, calls, attempts, stop, bad}. complete: every message was sent and everything seen to the confirmed end.
+function Invoke-Trial($items, [string]$run, [string]$mode, [string]$provider, [string]$model, [int]$start, [int]$turnMs = 135000, [int]$quietMs = 15000) {
+  $io = $script:TrialIO; $S = New-TrialState $items $run $mode $provider $model; $R = New-TrialReader
   try {
     & $io.Start
     if (-not (Wait-Trial $S $R 30000 { $S.started })) { Stop-Trial $S "the program wrote no plan: not the trial build, or it refused to start"; return }
@@ -202,6 +211,6 @@ function Invoke-Trial($items, [string]$run, [string]$provider, [string]$model, [
       elseif ($null -eq $S.usage -or $S.usage - $start -ne $S.calls) { [void]$S.bad.Add("the program counted $(if ($null -ne $S.usage) { $S.usage - $start } else { 'no' }) requests, the trace shows $($S.calls)") }
     }
     foreach ($l in @($S.waiting)) { if (-not $l.recorded) { Add-TrialRecord $S $l $false } } # said, but never seen as a row
-    $script:TrialResult = @{ complete = (-not $S.stop); records = $S.records.ToArray(); sent = $S.sent; calls = $S.calls; attempts = $S.attempts; lookups = $S.lookups; stop = $S.stop; bad = @($S.bad) }
+    $script:TrialResult = @{ complete = (-not $S.stop); records = $S.records.ToArray(); sent = $S.sent; calls = $S.calls; attempts = $S.attempts; stop = $S.stop; bad = @($S.bad) }
   }
 }

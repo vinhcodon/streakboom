@@ -70,6 +70,23 @@ test("in the trial build only a message the guard admits goes on, once, and noth
   assert.deepEqual(no.calls, ["trial_send typed by hand quiet=false", "trial_input", "trial_input"], "the box's words are not even passed on");
 });
 
+test("the credential store has one way in, and the trial build asks its guard there; its start comes before everything else", () => {
+  const product = (f: string) => read(`../../src-tauri/src/${f}`).split(/\n#\[cfg\(test\)\]\nmod tests/)[0];
+  const brain = product("brain.rs"), lib = product("lib.rs");
+  for (const f of ["lib.rs", "duo.rs", "claude.rs", "openai.rs", "updater.rs", "trial.rs"]) assert.ok(!product(f).includes("keyring::"), f);
+  assert.equal(brain.split("Entry::new(").length - 1, 1);
+  const entry = brain.slice(brain.indexOf("fn entry("), brain.indexOf("\n}", brain.indexOf("fn entry(")));
+  assert.ok(entry.indexOf("#[cfg(streakboom_trial)]\n    if !crate::trial::store_open(user == KEY_USER_GEMINI, write) { return Err(") > 0);
+  assert.ok(entry.indexOf("store_open(") < entry.indexOf("Entry::new("));
+  for (const m of brain.matchAll(/[^n] entry\(([^\n]*)/g)) assert.equal(/, true\)/.test(m[0]), !/get_password/.test(brain.slice(m.index, m.index + 160)), m[0]); // whoever does not read, writes
+  const run = lib.slice(lib.indexOf("pub fn run() {"));
+  const start = run.indexOf("#[cfg(streakboom_trial)]\n    if trial::start(&context.config().identifier).is_err() { std::process::exit(2); }");
+  assert.ok(start > 0 && start < run.indexOf("tauri::Builder::default()"));
+  assert.deepEqual(run.slice(0, start).split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("//")), ["pub fn run() {", "let context = tauri::generate_context!();"], "nothing before it");
+  assert.equal(lib.split("forget_retired_keys()").length - 1, 1);
+  assert.ok(lib.includes("if !cfg!(streakboom_trial) { brain::forget_retired_keys(); }"));
+});
+
 test("every line of the trial stands behind the switch, and the program's part behind its own", () => {
   const lines = page.split("\n");
   for (const [i, l] of lines.entries()) if (/trial_|trialPass/.test(l)) assert.ok(l.includes("__TRIAL__") || lines[i - 1].includes("only the next prepared message") || l.includes("let trialPass"), l.trim());

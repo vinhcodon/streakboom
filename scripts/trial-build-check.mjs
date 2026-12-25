@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-const RUST = ["streakboom-trial-guard", "trial-trace.jsonl", "STREAKBOOM_TRIAL_RUN", "trial_presented", "\"T-M02b\""]; // the marker, the trace, the run's name, a command, the list
+const RUST = ["streakboom-trial-guard", "trial-trace.jsonl", "STREAKBOOM_TRIAL_RUN", "STREAKBOOM_TRIAL_MODE", "trial_presented", "\"T-M02b\""]; // the marker, the trace, the run's name, a command, the list
 const PAGE = ["trial_send", "trial_input", "trial_line", "trial_presented"];
 const [kind, exe, build] = process.argv.slice(2);
 if (!["ordinary", "trial"].includes(kind) || !exe || !build || (exe === "-" && build === "-")) { console.error("usage: trial-build-check.mjs ordinary|trial <exe or -> <app/build or ->"); process.exit(2); }

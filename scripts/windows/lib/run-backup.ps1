@@ -1,10 +1,16 @@
 # The record of a run's own backup: run-t3b1.ps1 writes it after the backup was compared with the data folder; a harness that empties the data folder checks it first,
 # so that any folder called "backup" is not taken for this run's. Read-only except for the record itself. Dot-source it, after path-guard.ps1.
+# every file and folder below $dir, hidden ones included: names and contents
 function Get-FolderHash([string]$dir) {
   $full = Get-FullDir $dir
-  $lines = @(Get-ChildItem -LiteralPath $full -Recurse -File -Force | ForEach-Object { "{0} {1}" -f $_.FullName.Substring($full.Length).TrimStart('\').ToLowerInvariant(), (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } | Sort-Object)
+  $lines = @(Get-ChildItem -LiteralPath $full -Recurse -Force -ErrorAction Stop | ForEach-Object { "{0} {1}" -f $_.FullName.Substring($full.Length).TrimStart('\').ToLowerInvariant(), $(if ($_.PSIsContainer) { "folder" } else { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256 -ErrorAction Stop).Hash }) } | Sort-Object)
   $sha = [System.Security.Cryptography.SHA256]::Create()
   try { ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines -join "`n"))) -replace "-", "") + ":" + $lines.Count } finally { $sha.Dispose() }
+}
+# Throws if the folder a run writes into is already there or redirected: an existing one could be a junction to another place, or hold an earlier run
+function Assert-FreshLeaf([string]$dir) {
+  $r = Get-RedirectOnPath $dir; if ($r) { throw "$dir is redirected at $r (a junction or a symbolic link). Refused, nothing was written" }
+  if ((Test-Path -LiteralPath $dir) -or (Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) { throw "$dir is already there: a run never writes over an earlier one. Refused, nothing was written" }
 }
 function Write-BackupRecord([string]$Root, [string]$Data, [string]$Lease) {
   $d = Get-FolderHash $Data; $b = Get-FolderHash (Join-Path $Root "backup")

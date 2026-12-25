@@ -2160,6 +2160,10 @@ fn second_start_show(app: &AppHandle) {
 fn duo_second_start_resume(app: AppHandle) { second_start_show(&app); }
 
 pub fn run() {
+    let context = tauri::generate_context!();
+    // the trial build: before the first plugin, window or file; a refused start ends here, with nothing touched
+    #[cfg(streakboom_trial)]
+    if trial::start(&context.config().identifier).is_err() { std::process::exit(2); }
     tauri::Builder::default()
         // ONE Peak per user (ADR-0067): a second start (a click on the program, the start with Windows after a manual start)
         // does not open a second pet. It must be the first plugin. The running Peak is only made visible if it was hidden:
@@ -2177,11 +2181,9 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(updater::PendingUpdate::default())
         .setup(|app| {
-            brain::forget_retired_keys(); // Groq is retired (ADR-0150); its stored key goes with it
+            if !cfg!(streakboom_trial) { brain::forget_retired_keys(); } // Groq is retired (ADR-0150); its stored key goes with it
             let dir = app.path().app_data_dir()?;
             let _ = fs::create_dir_all(&dir);
-            #[cfg(streakboom_trial)]
-            trial::start(app.handle(), &dir)?;
             let path = dir.join("state.json");
             let prefs: Prefs = fs::read_to_string(&path)
                 .ok()
@@ -2391,7 +2393,7 @@ pub fn run() {
             brain_forget,
             open_key_page
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
 
