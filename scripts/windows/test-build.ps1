@@ -17,17 +17,26 @@ if ($dirty.Count) { Write-Output "REFUSED: the checkout has changes; the record'
 $cfg = Get-Content -LiteralPath (Join-Path $repo "app\$config") -Raw | ConvertFrom-Json
 if ($cfg.identifier -ne $appId) { Write-Output "REFUSED: $config does not set $appId"; exit 2 }
 $commit = (git -C $repo rev-parse HEAD).Trim()
+# A target folder of this checkout's own: this machine's cargo configuration points every checkout at one shared folder, where another session's build
+# could replace the exe between this build and its copy.
+$target = Join-Path $repo "app\src-tauri\target"
+$built = Join-Path $target "release\streakboom.exe"
+if (Test-Path -LiteralPath $built) { Remove-Item -LiteralPath $built } # so that the exe copied below can only be this build's
+$started = [DateTime]::UtcNow
+$savedTarget = $env:CARGO_TARGET_DIR
 Push-Location (Join-Path $repo "app")
 try {
+  $env:CARGO_TARGET_DIR = $target
   & npm run tauri build -- --no-bundle --config $config
   $code = $LASTEXITCODE
   & git checkout -- src-tauri/Cargo.toml 2>$null # the Tauri CLI rewrites it on Windows (V-178)
-} finally { Pop-Location }
+} finally { Pop-Location; $env:CARGO_TARGET_DIR = $savedTarget }
 if ($code -ne 0) { Write-Output "the build failed (exit $code)"; exit 1 }
 if (@(git -C $repo status --porcelain --untracked-files=no).Count) { Write-Output "the build left changes in the checkout: look before using it"; exit 1 }
+if (-not (Test-Path -LiteralPath $built) -or (Get-Item -LiteralPath $built).LastWriteTimeUtc -lt $started.AddSeconds(-2)) { Write-Output "no exe from this build at $built"; exit 1 }
 New-Item -ItemType Directory -Path $Out | Out-Null
 $exe = Join-Path $Out ("streakboom-{0}-{1}.exe" -f $Identifier, $commit.Substring(0, 7))
-Copy-Item (Join-Path $repo "app\src-tauri\target\release\streakboom.exe") $exe
+Copy-Item -LiteralPath $built $exe
 [ordered]@{
   identifier = $appId; config = $config; commit = $commit
   sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash; builtUtc = [DateTime]::UtcNow.ToString("o")

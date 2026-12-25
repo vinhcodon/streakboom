@@ -499,7 +499,7 @@ if ($Seed -eq 0) { $Seed = [int]((NowMs) % 100000) + 1 }
 $rng = [System.Random]::new($Seed)
 $list = @($Cases | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $runStart = NowMs; $code = 0; $script:proc = $null; $script:standinProc = $null; $script:standinH = [IntPtr]::Zero; $summary = [ordered]@{}
-Note "INFO" ("T3b1 harness; cases {0}; seed {1}; {2}" -f ($list -join ","), $Seed, $(if ($Dry) { "DRY RUN (the stand-in program; no key sent)" } else { "exe sha256 " + (Get-FileHash $Exe -Algorithm SHA256).Hash }))
+Note "INFO" ("T3b1 harness; cases {0}; seed {1}; approved sha256 [{3}]; {2}" -f ($list -join ","), $Seed, $(if ($Dry) { "DRY RUN (the stand-in program; no key sent)" } else { "exe sha256 " + (Get-FileHash $Exe -Algorithm SHA256).Hash }), $ApprovedSha256)
 try {
   if (-not $Dry -or $Lease) { $lk = Assert-LiveLease $LockFile $Lease $(if ($Dry) { 0 } else { $NeedMinutes }); Note "INFO" ("holds the live-test lease {0} (owner {1}, ticket {2}), expires {3}" -f $lk.id, $lk.owner, $lk.ticket, $lk.expires.ToString("o")) }
   if (-not $Dry) { . (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "exe-identity.ps1"); try { Assert-ExeIdentity $Exe $Data -ApprovedSha256 $ApprovedSha256 } catch { VoidErr $_.Exception.Message } }

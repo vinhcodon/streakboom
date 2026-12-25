@@ -76,6 +76,17 @@ $tm = @([ReleaseProbe.Tcp]::Rows() | Where-Object { $_[3] -eq "Established" } | 
 $tn = @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | ForEach-Object { "$($_.OwningProcess),$($_.RemoteAddress),$($_.RemotePort)" } | Sort-Object)
 Check (@(Compare-Object $tm $tn).Count -le 2) "the fast table reader agrees with Get-NetTCPConnection ($($tm.Count) and $($tn.Count) established rows; at most 2 may differ as connections come and go)"
 
+# the invitation step's two rules, on their own (C2 on f1d0f4a): the click only on the primary screen; input only to a process of the program's own job
+. (Join-Path $here "lib\proc-sample.ps1"); . (Join-Path $here "lib\release-invite.ps1")
+$b = New-Object System.Drawing.Rectangle 0, 0, 1920, 1080
+Check ((Test-PointOnScreen 960 540 $b) -and -not (Test-PointOnScreen 1920 10 $b) -and -not (Test-PointOnScreen -5 10 $b) -and -not (Test-PointOnScreen 2500 500 $b) -and -not (Test-PointOnScreen 100 1080 $b)) "the click is allowed only on the primary screen (a point on a second screen, left, right or below, is refused)"
+$jb = New-PerfJob
+$kid = Start-InPerfJob -Job $jb -Exe (Get-Command powershell.exe).Source -Arguments "-NoProfile -Command Start-Sleep -Seconds 8"
+Start-Sleep -Milliseconds 500
+$ownOk = (Test-OwnProcess $kid 4242 $jb) -and (Test-OwnProcess 4242 4242 $jb) -and -not (Test-OwnProcess $PID 4242 $jb) -and -not (Test-OwnProcess 0 4242 $jb) -and -not (Test-OwnProcess $kid 4242 ([IntPtr]::Zero))
+Close-PerfJob $jb
+Check $ownOk "input goes only to the main process or a process in the program's job; a process outside it (this script) is refused, whatever its name"
+
 # 4. refusals, before anything starts
 $r = Invoke-Check "hotkeytaken" @("-DryHotkeyTaken") @("plain")
 Check ($r.code -eq 2 -and $r.out -match 'already holds' -and -not (Test-Path $r.data)) "refused: a shortcut already held by another program"

@@ -12,7 +12,7 @@
 # It reads only the exe and its record (never the data). The approved identifier binds the build to the one isolated test-data location.
 $script:TestIdentifiers = @("com.streakboom.duospike")
 $script:TestConfigs = @{ "com.streakboom.duospike" = "src-tauri/tauri.duospike.conf.json"; "com.streakboom.releasecheck" = "src-tauri/tauri.releasecheck.conf.json" }
-function Assert-ExeIdentity([string]$Exe, [string]$Data, [string]$AppDataRoot = $env:APPDATA, [string[]]$Approved = $script:TestIdentifiers, [string[]]$ApprovedSha256 = @(), [switch]$NoPin) { # $AppDataRoot is for the inert tests only; $Approved: the release check passes its ownes its own identifier
+function Assert-ExeIdentity([string]$Exe, [string]$Data, [string]$AppDataRoot = $env:APPDATA, [string[]]$Approved = $script:TestIdentifiers, [string[]]$ApprovedSha256 = @(), [switch]$NoPin) { # $AppDataRoot is for the inert tests only; $Approved: the release check passes its own identifier
   $full = [System.IO.Path]::GetFullPath($Data).TrimEnd('\', '/')
   $id = Split-Path $full -Leaf
   if ($id -eq "com.streakboom.app") { throw "the data folder $Data is the installed Peak's real data: a live run never touches it. Refused, nothing was started" }

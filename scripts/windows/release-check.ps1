@@ -135,7 +135,7 @@ try {
       else { Start-Sleep -Milliseconds $identityEveryMs }
     }
     if ($identity -eq "pass") { # nothing is typed before the identity is shown
-      if ($case -like "invite*") { $inviteRows = @(Invoke-Invitation -ProcessId $rootPid -Out $Root) }
+      if ($case -like "invite*") { $inviteRows = @(Invoke-Invitation -ProcessId $rootPid -Job $job -Out $Root) }
       while (([DateTime]::UtcNow - $t0).TotalSeconds -lt $RunSec * 0.9) {
         if (-not $probed -and ([DateTime]::UtcNow - $t0).TotalSeconds -ge $RunSec * 0.85) { $hot = Get-HotkeysHeld; $probed = $true } # while the program still runs
         Start-Sleep -Milliseconds 100

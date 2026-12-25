@@ -52,10 +52,10 @@ Six launches, about 90 s each, on synthetic data in the build's own folder. A co
 | invite-flags | the same, with the three variables | the same: with FAKE set, a canned reply would show it working in a release |
 
 **The input rules of the invitation step** (`scripts/windows/lib/release-invite.ps1`):
-- Nothing is clicked but Peak's own window, and only if the window under that point is the program's.
+- Nothing is clicked but Peak's own window, and only if the point is on the primary screen (the absolute click maps to it alone) and the window under that point is the program's.
 - Before every key, all of these must hold, or the step stops at once, VOID:
-  - the window in front belongs to the program;
-  - the focused element is the program's own text field;
+  - the window in front belongs to the program's main process;
+  - the focused element is a text field of a process in the program's own job: WebView2's content runs in `msedgewebview2.exe`, which other programs run too, so membership of the job the program was started into decides, read live, never the name;
   - that field is not a password field and is not named like a key field;
   - no second window titled `Streakboom` (Settings) is open.
 - Settings and the brain card are never opened, because the shared key entry can be changed there.
@@ -81,11 +81,13 @@ It runs on `release-standin.ps1` in scratch folders, with a scratch lock and a s
   - the identity: a write into another identifier's folder is FAIL, no write at the start is VOID, and either stops the run before the next case.
 - Its 10 ms connection is recorded as caught or missed, without a verdict.
 - The table reader is compared with `Get-NetTCPConnection`.
+- The invitation step's two rules are checked on their own: a point off the primary screen is refused, and a process outside the program's job is refused while one inside it is accepted.
 - Seven refusals come before anything starts.
 - The first version (without the watch, the real data and the identity) ran 2026-12-25 with 20 ok, 0 FAIL. This version ran 2026-12-25 on `ecf8351` plus its fixes with 30 ok, 0 FAIL (largest gap of a clean case 342 ms; the 10 ms connection was missed). Its first run found four faults of the suite and the watch, fixed before it: the watch thread's own start-up counted as a gap (it now starts and waits before the program), a one-line connection list flattened into its fields, a 3 s dry run too short for the stand-in's start, and a variable that overwrote the suite's counter.
 
 ## Not shown, and why
 - **The invitation step has never run.** Its path (which window holds Peak's input after a double click with the group chat on, and whether UI Automation reads the chat's text) is read from the code, not seen. Any surprise there gives VOID, not a pass.
+- **Whether WebView2's processes stay in the job.** If they break away, the focused field is not counted as the program's and the invitation is VOID every time; it never passes by that. Peak on a second screen gives VOID too.
 - **What the guard's refusal looks like in the chat.** It is recorded in `invite-chat.txt`, not judged: only the absence of a canned reply and of a connection is.
 - **The cap's rule on a day Paws has joined (60, then 120)** is a unit test on the fixtures (`upgrade-data.test.ts`), not part of the live run. In the live run the fixtures' day is past, so today's counters start again.
 - **Shortcuts other than the experiment's two defaults.** Windows has no list of who holds what, so only Ctrl+Alt+P and Ctrl+Alt+Shift+P are probed.

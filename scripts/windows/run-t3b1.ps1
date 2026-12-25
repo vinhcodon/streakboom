@@ -30,10 +30,11 @@ $out = Join-Path $Root "t3b1"
 $extra = @($HarnessArgs -split "," | Where-Object { $_ })
 $caseArg = @(); if ($Cases.Count -gt 0) { $caseArg = @("-Cases", (($Cases | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join ",")) } # a list or one comma string, passed on as one string
 $dryArg = @(); if ($Dry) { $dryArg = @("-Dry") }
+$shaArg = @(); if ($ApprovedSha256) { $shaArg = @("-ApprovedSha256", $ApprovedSha256) } # only when given: Windows PowerShell 5.1 drops an empty native argument, and the next one would take its place
 $code = $null; $same = $false; $stopped = $false
 try {
   $ErrorActionPreference = "Continue" # the harness's own exit code is the result; a line on its error stream must not stop the restore
-  & powershell -NoProfile -ExecutionPolicy Bypass -File $Harness -Exe $Exe -Out $out -Data $Data -Lease $Lease -LockFile $LockFile -ApprovedSha256 "$ApprovedSha256" @caseArg @dryArg @extra *> "$out-console.txt"
+  & powershell -NoProfile -ExecutionPolicy Bypass -File $Harness -Exe $Exe -Out $out -Data $Data -Lease $Lease -LockFile $LockFile @shaArg @caseArg @dryArg @extra *> "$out-console.txt"
   $code = $LASTEXITCODE
   $ErrorActionPreference = "Stop"
 } finally {

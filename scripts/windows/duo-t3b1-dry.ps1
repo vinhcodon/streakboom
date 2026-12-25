@@ -295,6 +295,22 @@ if (-not $Only -or $Only -eq "runner-caselist") {
   $got = (Get-Content (Join-Path $dir "run\t3b1-cases.txt") -ErrorAction SilentlyContinue | Select-Object -First 1)
   $script:results += $(if ($code -eq 0 -and $got -eq "dblclick,tray,second") { "PASS runner-caselist (a list of cases reaches the harness as one string)" } else { "FAIL runner-caselist (exit $code; got '$got')" })
 }
+# the runner starts the REAL harness, with no approved SHA-256 and with one (C2 on f1d0f4a: Windows PowerShell 5.1 drops an empty native argument, so an
+# empty -ApprovedSha256 "" took the next argument's place and the harness never started; the stub harness above hides that)
+if (-not $Only -or $Only -eq "runner-realharness") {
+  $bad = @()
+  foreach ($sha in @("", "ABC123")) {
+    $dir = Join-Path $Scratch ("runner-realharness-" + $(if ($sha) { "given" } else { "empty" })); if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }; New-Item -ItemType Directory -Force (Join-Path $dir "data") | Out-Null
+    $lock = Join-Path $dir "live.lock"; $lease = New-LiveLease $lock "C3" "#29" "dry" 60
+    $shaPair = @(); if ($sha) { $shaPair = @("-ApprovedSha256", $sha) } # an empty native argument would be dropped here too
+    $ErrorActionPreference = "Continue"
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $Runner -Dry -Lease $lease -Exe (Join-Path $dir "none.exe") -Root (Join-Path $dir "run") -Data (Join-Path $dir "data") -LockFile $lock -NeedMinutes 0 -Cases second @shaPair *> (Join-Path $dir "console.txt")
+    $code = $LASTEXITCODE; $ErrorActionPreference = "Stop"
+    $line = @(Get-Content (Join-Path $dir "run\t3b1\duo-t3b1-log.txt") -ErrorAction SilentlyContinue | Where-Object { $_ -match "T3b1 harness; cases" }) | Select-Object -First 1
+    if ($code -ne 0 -or -not $line -or $line -notmatch "cases second;" -or $line -notmatch [regex]::Escape("approved sha256 [$sha]")) { $bad += "with '$sha': exit $code, harness line '$line'" }
+  }
+  $script:results += $(if ($bad.Count -eq 0) { "PASS runner-realharness (the real harness starts through the runner with no approved SHA-256 and with one, and gets the cases and the value)" } else { "FAIL runner-realharness: " + ($bad -join "; ") })
+}
 RunnerCase "closed" $false
 RunnerCase "stopped" $true
 
