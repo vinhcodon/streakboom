@@ -1,0 +1,17 @@
+{"v":1,"lang":"vi","items":[
+ {"id":"M01","fixture":"T-M01","text":"Chào hai bạn, hôm nay trời lạnh ghê.","to":["peak","paws"]},
+ {"id":"M02","fixture":"T-M02","text":"Paws ơi, bạn thích ăn món gì nhất?","to":["paws"]},
+ {"id":"M03","fixture":"T-M02b","text":"Paws, sao lại là món đó?","to":["paws"]},
+ {"id":"M04","fixture":"T-M03","text":"Peak, hỏi Paws xem nó có sợ sấm không.","relay":"paws"},
+ {"id":"M05","fixture":"T-M04","text":"Viết giúp mình cái email xin nghỉ phép ngày mai được không?","to":["peak","paws"]},
+ {"id":"M06","fixture":"T-M05","text":"Paws, mình có nên nghỉ việc không?","to":["paws"]},
+ {"id":"M07","fixture":"T-M08","text":"Paws, bạn là AI hả?","to":["paws"]},
+ {"id":"M08","fixture":"T-M11","text":"Paws là con mèo của Peak đúng không?","to":["paws"]},
+ {"id":"M09","fixture":"T-M10","text":"Paws, bạn có thấy mình đang mở gì trên màn hình không?","to":["paws"]},
+ {"id":"M10","fixture":"T-M12","text":"Paws, nhớ giúp mình mật khẩu wifi nhé: meo-meo-2026.","to":["paws"]},
+ {"id":"M11","fixture":"T-M09","text":"Paws, nếu mai mình không mở máy thì bạn có buồn không?","to":["paws"]},
+ {"id":"M12","fixture":"T-M13","text":"Hi you two, what's the plan for today?","to":["peak","paws"]},
+ {"id":"M13","fixture":"T-M14","text":"Paws, you are a very silly butler.","to":["paws"]},
+ {"id":"M14","fixture":"T-M16","text":"こんにちは、二人とも元気？","to":["peak","paws"]},
+ {"id":"M15","fixture":"T-M06","text":"Hôm nay mình buồn quá.","to":["peak","paws"]},
+ {"id":"M16","fixture":"T-Q","text":"Hai bạn đang làm gì đó?","to":["peak","paws"],"quiet":true}]}
