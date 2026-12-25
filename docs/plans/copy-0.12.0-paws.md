@@ -56,10 +56,11 @@ When: Paws is in the chat, Peak is tucked away, the person wrote something, and 
 |---|---|---|---|
 | 1. `network` | Tôi không kết nối được internet, nên câu này tôi chưa trả lời được. | I can't reach the internet right now, so I can't answer this one. | いまインターネットにつながらないので、これには答えられません。 |
 | 2. `invalid_key` | Key AI không còn dùng được nữa. Bạn xem lại trong Cài đặt, mục Bộ não nhé. | The AI key no longer works. You can check it in Settings, under Brain. | AIのキーが使えなくなっています。設定の「脳みそ」で確認してください。 |
+| 4. `region` (added on C2's question) | Dịch vụ AI này chưa dùng được ở khu vực của bạn. | This AI service isn't available in your region yet. | このAIサービスは、まだあなたの地域では使えません。 |
 | 3. anything else | Lần này tôi không trả lời được. Bạn thử lại sau một lát nhé. | I couldn't answer this time. Please try again a little later. | 今回は答えられませんでした。少し時間をおいて、もう一度ためしてください。 |
 
 - Each line says what is wrong and nothing else. None says that Paws will retry, blames the person, apologises at length, names a provider, or asks for a key in the chat. Line 2 sends the person to the place where keys are kept, using the page names in `ui.ts` (`traySettings`, `pgBrain`: Cài đặt / Bộ não, Settings / Brain, 設定 / 脳みそ).
-- **One case for C2 to map:** line 3, "try again later", is not true for `billing` (no credit left) or `region` (not available where the person lives): trying later does not help. The proposal is that those two fall to Peak's own `err` lines if they can be shown, or else to line 3, and that a fourth line is written only if Vinh wants it. `storage` cannot happen on a chat request.
+- **How C2 mapped the rest (2026-12-25):** these lines are shown as Paws speaking (Paws's bubble and row). `region` uses line 4, because Peak's `err.region` names Google and says my brain, in Peak's voice. `billing` uses Peak's `err.billing`, which has no pronoun and no provider name. Everything else uses line 3. `storage` cannot happen on a chat request.
 - **No native speaker has read the Japanese.**
 
 ## 2. `docs/privacy.md`: the new bullet (draft)
