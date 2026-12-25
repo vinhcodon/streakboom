@@ -2488,10 +2488,9 @@
   }
   const outNow = () => ({ peak: peakOutNow, paws: pawsOutNow });
   async function initDuo() {
-    if (duoOn === null) { duoOn = await invoke<boolean>("duo_enabled").catch(() => false); duoFake = duoOn && (await invoke<boolean>("duo_fake").catch(() => false)); testBuild = duoOn && (await invoke<boolean>("duo_test_build").catch(() => false)); pawsMode = duoOn ? await invoke<string>("duo_paws_mode").catch(() => "walk") : "walk"; noBrain = duoOn && (await invoke<boolean>("dev_flag", { name: "STREAKBOOM_DUO_NOBRAIN" }).catch(() => false)); pawsPortrait = pawsMode !== "walk"; }
+    if (duoOn === null) { duoOn = await invoke<boolean>("duo_enabled").catch(() => false); duoFake = duoOn && (await invoke<boolean>("duo_fake").catch(() => false)); testBuild = duoOn && (await invoke<boolean>("duo_test_build").catch(() => false)); pawsMode = duoOn ? await invoke<string>("duo_paws_mode").catch(() => "walk") : "walk"; noBrain = duoOn && (await invoke<boolean>("dev_flag", { name: "STREAKBOOM_DUO_NOBRAIN" }).catch(() => false)); }
   }
-  let pawsPortrait = false; // issue 15 or 17: Paws visits one opening of the chat (a round portrait, or a chat member with no window); Peak does not nod for it
-  let pawsMode = "walk"; // "walk", "portrait" (#15 r1) or "chat" (#17 r1)
+  let pawsMode = "walk"; // "chat" (#17 r1), or "walk" until the program answers and with the duo off (DU-14)
   let noBrain = false; // test aid: STREAKBOOM_DUO_NOBRAIN=1 runs the talk as with no key, while a key is stored (the key is never touched)
   let duoFake = false; // developer channel: canned replies instead of the model, so the talk can be checked without a key
   let testBuild = false; // the duospike build: the only one whose log takes words
@@ -2953,7 +2952,7 @@
       for (let i = 0; i < 60 && (await invoke<boolean>("duo_busy").catch(() => false)); i++) await pause(100); // the pet walks in before it speaks: wait for the walk, not a fixed time (ADR-0158)
       await refreshPawsOut();
       called.push(p);
-      if (p === "paws" && !pawsPortrait) enter("nod"); // with the portrait, Peak only glances (its page), and a sleeping Peak stays asleep (issue 15, AC3)
+      if (p === "paws") enter("nod");
     }
     const out = outNow();
     const present = (["peak", "paws"] as PetId[]).filter((p) => out[p]);

@@ -36,7 +36,6 @@ test("solo input: Quiet does nothing; a double click closes an open panel or ope
 test("the box's ambient log: always in the older duo modes; with the group chat only in a visit or an entry (no box in solo)", () => {
   for (const out of [false, true]) for (const ent of [false, true]) {
     assert.equal(boxAmbientNow("walk", out, ent), true);
-    assert.equal(boxAmbientNow("portrait", out, ent), true);
     assert.equal(boxAmbientNow("chat", out, ent), out || ent);
   }
 });

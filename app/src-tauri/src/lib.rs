@@ -2165,7 +2165,6 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(updater::PendingUpdate::default())
         .setup(|app| {
-            duo::note_build(app.handle()); // before anything asks how Paws appears
             brain::forget_retired_keys(); // Groq is retired (ADR-0150); its stored key goes with it
             let dir = app.path().app_data_dir()?;
             let _ = fs::create_dir_all(&dir);
@@ -2294,7 +2293,6 @@ pub fn run() {
             duo::duo_box_ambient,
             duo::duo_presence,
             duo::duo_busy,
-            duo::duo_portrait,
             duo::duo_paws_mode,
             duo::chatbox_showing,
             duo::duo_open_box,
@@ -2387,12 +2385,9 @@ mod away_tests {
     use super::*;
 
     #[test]
-    fn the_duo_is_on_unless_switched_off_and_the_portrait_is_the_test_builds() {
+    fn the_duo_is_on_unless_switched_off() {
         assert!(duo::duo_on(None) && duo::duo_on(Some("1")) && duo::duo_on(Some("")));
         assert!(!duo::duo_on(Some("0")));
-        assert!(duo::portrait_on(true, true, Some("1")));
-        assert!(!duo::portrait_on(true, false, Some("1")), "no portrait in a release");
-        assert!(!duo::portrait_on(true, true, None) && !duo::portrait_on(false, true, Some("1")));
     }
 
     #[test]

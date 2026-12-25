@@ -1,6 +1,6 @@
 // Entering a group visit (T2a of ADR-0167; rows 2, 6-11, 22, 23 and 28a, with Codex's T1 notes 1-4). Pure logic: the page supplies the native effects and
 // the box's state through EntryHost; everything the page does between an invitation and an active visit goes through enterVisit, so the tests run the same
-// continuation. Only the chat-member visit uses it (the walking Paws and the portrait are the old paths, unreachable until the trial: ADR-0165 Q3).
+// continuation. Only the chat-member visit uses it.
 //
 // - eligibility BEFORE any native effect: the entry is current and no composition is active in the box (note 1)
 // - commit: the membership saved AND the box shown, in either order, the entry still current, no composition; a duplicate acknowledgement does nothing
