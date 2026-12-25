@@ -347,6 +347,7 @@ if (-not $Only -or $Only -eq "runner-caselist") {
 }
 # the runner starts the REAL harness, with no approved SHA-256 and with one (C2 on f1d0f4a: Windows PowerShell 5.1 drops an empty native argument, so an
 # empty -ApprovedSha256 "" took the next argument's place and the harness never started; the stub harness above hides that)
+# It opens the stand-in's windows, so it needs the slot: the first thing to run there, before the rest of this suite and before any live case.
 if (-not $Only -or $Only -eq "runner-realharness") {
   $bad = @()
   foreach ($sha in @("", "ABC123")) {

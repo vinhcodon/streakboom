@@ -5,6 +5,9 @@ $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PEAK = "Streakboom"; $BUBBLE = "Streakboom bubble"; $BOX = "Streakboom chat"
 . (Join-Path $here "duo-t6-cases.ps1")
+# how the harness counts what was not seen, and its exit code: as written there
+$tokens = $null; $errs = $null; $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here "duo-t3b1.ps1"), [ref]$tokens, [ref]$errs)
+. ([scriptblock]::Create((@($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @("Unseen", "End-Code") }, $true)) | ForEach-Object { $_.Extent.Text }) -join "`n"))
 $Data = Join-Path ([System.IO.Path]::GetTempPath()) ("t6-inert-" + [guid]::NewGuid().ToString("N")); New-Item -ItemType Directory $Data | Out-Null
 $bad = 0; $script:now = [long]1000000000000
 
@@ -12,6 +15,7 @@ $bad = 0; $script:now = [long]1000000000000
 function NowMs { $script:now }
 function Start-Sleep { param([int]$Milliseconds = 0, [int]$Seconds = 0)
   if ($Milliseconds -eq 60 -and $M.fault -eq "slowreads") { $Milliseconds = 1500 } # the harness itself is slow: a walk is read too seldom
+  if ($Milliseconds -eq 50 -and $M.fault -eq "slowbubble") { $Milliseconds = 1500 }
   $to = $script:now + $Milliseconds + 1000 * $Seconds
   while ($true) { $e = @($M.later | Sort-Object { $_.at } | Where-Object { $_.at -le $to }) | Select-Object -First 1; if (-not $e) { break }; [void]$M.later.Remove($e); $script:now = [math]::Max($script:now, $e.at); & $e.do $e.arg }
   $script:now = $to
@@ -69,7 +73,7 @@ function Handle([string]$c) {
   elseif ($c -eq "boxclose") { $M.visits++; $M.box = $false; $M.paws = $false; if ($M.fault -ne "noend") { Log "visit ended with the chat: paws is no longer a member" } }
   elseif ($c -eq "dump") { Set-Content (Join-Path $Data "duo-dump.txt") "main visible=true`n$(if ($M.fault -eq 'pawswindow') { 'paws visible=true' } else { 'paws none' })`nball none`nscale 1" }
   elseif ($c -eq "cmd:peak:in") { $M.home = $M.x; if ($M.fault -eq "vanish") { Later 3000 { $M.peak = $false } } else { Walk $M.x 1920 { $M.peak = $false } } }
-  elseif ($c -eq "type:hello everyone") { 
+  elseif ($c -eq "type:hello everyone") {
     Call "peak" 100 "first"; Say "peak" 500 "person+paws"
     if ($M.fault -eq "together") { Call "paws" 150 "second"; Say "paws" 3000 } elseif ($M.fault -ne "onevoice") { Call "paws" 1400 "second"; Say "paws" 1800 }
     if ($M.fault -eq "twice") { Say "paws" 5000 }
@@ -78,13 +82,16 @@ function Handle([string]$c) {
   elseif ($c -eq "type:@peak hello") { $M.peak = $true; Walk 1920 $M.home { Call "peak" 10 "first"; Say "peak" 400; Later 9000 { if ($M.fault -ne "stuck") { $M.walk = $null; $M.x += 20 } } } }
   elseif ($c -eq "type:@paws hello") { if ($M.listens) { if ($M.fault -eq "mentioncalls") { Join }; Log "call peak solo"; Say "peak" 100 } }
 }
-function Case([string]$name, [string]$fault, [string]$cases, [string[]]$must, [bool]$clean = $false) {
+function Case([string]$name, [string]$fault, [string]$cases, [string[]]$must, [bool]$clean = $false, [int]$exit = -1) { # $exit: the code the harness would end with
   $script:M = @{ log = New-Object System.Collections.ArrayList; notes = New-Object System.Collections.ArrayList; later = New-Object System.Collections.ArrayList
     x = 900; peak = $true; bubble = $false; box = $false; paws = $false; duo = $true; listens = $true; visits = 0; cmd = ""; walk = $null; fault = $fault; home = 900 }
-  $env:STREAKBOOM_DUO = "1"
+  $env:STREAKBOOM_DUO = "1"; $script:unseen = 0
   try { Invoke-T6Cases ($cases -split ",") } catch { Note $(if ($_.Exception.Message -like "VOID: *") { "VOID" } else { "ERROR" }) $_.Exception.Message }
   $all = $M.notes -join "`n"; $missing = @($must | Where-Object { $all -notmatch $_ })
-  $ok = -not $missing.Count -and $all -notmatch "(?m)^ERROR " -and (-not $clean -or $all -notmatch "(?m)^(FAIL|VOID) ")
+  $n = { param($k) @($M.notes | Where-Object { $_ -like "$k *" }).Count }
+  $code = End-Code $(if (& $n "VOID") { 2 } else { 0 }) (& $n "FAIL") $script:unseen
+  if ($exit -ge 0 -and $code -ne $exit) { $missing += "exit $exit (it is $code)" }
+  $ok = -not $missing.Count -and $all -notmatch "(?m)^ERROR " -and (-not $clean -or $all -notmatch "(?m)^(FAIL|VOID|UNSEEN) ")
   if ($ok) { Write-Host "PASS $name" } else { $script:bad++; Write-Host "FAIL $name; missing: $($missing -join ' | ')`n$all" }
 }
 function Judge([string]$name, [bool]$ok) { if ($ok) { Write-Host "PASS $name" } else { $script:bad++; Write-Host "FAIL $name" } }
@@ -112,9 +119,18 @@ try {
   Judge "relay-in-order" (Judge-Relay (LinesOf @(@(0, $turn), @(900, $call), @(1300, $line), @(1800, $row)))).ok
   $j = Judge-Relay (LinesOf @(@(0, $turn), @(100, $line), @(900, $call), @(1500, $row))) # Codex's example: passed before
   Judge "relay-line-before-call ($($j.why))" (-not $j.ok)
+  $j = Judge-Relay (LinesOf @(@(0, $turn), @(900, "call paws first"), @(1300, $line), @(1800, $row)))
+  Judge "relay-wrong-role ($($j.why))" (-not $j.ok -and $j.why -match "relayed")
+  $j = Judge-Relay (LinesOf @(@(0, $turn), @(900, $call), @(1300, "line paws say to=peak x"), @(1800, $row)))
+  Judge "relay-wrong-addressee ($($j.why))" (-not $j.ok -and $j.why -match "not to the person")
+  Judge "relay-line-to-both" (-not (Judge-Relay (LinesOf @(@(0, $turn), @(900, $call), @(1300, "line paws say to=person+peak x"), @(1800, $row)))).ok)
+  Judge "exit-all-seen" ((End-Code 0 0 0) -eq 0)
+  Judge "exit-incomplete" ((End-Code 0 0 1) -eq 2)
+  Judge "exit-fail-and-incomplete" ((End-Code 0 1 1) -eq 1)
+  Judge "exit-void-stays" ((End-Code 2 1 1) -eq 2)
   Judge "relay-two-lines" (-not (Judge-Relay (LinesOf @(@(0, $turn), @(900, $call), @(1300, $line), @(1800, $row), @(2500, $line)))).ok)
   Judge "relay-same-ms-log-order" (-not (Judge-Relay (LinesOf @(@(0, $turn), @(900, $line), @(900, $call), @(1500, $row)))).ok)
-  Case "clean" "" ($script:T6Cases -join ",") @("PASS t6place: .*after a visit: above", "PASS t6talk: both pets answer: peak then paws", "PASS t6talk: the relay: turn, call, line", "PASS t6talk: no bubble beside the box", "PASS t6mention: Peak walks out", "PASS t6mention: Peak comes back on foot", "PASS t6mention: Peak moves by itself", "PASS t6restart: the saved state is Peak alone", "PASS t6off: no developer channel", "PASS t6place: .*with the group chat off") $true
+  Case "clean" "" ($script:T6Cases -join ",") @("PASS t6place: .*after a visit: above", "PASS t6talk: both pets answer: peak then paws", "PASS t6talk: the relay: turn, call, line", "PASS t6talk: no bubble beside the box", "PASS t6mention: Peak walks out", "PASS t6mention: Peak comes back on foot", "PASS t6mention: Peak moves by itself", "PASS t6restart: the saved state is Peak alone", "PASS t6off: no developer channel", "PASS t6place: .*with the group chat off") $true 0
   Case "nofollow" "nofollow" "t6place" @("FAIL t6place: the bubble stands beside Peak, after Peak moved")
   Case "lostanchor" "lostanchor" "t6place" @("PASS t6place: .*at the input: above", "FAIL t6place: .*at the input after a visit")
   Case "nomove" "nomove" "t6place" @("VOID .*Peak's window did not move")
@@ -132,8 +148,9 @@ try {
   Case "nowalk" "nowalk" "t6mention" @("FAIL t6mention: Peak walks out .*first read at 1920, the walk starts at 900", "FAIL t6mention: Peak comes back on foot")
   Case "jump" "jump" "t6mention" @("FAIL t6mention: Peak walks out .*jump", "FAIL t6mention: Peak comes back on foot .*jump")
   Case "vanish" "vanish" "t6mention" @("FAIL t6mention: Peak walks out .*last read at")
-  Case "slowreads" "slowreads" "t6mention" @("INFO t6mention: Peak walks out .*not observed", "INFO t6mention: Peak comes back on foot .*not observed")
-  Case "stuck" "stuck" "t6mention" @("INFO t6mention: Peak did not move by itself")
+  Case "slowreads" "slowreads" "t6mention" @("UNSEEN not observed: t6mention: Peak walks out", "UNSEEN not observed: t6mention: Peak comes back on foot", "PASS t6mention: Peak answers") $false 2
+  Case "slowbubble" "slowbubble" "t6talk" @("UNSEEN not observed: t6talk: no bubble beside the box", "PASS t6talk: the relay", "PASS t6talk: both pets answer") $false 2
+  Case "stuck" "stuck" "t6mention" @("INFO t6mention: Peak did not move by itself") $true 0 # an optional note: the run still passes
   Case "keepsvisit" "keepsvisit" "t6restart" @("FAIL t6restart: @paws in solo calls nobody", "FAIL t6restart: the saved state is Peak alone")
   Case "restart-mention" "mentioncalls" "t6restart" @("FAIL t6restart: @paws in solo calls nobody")
   Case "offbox" "offbox" "t6off" @("FAIL t6off: a double click opens no box")

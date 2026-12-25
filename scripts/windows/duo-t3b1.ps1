@@ -34,7 +34,7 @@
 #   t6*         (not in the default list; ADR-0165 T6) t6place, t6talk, t6mention, t6restart, t6off: in duo-t6-cases.ps1, after every other case. No dry run with
 #               the stand-in program (it does not know them): their inert test is duo-t6-inert.ps1
 #   quick       (not in the default list) the held reply: refused submits come back in order, once; after the restored draft is sent only the later one comes back
-# Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
+# Exit: 0 every case passed, 1 a FAIL, 2 VOID or incomplete (a required thing was not observed: an UNSEEN line; a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
 # precondition or stimulus was not there). Decided BEFORE the run (R2 of #28, Codex X1):
 #   typing    every counted trial with lost, added or changed text is a FAIL (with the reply or without it). A trial counts only if its stimulus is valid: a reply
 #             line must be logged after the first key and before the last (while keys were sent), PRESENTED in the bubble in time (the program's own `shown peak` line
@@ -75,6 +75,11 @@ function NowMs { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
 function Note([string]$kind, [string]$text) { $l = "{0} {1,-6} {2}" -f (Get-Date -Format "HH:mm:ss.fff"), $kind, $text; if ($kind -eq "FAIL") { $script:fails++ }; if ($kind -eq "PASS") { $script:passes++ }; Write-Host $l; Add-Content -Encoding utf8 $logFile $l }
 function Check([bool]$ok, [string]$text) { if ($ok) { Note "PASS" $text } else { Note "FAIL" $text } }
 function VoidErr([string]$m) { throw "VOID: $m" }
+# Something the run had to see and did not see well enough to judge: neither a pass nor a failure. The run goes on, but it cannot end 0 (Codex on T6).
+$script:unseen = 0
+function Unseen([string]$text) { $script:unseen++; Note "UNSEEN" "not observed: $text" }
+# the exit code: a VOID stays one; a FAIL is a FAIL also when something was not seen; with no FAIL, anything not seen makes the run incomplete (VOID, 2)
+function End-Code([int]$sofar, [int]$failed, [int]$notSeen) { if ($sofar -ne 0) { $sofar } elseif ($failed -gt 0) { 1 } elseif ($notSeen -gt 0) { 2 } else { 0 } }
 
 Add-Type -TypeDefinition @'
 using System;
@@ -1203,7 +1208,8 @@ try {
   StopAll
   Remove-Item Env:STREAKBOOM_DUO, Env:STREAKBOOM_DUO_FAKE, Env:STREAKBOOM_PAWS_CHAT, Env:STREAKBOOM_TEST_NO_BRAIN -ErrorAction SilentlyContinue
 }
-if ($code -eq 0 -and $script:fails -gt 0) { $code = 1 }
+$code = End-Code $code $script:fails $script:unseen
+if ($script:unseen) { Note "RESULT" "INCOMPLETE: $($script:unseen) required observation(s) not made (the UNSEEN lines); the passes above stand, the run does not pass" }
 foreach ($k in $summary.Keys) { Note "SUMMARY" "${k}: $($summary[$k])" }
-Note "INFO" ("done: {0} passed, {1} failed; exit {2} (0 every case passed, 1 a FAIL, 2 VOID)" -f $script:passes, $script:fails, $code)
+Note "INFO" ("done: {0} passed, {1} failed; exit {2} (0 every case passed, 1 a FAIL, 2 VOID or incomplete); not observed: {3}" -f $script:passes, $script:fails, $code, $script:unseen)
 exit $code

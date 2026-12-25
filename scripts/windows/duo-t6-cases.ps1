@@ -41,6 +41,9 @@ function Judge-Relay($lines) {
   if (@($lines | Where-Object { $_.t -match '^(call peak|line peak say)' }).Count) { return @{ ok = $false; why = "Peak spoke too" } }
   $r = Read-Steps $lines @(@("turn", '^line peak turn to=paws'), @("call", '^call paws '), @("line", '^line paws say '), @("presented", '^presented paws row'))
   if ($r.why) { return @{ ok = $false; why = $r.why } }
+  # each is there once whatever its role and addressee; now the role and the addressee themselves
+  if (-not @($lines | Where-Object { $_.t -match '^call paws relayed$' }).Count) { return @{ ok = $false; why = "Paws was not asked as the relayed pet" } }
+  if (-not @($lines | Where-Object { $_.t -match '^line paws say to=person( |$)' }).Count) { return @{ ok = $false; why = "the line of Paws is not to the person" } }
   $c = $r.at.call - $r.at.turn; $p = $r.at.presented - $r.at.line; $w = $r.at.presented - $r.at.turn
   @{ ok = ($c -ge 590 -and $c -le 3000 -and $p -ge 490 -and $p -le 3000 -and $w -ge 1390); why = "turn, call, line, presented in this order; asked $c ms after the turn; presented $p ms after the line and $w ms after the turn" }
 }
@@ -158,7 +161,7 @@ function T6Watch([scriptblock]$until, [int]$ms) {
 function T6StoodStill($read, [int]$ms) { $n = $read.Count; if (-not $n) { return $false }; $i = $n - 1; while ($i -gt 0 -and $read[$i - 1].x -eq $read[$n - 1].x) { $i-- }; $read[$n - 1].ms - $read[$i].ms -ge $ms }
 # the door nearer to $x: just past the left or the right side of the work area (peak_door in duo.rs)
 function T6Door($work, [double]$width, [double]$x) { $l = $work[0] - $width; if ([math]::Abs($x - $l) -lt [math]::Abs($x - $work[2])) { $l } else { $work[2] } }
-function T6Verdict([string]$text, $j) { if ($j.verdict -eq "unseen") { Note "INFO" "${text}: not observed: $($j.why)" } else { Check ($j.verdict -eq "pass") "${text}: $($j.why)" } }
+function T6Verdict([string]$text, $j) { if ($j.verdict -eq "unseen") { Unseen "${text}: $($j.why)" } else { Check ($j.verdict -eq "pass") "${text}: $($j.why)" } }
 # Waits like WaitLine and reads the bubble window all the while, from T6BesideStart on: how often it was read, whether it was seen, and the longest time without a reading
 function T6BesideStart { $script:T6Beside = @{ n = 0; seen = 0; last = NowMs; gap = 0 } }
 function T6BesideRead { $b = $script:T6Beside; $on = [bool](Shown $BUBBLE); $now = NowMs; $b.gap = [math]::Max($b.gap, $now - $b.last); $b.last = $now; $b.n++; if ($on) { $b.seen++ } }
@@ -209,7 +212,7 @@ function Invoke-T6Cases([string[]]$list) {
     $j = Judge-Relay @(LinesAfter $t '.')
     Check $j.ok "t6talk: the relay: $($j.why)"
     $b = $script:T6Beside; $text = "from the first message to 3 s after the relay ($($b.n) readings, at most $($b.gap) ms apart)"
-    if ($b.gap -gt 1000 -and -not $b.seen) { Note "INFO" "t6talk: no bubble beside the box: not observed well enough $text" } else { Check (-not $b.seen) "t6talk: no bubble beside the box $text$(if ($b.seen) { ': seen in ' + $b.seen })" }
+    if ($b.gap -gt 1000 -and -not $b.seen) { Unseen "t6talk: no bubble beside the box: read too seldom $text" } else { Check (-not $b.seen) "t6talk: no bubble beside the box $text$(if ($b.seen) { ': seen in ' + $b.seen })" }
     Check (@(LinesAfter $from '^bubble paws anchor').Count -eq 0) "t6talk: the bubble was never given to Paws"
     T6Close "t6talk"
   }
@@ -234,7 +237,7 @@ function Invoke-T6Cases([string[]]$list) {
     $w = T6Watch { param($read) @(LinesAfter $t '^line peak say').Count -gt 0 -and (T6StoodStill $read 1000) } 60000
     Check (Shown $PEAK) "t6mention: @peak brings Peak back"
     Check (@(LinesAfter $t '^line peak say').Count -gt 0) "t6mention: Peak answers"
-    if ($w.read.Count) { T6Verdict "t6mention: Peak comes back on foot from its door" (Judge-Walk $w.read (T6Door $work $wide $w.read[0].x) $w.read[-1].x $scale) }
+    T6Verdict "t6mention: Peak comes back on foot from its door" (Judge-Walk $w.read (T6Door $work $wide $w.read[0].x) $w.read[-1].x $scale)
     T6Close "t6mention"
     # Peak's own life after the program's walk: it moves when it likes, so nothing seen is a note, not a failure
     $x0 = (T6Rect (Win $PEAK))[0]; $w = T6Watch { (Shown $PEAK) -and [math]::Abs((T6Rect (Win $PEAK))[0] - $x0) -gt 3 } 60000
