@@ -75,9 +75,7 @@ if (-not $Dry -and -not (Test-GateInBuild $repo $GateCommit $BuildCommit)) { Ref
 # the chat's own words for the network-line check, read from the build's own commit (never from the checkout, which may be newer)
 $chatTexts = $null
 if (-not $Dry -and @($caseList | Where-Object { $_ -like "invite*" }).Count) {
-  $td = Join-Path $Root "texts"; New-Item -ItemType Directory -Force $td | Out-Null
-  foreach ($f in @("ui.ts", "chatbox-ui.ts")) { $c = & git -C $repo show "${BuildCommit}:app/src/lib/$f" 2>$null; if ($LASTEXITCODE -ne 0) { Refuse "app/src/lib/$f could not be read at the build's commit $BuildCommit" }; [IO.File]::WriteAllText((Join-Path $td $f), (($c -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false)) }
-  $j = & node (Join-Path $here "lib\chat-texts.mjs") $td 2>$null
+  $j = & node (Join-Path $here "lib\chat-texts.mjs") $repo $BuildCommit 2>$null # ASCII JSON: git show is read as UTF-8 inside node, never through this pipe
   try { $o = $j | ConvertFrom-Json; $chatTexts = @{}; foreach ($p in $o.PSObject.Properties) { $chatTexts[$p.Name] = $p.Value } } catch { Refuse "the chat's texts of the build's commit could not be read" }
   if (-not $chatTexts.Count) { Refuse "no chat texts were read from the build's commit" }
 }

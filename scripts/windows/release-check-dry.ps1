@@ -163,9 +163,28 @@ $left = $wpid -and [bool](Get-Process -Id $wpid -ErrorAction SilentlyContinue)
 if ($left) { Stop-Process -Id $wpid -Force -ErrorAction SilentlyContinue }
 Check ($wpid -and -not $left) "a watch whose script is killed ends by itself within 5 s (watch pid $wpid)"
 
-# the chat texts of the network-line check, read with the same reader the live run uses on the build's commit (here: this checkout's files)
-$ct = & node (Join-Path $here "lib\chat-texts.mjs") (Join-Path $repo "app\src\lib") 2>&1 | ConvertFrom-Json
-Check (@("en", "vi", "ja" | Where-Object { $ct.$_.network -and $ct.$_.say -and $ct.$_.noBrain }).Count -eq 3) "the chat texts read from the sources: Peak's network line and both placeholders in en, vi and ja"
+# the chat texts of the network-line check, through the same reader and the same pipe as the live run (node's output read by this PowerShell), compared
+# exactly with the expected words, written here in ASCII JSON so that this file's own encoding cannot hide a mangled pipe (C2's finding on 1fdf87f)
+function Read-ChatTexts([string]$Reader, [string]$Commit) {
+  $j = & node $Reader $repo $Commit 2>$null
+  try { $o = $j | ConvertFrom-Json } catch { return $null }
+  $h = @{}; foreach ($p in $o.PSObject.Properties) { $h[$p.Name] = $p.Value }; $h
+}
+$wantTexts = '{"en":{"network":"I can\u0027t reach the internet right now.","say":"Say something\u2026","noBrain":"No brain connected: commands only"},"vi":{"network":"Gi\u1edd m\u00ecnh kh\u00f4ng k\u1ebft n\u1ed1i \u0111\u01b0\u1ee3c internet.","say":"N\u00f3i g\u00ec \u0111\u00f3 \u0111i\u2026","noBrain":"Ch\u01b0a c\u00f3 b\u1ed9 n\u00e3o: ch\u1ec9 d\u00f9ng \u0111\u01b0\u1ee3c l\u1ec7nh"},"ja":{"network":"\u3044\u307e\u30a4\u30f3\u30bf\u30fc\u30cd\u30c3\u30c8\u306b\u3064\u306a\u304c\u3089\u306a\u3044\u3088\u3002","say":"\u306a\u306b\u304b\u8a71\u3057\u304b\u3051\u3066\u306d\u2026","noBrain":"\u30d6\u30ec\u30a4\u30f3\u304c\u672a\u63a5\u7d9a\u3067\u3059\uff1a\u30b3\u30de\u30f3\u30c9\u306e\u307f"}}' | ConvertFrom-Json
+function Test-ChatTexts($Got) {
+  if (-not $Got) { return "nothing read" }
+  $bad = @(foreach ($l in "en", "vi", "ja") { foreach ($k in "network", "say", "noBrain") { if (-not $Got[$l] -or $Got[$l].$k -cne $wantTexts.$l.$k) { "$l.$k" } } })
+  $bad -join ", "
+}
+$reader = Join-Path $here "lib\chat-texts.mjs"
+$headCommit = (& git -C $repo rev-parse HEAD).Trim()
+$r1 = Test-ChatTexts (Read-ChatTexts $reader "-"); $r2 = Test-ChatTexts (Read-ChatTexts $reader $headCommit)
+Check (-not $r1 -and -not $r2) "the chat texts come through the live run's pipe exactly, from the checkout and from a commit (git show): Peak's network line and both placeholders in en, vi and ja$(if ($r1 -or $r2) { "; differ: $r1 | $r2" })"
+$mutDir = Join-Path $Scratch "chat-texts-mut"; New-Item -ItemType Directory -Force $mutDir | Out-Null
+$mutReader = Join-Path $mutDir "chat-texts.mjs"
+[IO.File]::WriteAllText($mutReader, ((Get-Content -LiteralPath $reader -Encoding UTF8 | ForEach-Object { if ($_ -match "\[check:ascii-json\]") { "  console.log(JSON.stringify(out));" } else { $_ } }) -join "`n"), (New-Object Text.UTF8Encoding $false))
+$rm = Test-ChatTexts (Read-ChatTexts $mutReader $headCommit)
+Check ([bool]$rm) "mutation ascii-json: the reader printing raw UTF-8 is caught (differ: $rm)"
 
 # the upgrade compare (C1 c1-c3-live-79): its tests pass, and with each exactness check weakened in a copy, a test fails (a real loss would pass)
 $cmpDir = Join-Path $Scratch "compare-mut"; $upDir = Join-Path $cmpDir "scripts\upgrade"; $fxDir = Join-Path $cmpDir "app\src\lib\fixtures"
