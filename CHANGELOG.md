@@ -3,21 +3,21 @@
 Release notes of every version of Streakboom, newest first. **GitHub keeps the latest release and the one right before it** (installer and update manifest; the previous one is a way back if the newest is bad); when a new version is published, anything older is deleted together with its tag and its notes stay here (ADR-0028). The git history keeps every commit.
 
 ## 0.12.0 (2026-12-25)
-- **Paws, Peak's dog, can come to visit.** Choose Invite Paws in from the tray menu, or type call Paws (gọi Paws, Pawsを呼んで) as a whole message: Paws joins the chat box beside Peak and talks with the brain and the key you already set for Peak.
+- **Paws, Peak's dog, can come to visit.** Choose Invite Paws in from the tray menu, or type call Paws (gọi Paws, Pawsを呼んで) as a whole message: Paws joins the chat box beside Peak and talks with the brain you already set for Peak.
 - Without a key Paws says a few scripted lines. Peak introduces Paws once, the first time. Paws goes home when you choose See Paws out or type Paws go home (Paws về, Paws帰って), and the chat box stays until you close it.
 - Peak and Paws share one count of chats a day: 60, or 120 on a day when Paws has joined. If you never invite Paws, the limit stays 60.
-- During a visit, when the AI cannot be reached, Peak or Paws now tells you in words: no internet, a key that no longer works, or a problem to try again later.
+- During a visit, when a request fails and your message gets no answer, Peak or Paws now says so in one line: no internet, a key that no longer works, or a problem to try again later.
 - The tray menu has an item to invite Paws and no Show / Hide item any more. A click on the tray icon still shows or hides Peak while the chat box is closed; with the box open, the click hides the box first.
-- You can set a shortcut that opens the chat box from any program (Settings, General, Shortcuts). None is set until you choose one.
+- You can set a shortcut that opens the chat from any program: Peak's bubble when Peak is alone, the chat box while it is open (Settings, General, Shortcuts). None is set until you choose one.
 - **The right button changed.** A right click now asks Peak to step aside: it looks at the pointer, then walks away from it. A double right click sends Peak to its usual place. The push on a right click is gone.
 - **Peak can learn a usual place.** Say sit here (ngồi đây nhé, ここが定位置) where it stands, and go to your spot (về chỗ đi) to send it back there. Until you teach it, its place is near the right end of the floor. Settings, Memory shows it and can go back to the default.
-- **With a brain, Peak can keep the days you tell it.** Mention a birthday or another day that matters; Peak asks whether to keep it and keeps it only if you say yes. On the day it says one cheerful line with your own words. The days are sent to your chat model with each chat you start, under the same switch as the noted facts (Settings, Memory), so that Peak can answer about them. Settings, Memory lists them and can remove any. Peak is not an alarm.
+- **With a brain, Peak can keep the days you tell it.** Mention a birthday or another day that matters; Peak asks whether to keep it and keeps it only if you say yes. On the day it says one cheerful line with your own words. The days are sent to your chat model with each chat you start with Peak alone (not in the chat box), under the same switch as the noted facts (Settings, Memory), so that Peak can answer about them. Settings, Memory lists them and can remove any. Peak is not an alarm.
 - The chat model is now told today's date, with the weekday, not only the time.
 - **Groq is no longer offered.** If you used Groq, its stored key is removed at the first start and the brain falls back to Gemini; if you have no Gemini key, Peak has no brain until you choose another brain and add its key in Settings, Brain (Gemini has a free tier).
 - A name you gave the pet is no longer used; it is Peak again. The old name stays in its file.
 - Confirming text with an input method keeps the draft. In Peak's chat bubble and its short text fields, Enter confirms the current composition before a separate Enter submits it. Escape stays with the input method during conversion.
 - A new small file in the data folder, perch-trace.log, notes why a try to climb or hop onto a window edge was stopped: names and numbers only, never sent.
-- With Paws visiting, or the chat box open, Streakboom uses more memory: about 180 MB, with short peaks up to about 215 MB, back to Peak's usual range about a minute after the box is closed.
+- With Paws visiting, or the chat box open, Streakboom uses more memory: about 180 MB, with short peaks up to about 215 MB, back to Peak's usual range about a minute after the box is closed (measured on one laptop).
 - Not checked yet: Paws with a real model (the checks of this version used canned replies or a blocked network), and nobody has tried this version by hand, such as typing Vietnamese with an input method, or double clicking or dragging Peak while the chat box is open. Also not checked: long sessions, computers other than the one laptop it was measured on, and battery use. No native speaker has read the Japanese.
 
 ## 0.10.0 (2026-11-14)
