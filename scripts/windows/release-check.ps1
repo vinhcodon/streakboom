@@ -35,7 +35,7 @@ param(
   [string]$OwnLocal = "$env:LOCALAPPDATA\com.streakboom.releasecheck",
   [string]$LockFile = "D:\Claude\projects\streakboom-live.lock", [ValidateSet("", "Gate")][string]$NoProviderBy = "",
   [string]$GateCommit = "", [string]$ApprovedSha256 = "", [double]$RunSec = 90, [string]$Cases = "plain,flags,upgrade-0.10.0,upgrade-0.11.11,invite,invite-flags",
-  [string]$SavedShortcutCase = "upgrade-0.11.11", [switch]$Dry, [string]$Fault = "none", [string]$FaultCase = "", [string]$DryConnections = "", [ValidateSet("", "silent", "die")][string]$DryWatchFault = "", [switch]$DryHotkeyTaken, [int]$DryStallMs = 0
+  [string]$SavedShortcutCase = "upgrade-0.11.11", [string]$PictureCase = "upgrade-0.11.11", [switch]$Dry, [string]$Fault = "none", [string]$FaultCase = "", [string]$DryConnections = "", [ValidateSet("", "silent", "die")][string]$DryWatchFault = "", [switch]$DryHotkeyTaken, [int]$DryStallMs = 0
 )
 $ErrorActionPreference = "Stop"
 $caseList = @($Cases -split "[,\s]+" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -108,6 +108,14 @@ try {
       $v = $case.Substring(8)
       Copy-Item (Join-Path $fixtures "$v\pet.json") (Join-Path $Data "pet.json"); Copy-Item (Join-Path $fixtures "$v\memory.json") (Join-Path $Data "memory.json")
       $old = Join-Path $fixtures $v
+      if ($case -eq $PictureCase) {
+        # the screen picture's switch, left on in a Preview (ADR-0207, V-258): the seed is compared with what the program writes back, so the choice must stay
+        $seed = [IO.File]::ReadAllText((Join-Path $old "pet.json")); $on = $seed -replace '"screenPicture": false', '"screenPicture": true'
+        if ($on -ceq $seed) { throw "the fixture of $v holds no screenPicture: false to switch on" }
+        $old = Join-Path $Root "seed-$v"; New-Item -ItemType Directory -Path $old | Out-Null
+        Copy-Item (Join-Path $fixtures "$v\memory.json") $old; [IO.File]::WriteAllText((Join-Path $old "pet.json"), $on)
+        Copy-Item (Join-Path $old "pet.json") (Join-Path $Data "pet.json") -Force
+      }
     } else { Set-ReturningUser $Data }
     Set-Content -LiteralPath (Join-Path $Data "duo-cmd.txt") "dump" -Encoding ascii
     # the shortcut (ADR-0205; Codex on #29): fresh data has none and must keep none; upgrade-0.11.11 carries one the person saved, which must stay set
