@@ -133,7 +133,7 @@
   import { desktopShare, ledges, summary, type GroundKind, type GroundMap } from "$lib/groundmap";
   import { surfacesBelow, surfaces, wallFor, type Wall } from "$lib/terrain";
   import { clipReply, nfc } from "$lib/clip";
-  import { analyse, edgeSpots, fuseSpots, hasRoom, reachability, standSpots, type StandSpot } from "$lib/picture";
+  import { analyse, edgeSpots, fuseSpots, hasRoom, pictureInUse, reachability, standSpots, type StandSpot } from "$lib/picture";
   import { SETTLE, boxCoverage, chooseSettle, settleAllowed } from "$lib/settle";
   import { believe, responseFor, startBelief, type Belief } from "$lib/perception";
   import { choosePerch, PERCH_LIMITS } from "$lib/perch";
@@ -995,12 +995,15 @@
   // it. While it is open the page takes a map every 800 ms (whatever the switch says: it is for looking) and sends it, with
   // the surfaces, the cat's feet and the ledge it would choose, to the overlay window.
   let overlayTimer: ReturnType<typeof setInterval> | undefined;
-  /** The picture of the screen is in use: the person's switch in Settings (any build), or the tray switch of a Preview or developer build (ADR-0119, PS-8). */
+  /** The picture of the screen is in use: only in a build that has it (Preview and developer builds, never Stable: ADR-0207), by the person's
+   *  switch in Settings or the tray's (ADR-0119, PS-8). Off, the rules of the clear place are off too and nothing asks for a grid. */
   let pictureOn = false;
+  let pictureBuild = false; // Rust says whether this build has it; until it answers, no
+  void invoke<boolean>("picture_available").then((v) => { pictureBuild = v === true; syncPicture(); }).catch(() => {});
   let pictureTray = false; // the tray switch of the test builds, off at every start
   function syncPicture() {
     const user = data.settings.screenPicture === true;
-    pictureOn = pictureTray || user;
+    pictureOn = pictureInUse(pictureBuild, user, pictureTray);
     void invoke("picture_user", { on: user }).catch(() => {});
   }
   /** The picture of the screen read once: the analysis, the size of the cat in cells and the stand spots (the windows and the picture, fused). */

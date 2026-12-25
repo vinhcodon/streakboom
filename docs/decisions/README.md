@@ -10,7 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
-| [0207](0207-what-stable-0-12-0-carries-from-the-previews-no-screen-picture-the-right-click-steps-aside-groq-in-the-notes.md) | What Stable 0.12.0 carries from the Previews: no screen picture (amends ADR-0128), the right click steps aside and there is no push, Groq's end is told in the release notes | accepted, point 1 not built | 2026-12-25, for 0.12.0 |
+| [0207](0207-what-stable-0-12-0-carries-from-the-previews-no-screen-picture-the-right-click-steps-aside-groq-in-the-notes.md) | What Stable 0.12.0 carries from the Previews: no screen picture (amends ADR-0128), the right click steps aside and there is no push, Groq's end is told in the release notes | accepted, built, not seen | 2026-12-25, for 0.12.0 |
 | [0206](0206-a-failed-request-while-paws-is-in-the-chat-says-so-in-words.md) | A failed request while Paws is in the chat says so in one line (amends ADR-0167 row 14d) | accepted | 2026-12-25, for 0.12.0 |
 | [0205](0205-paws-ships-on-for-everyone-in-stable-0-12-0-without-a-preview-first.md) | Paws ships on for everyone in Stable 0.12.0 without a Preview first; 120 chats only on a day Paws has joined, else 60; the global shortcut off until set; amends ADR-0139, 0159, 0165, 0188 and, for this release, 0093 | accepted, built, not released | 2026-12-25 |
 | [0204](0204-a-higher-memory-budget-while-paws-visits-or-the-chat-box-is-kept.md) | A higher memory budget while Paws visits or the chat box is kept: about 180 MB, short peaks to about 215; Peak alone keeps about 120; amends ADR-0005 | accepted | 2026-12-25 |

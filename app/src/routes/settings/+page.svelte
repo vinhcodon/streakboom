@@ -127,6 +127,8 @@
   let confirmTimer: ReturnType<typeof setTimeout> | undefined;
   let waitingForReturn = false;
 
+  let pictureOffered = $state(false); // the screen picture is in Preview and developer builds only; Rust says so (ADR-0207)
+
   // about and updates
   let version = $state("");
   let updatesOn = $state(false);
@@ -449,6 +451,7 @@
 
   onMount(() => {
     const cleanups: Array<() => void> = [];
+    void invoke<boolean>("picture_available").then((v) => (pictureOffered = v === true)).catch(() => {});
     void invoke<boolean>("duo_enabled").then((v) => { duoOn = v; if (v) void loadKeys(); }).catch(() => {});
     const onFocus = () => {
       if (waitingForReturn) {
@@ -717,8 +720,10 @@
       <p class="muted">{ui.consentNote}</p>
       <label class="chk"><input type="checkbox" checked={s?.groundMap ?? false} onchange={(e) => patch("groundMap", e.currentTarget.checked)} /> {ui.groundMapLabel}</label>
       <p class="muted">{ui.groundMapNote}</p>
+      {#if pictureOffered}
       <label class="chk"><input type="checkbox" checked={s?.screenPicture ?? false} onchange={(e) => patch("screenPicture", e.currentTarget.checked)} /> {ui.screenPictureLabel}</label>
       <p class="muted">{ui.screenPictureNote}</p>
+      {/if}
       {#if snap.consent === "on"}
         <div class="row">
           <span class="lbl">{ui.dailyLabel}</span>

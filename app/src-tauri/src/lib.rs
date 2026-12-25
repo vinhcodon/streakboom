@@ -1694,7 +1694,12 @@ fn spawn_fast_pass(app: AppHandle, win: WebviewWindow) {
 /// May this build open the terrain overlay? A developer build (cargo feature `terrain-overlay`) and every **Preview** build (an odd
 /// middle number, ADR-0116); never a Stable one. It draws on the screen only; nothing is saved or sent.
 fn overlay_allowed() -> bool {
-    cfg!(feature = "terrain-overlay") || updater::channel_of(env!("CARGO_PKG_VERSION")) == updater::Channel::Preview
+    test_build_of(env!("CARGO_PKG_VERSION"), cfg!(feature = "terrain-overlay"))
+}
+
+/// The rule behind `overlay_allowed`, pure so that it can be tested for any version: a developer build, or a Preview number.
+pub(crate) fn test_build_of(version: &str, developer: bool) -> bool {
+    developer || updater::channel_of(version) == updater::Channel::Preview
 }
 
 /// The overlay belongs to Peak: when Peak is hidden (the tray, or away) it is hidden too, and shown again when Peak is.
@@ -1781,17 +1786,24 @@ struct ScreenGrid {
     own_cells: u32,
 }
 
-/// May the picture be taken now? Two separate gates (PS-8): the person's own switch in Settings (any build, off by default), or the test
-/// switch of the tray in a build that may have the overlay (Preview and developer builds). The overlay is only a drawing for the people who
-/// test; the picture itself, and what Peak does with it, do not need it.
+/// May the picture be taken now? Only in a build that may have the overlay (Preview and developer builds; never a Stable one, ADR-0207, also
+/// when `pet.json` holds the choice made in a Preview), and there by one of two switches (PS-8): the person's own in Settings (off by default)
+/// or the test switch of the tray. The overlay is only a drawing for the people who test; the picture does not need it to be open.
 fn picture_allowed(app: &AppHandle) -> bool {
     let st = app.state::<AppState>();
     picture_gate(st.picture_user.load(Ordering::SeqCst), st.picture_on.load(Ordering::SeqCst), overlay_allowed())
 }
 
-/// The rule of the two gates, pure so that it can be tested: the person's switch, or the test switch of a build that may have the overlay.
+/// The rule, pure so that it can be tested: a build that may have the picture, and one of its two switches on.
 pub(crate) fn picture_gate(user: bool, tray: bool, test_build: bool) -> bool {
-    user || (test_build && tray)
+    test_build && (user || tray)
+}
+
+/// Does this build have the screen picture at all (ADR-0207)? The pages ask this and compare no versions: Settings shows the switch only
+/// then, and Peak's page uses the rules of the clear place only then.
+#[tauri::command]
+fn picture_available() -> bool {
+    overlay_allowed()
 }
 
 /// The page tells Rust that the person's switch changed (and at the start, with the saved value).
@@ -2327,6 +2339,7 @@ pub fn run() {
             leave_trace,
             perch_trace,
             picture_user,
+            picture_available,
             chat_trace,
             dev_flag,
             loop_trace,
