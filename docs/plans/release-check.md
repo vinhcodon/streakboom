@@ -111,14 +111,18 @@ Exit 1, with 4 FAIL and 3 VOID. The evidence is in `D:\Claude\projects\streakboo
   - Right after the double click that is Peak's main window. Its page counts as a text field (a Document), so the guard passed there, and the step stopped when the bubble came in front.
   - The window is now found by its title (`Streakboom bubble`; `Streakboom chat` for the message), with the full guard. A fixture plays this exact order, and removing the binding reproduces the live message.
 
+## The third live run (2026-12-25, build `af09432`, scripts `af09432`): passed
+56 rows, all pass, 0 FAIL, 0 VOID, exit 0. Evidence: `streakboom-t3b1-run/live-af09432/releasecheck`; Codex accepted it on #29 (comment 8064444345).
+- **invite and invite-flags** passed every row: the invitation was typed and read back, the group chat opened, the message was sent, no canned reply came, and Peak's network line followed the message once, in English.
+- **The watch in its own process:** the largest gap was 365 ms, from the start to the first sample of the first case; the other five cases were at most 88 ms.
+- **Both upgrades** kept every field and value of the synthetic files. The real data did not change.
+- **Seen with it:** the build wrote `pet.json` and `memory.json` within a case, and WebView2's folder is `%LOCALAPPDATA%\com.streakboom.releasecheck`.
+
 ## Not shown, and why
-- **The invitation with the three variables set (invite-flags) has not passed live.** In the second run, case invite passed every row with no variable set: invitation typed, group chat opened, message sent, no canned reply. Case invite-flags stopped VOID before typing (the window binding, fixed since), so a canned reply with FAKE set in a release is not yet shown absent. Any surprise in its path gives VOID, not a pass.
-- **Whether WebView2's processes stay in the job.** If they break away, the focused field is not counted as the program's and the invitation is VOID every time; it never passes by that. Peak on a second screen gives VOID too.
-- **What the guard's refusal looks like in the chat.** It is recorded in `invite-chat.txt`, not judged: only the absence of a canned reply and of a connection is.
+- **A real failure of a request.** The network line was seen because the test guard refuses the request. A real network cut, a rejected key and a rate limit were not tried (V-256).
+- **Whether WebView2's processes stay in the job on another machine.** They did on this one (the invitation passed). If they break away, the focused field is not counted as the program's and the invitation is VOID every time; it never passes by that. Peak on a second screen gives VOID too.
 - **The cap's rule on a day Paws has joined (60, then 120)** is a unit test on the fixtures (`upgrade-data.test.ts`), not part of the live run. In the live run the fixtures' day is past, so today's counters start again.
 - **Shortcuts other than the experiment's two defaults.** Windows has no list of who holds what, so only Ctrl+Alt+P and Ctrl+Alt+Shift+P are probed.
-- **Whether the release build writes `pet.json` and `memory.json` within 90 s.** If it does not, the row is VOID.
-- **Whether Tauri's WebView2 folder is `%LOCALAPPDATA%\com.streakboom.releasecheck`.** The identity row accepts a write into either of the build's own folders, so this is not assumed, but it is not seen.
 
 ## Time
 About 10 minutes for the six launches, plus the preflight; the lease needs 15. The build takes about 10 to 15 minutes before the slot and should not overlap a measuring run.
