@@ -11,9 +11,10 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ROOT, context } from "./site/facts.mjs";
-import { PATHS, changelogPage, homePage, howPage, notFoundPage, privacyPage, stickersPage, storyPage } from "./site/pages.mjs";
+import { PATHS, changelogPage, homePage, howPage, notFoundPage, privacyPage, stickersPage, storyChapter2Page, storyChapter3Page, storyPage, comicPage } from "./site/pages.mjs";
 import { loadStickers } from "./site/stickers.mjs";
 import { LANGS } from "../site/strings.mjs";
+import { COMIC_KIND } from "../site/comic.mjs";
 import { changelogFeed, llms, llmsFull, robots, sitemap } from "./site/files.mjs";
 import { indexNowOn, loadIndexNow } from "./site/indexnow.mjs";
 import { check } from "./site/checks.mjs";
@@ -51,7 +52,7 @@ export function build({ out = OUT, downloads = null, stickerDir, extraStickerDir
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   // what the browser loads
-  for (const f of ["style.css", "app.js", "peak.js", "ui.js", "scenes.js", "tour.js", "stickers.js", "normalize.js", "search.js"]) cpSync(join(SITE, f), join(out, f));
+  for (const f of ["style.css", "app.js", "peak.js", "ui.js", "scenes.js", "tour.js", "stickers.js", "normalize.js", "search.js", "comic-reader.js"]) cpSync(join(SITE, f), join(out, f));
   cpSync(join(SITE, "assets"), join(out, "assets"), { recursive: true });
   cpSync(join(SITE, "peak"), join(out, "peak"), { recursive: true });
 
@@ -80,6 +81,9 @@ export function build({ out = OUT, downloads = null, stickerDir, extraStickerDir
     ...LANGS.map((l) => ({ path: PATHS[l].stickers, file: fileOf(PATHS[l].stickers), lang: l, html: stickersPage(l, ctx) })),
     ...LANGS.map((l) => ({ path: PATHS[l].privacy, file: fileOf(PATHS[l].privacy), lang: l, html: privacyPage(l, ctx) })),
     ...LANGS.map((l) => ({ path: PATHS[l].story, file: fileOf(PATHS[l].story), lang: l, html: storyPage(l, ctx) })),
+    ...["en", "vi", "ja"].map((l) => ({ path: PATHS[l].story3, file: fileOf(PATHS[l].story3), lang: l, html: storyChapter3Page(l, ctx) })), // Chapter 3: only the languages that have it
+    ...["en", "vi", "ja"].map((l) => ({ path: PATHS[l].story2, file: fileOf(PATHS[l].story2), lang: l, html: storyChapter2Page(l, ctx) })), // Chapter 2: only the languages that have it
+    ...["vi"].flatMap((l) => ["story", "story2", "story3"].map((kind) => ({ path: PATHS[l][COMIC_KIND[kind]], file: fileOf(PATHS[l][COMIC_KIND[kind]]), lang: l, html: comicPage(l, kind, ctx) }))), // the comic of each chapter: only the languages whose pictures exist
     { path: PATHS.changelog, file: "changelog/index.html", lang: "en", html: changelogPage(ctx) },
     { path: "/404.html", file: "404.html", lang: "en", html: notFoundPage(ctx) },
   ];

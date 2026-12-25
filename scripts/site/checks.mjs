@@ -14,9 +14,10 @@ import { STICKER_DIR } from "./stickers.mjs";
 import { formatCount } from "./downloads.mjs";
 import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 import { pageList } from "./files.mjs";
-import { CHARTER_URL, CODE_SIGNING_URL, RESEARCH_URL, HOME_FAQ, HOW_FAQ, PROMISES, PATHS, esc } from "./pages.mjs";
-import { STRINGS, EN_ONLY, FEATURE_IDS, HTML_KEYS, LANGS, UI_KEYS } from "../../site/strings.mjs";
+import { CHARTER_URL, CODE_SIGNING_URL, RESEARCH_URL, HOME_FAQ, HOW_FAQ, PROMISES, PATHS, CHAPTERS, esc } from "./pages.mjs";
+import { STORY_AI_NOTE, STRINGS, EN_ONLY, FEATURE_IDS, HTML_KEYS, LANGS, UI_KEYS } from "../../site/strings.mjs";
 import { SCENES } from "../../site/scenes.js";
+import { COMIC, COMIC_KIND, hasComic } from "../../site/comic.mjs";
 
 /** The size budget (ADR-0040 N5): what the browser must download to show a page stays small. Limits are in bytes. */
 export const BUDGET = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024 };
@@ -655,6 +656,105 @@ export function check({ ctx, pages, files, out }) {
     const ld = [...p.html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map((m) => JSON.parse(m[1].replace(/\\u003c/g, "<")));
     const app = ld.flatMap((o) => (o["@graph"] ? o["@graph"] : [o])).find((o) => o["@type"] === "SoftwareApplication");
     if (!app || !Array.isArray(app.sameAs) || !app.sameAs.includes(FACEBOOK_URL)) bad(`${p.path}: the structured data has no sameAs with ${FACEBOOK_URL}`);
+  }
+
+  // Chapter 2 of the story: English, Vietnamese and Japanese. Each has the note that it is a story and not a feature, the link back to Chapter 1, hreflang for
+  // the three languages and x-default and nothing else; Chapter 1 links to it in each. A language without a Chapter 2 would get no link, no chip, no hreflang
+  {
+    const have = ["en", "vi", "ja"];
+    for (const l of LANGS) {
+      const ch1 = byPath.get(PATHS[l].story), ch2 = PATHS[l].story2 && byPath.get(PATHS[l].story2);
+      if (have.includes(l)) {
+        if (!ch2) { bad(`${PATHS[l].story2 || "story2 of " + l}: Chapter 2 is missing`); continue; }
+        if (!ch1.html.includes(`<p class="story-next"><a href="${PATHS[l].story2}">`)) bad(`${ch1.path}: Chapter 1 does not link to Chapter 2 at its end`);
+        if (!ch2.html.includes(`<p class="story-next"><a href="${PATHS[l].story}">`)) bad(`${ch2.path}: Chapter 2 does not link back to Chapter 1`);
+        if (!ch2.html.includes('class="story-note"')) bad(`${ch2.path}: the note that this is a story and not a feature is missing`);
+        const hl = [...ch2.html.matchAll(/<link rel="alternate" hreflang="([^"]+)"/g)].map((m) => m[1]).sort().join(",");
+        if (hl !== "en,ja,vi,x-default") bad(`${ch2.path}: hreflang is "${hl}" (en, ja, vi and x-default only)`);
+      } else {
+        if (PATHS[l].story2) bad(`PATHS: ${l} has a Chapter 2 address but no page`);
+        if (/chapter-2/.test(ch1.html)) bad(`${ch1.path}: a link to a Chapter 2 that does not exist in ${l}`);
+      }
+    }
+  }
+
+  // Chapter 3 of the story: English, Vietnamese and Japanese. Chapter 2 links on to it at its end, it links back to Chapter 2, hreflang for the three languages
+  // and x-default and nothing else; a language without a Chapter 3 would get no link, no chip, no hreflang
+  {
+    const have = ["en", "vi", "ja"];
+    for (const l of LANGS) {
+      const ch2 = PATHS[l].story2 && byPath.get(PATHS[l].story2), ch3 = PATHS[l].story3 && byPath.get(PATHS[l].story3);
+      if (have.includes(l)) {
+        if (!ch3) { bad(`${PATHS[l].story3 || "story3 of " + l}: Chapter 3 is missing`); continue; }
+        if (!ch2.html.includes(`<p class="story-next"><a href="${PATHS[l].story3}">`)) bad(`${ch2.path}: Chapter 2 does not link to Chapter 3 at its end`);
+        if (!ch3.html.includes(`<p class="story-next"><a href="${PATHS[l].story2}">`)) bad(`${ch3.path}: Chapter 3 does not link back to Chapter 2`);
+        const hl = [...ch3.html.matchAll(/<link rel="alternate" hreflang="([^"]+)"/g)].map((m) => m[1]).sort().join(",");
+        if (hl !== "en,ja,vi,x-default") bad(`${ch3.path}: hreflang is "${hl}" (en, ja, vi and x-default only)`);
+      } else {
+        if (PATHS[l].story3) bad(`PATHS: ${l} has a Chapter 3 address but no page`);
+        if (ch2 && /chapter-3/.test(ch2.html)) bad(`${ch2.path}: a link to a Chapter 3 that does not exist in ${l}`);
+      }
+    }
+  }
+
+  // The chapter list (ADR-0193): every chapter page has it twice (folded, and as a column), each time with exactly the chapters of its language, in order,
+  // under a translated name, and the page itself marked as the current one
+  for (const l of LANGS) {
+    const kinds = CHAPTERS.map(([kind]) => kind).filter((kind) => PATHS[l][kind]);
+    for (const current of kinds) {
+      const page = byPath.get(PATHS[l][current]);
+      if (!page) continue;
+      const navs = [...page.html.matchAll(/<nav class="chapters chapters-(narrow|wide)" aria-label="([^"]*)">([\s\S]*?)<\/nav>/g)];
+      if (navs.map((m) => m[1]).join(",") !== "narrow,wide") { bad(`${page.path}: the chapter list is not there folded and as a column`); continue; }
+      for (const [, shape, name, inner] of navs) {
+        if (name !== esc(STRINGS[l].sb_chapters)) bad(`${page.path}: the ${shape} chapter list has no translated name`);
+        const links = [...inner.matchAll(/<li><a href="([^"]+)"( aria-current="page")?>/g)];
+        if (links.map((m) => m[1]).join(",") !== kinds.map((kind) => PATHS[l][kind]).join(",")) bad(`${page.path}: the ${shape} chapter list is not the chapters of ${l} in order`);
+        if (links.filter((m) => m[2]).map((m) => m[1]).join(",") !== PATHS[l][current]) bad(`${page.path}: the ${shape} chapter list does not mark this page as the current one`);
+      }
+    }
+  }
+
+  // The AI-translation note (ADR-0195): on every story chapter of a language that has one, and on no other
+  for (const l of LANGS) for (const [kind] of CHAPTERS) {
+    const page = PATHS[l][kind] && byPath.get(PATHS[l][kind]);
+    if (!page) continue;
+    const has = page.html.includes('class="note story-ai-note"');
+    if (STORY_AI_NOTE[l] ? !(has && page.html.includes(esc(STORY_AI_NOTE[l]))) : has) bad(`${page.path}: the AI-translation note is ${has ? "wrong here" : "missing"}`);
+  }
+
+  // The comic of the story: where a language has one, the text chapter and the comic page have the switch between them (the current one marked), every picture
+  // is a file of the site with an alt, the page says the pictures are AI-made and Chapter 2's comic keeps the note that it is a story; where a language has none,
+  // there is no address and no switch
+  for (const l of LANGS) for (const kind of ["story", "story2", "story3"]) {
+    const textPage = byPath.get(PATHS[l][kind]), comicPath = PATHS[l][COMIC_KIND[kind]];
+    if (!textPage) continue;
+    if (!hasComic(l, kind)) {
+      if (comicPath) bad(`PATHS: ${l} has a comic address for ${kind} but no pictures`);
+      if (textPage.html.includes("story-mode")) bad(`${textPage.path}: a switch to a comic that does not exist`);
+      continue;
+    }
+    const comic = byPath.get(comicPath);
+    if (!comic) { bad(`${comicPath}: the comic page is missing`); continue; }
+    const ui = COMIC[l].ui;
+    for (const [page, current] of [[textPage, "text"], [comic, "comic"]]) {
+      const nav = page.html.match(/<nav class="story-mode" aria-label="[^"]*">([\s\S]*?)<\/nav>/);
+      const links = nav ? [...nav[1].matchAll(/<a href="([^"]+)"( aria-current="page")?>/g)].map((m) => [m[1], Boolean(m[2])]) : [];
+      if (JSON.stringify(links) !== JSON.stringify([[PATHS[l][kind], current === "text"], [comicPath, current === "comic"]])) bad(`${page.path}: the switch between the text and the comic is missing or wrong`);
+    }
+    for (const m of comic.html.matchAll(/(?:href|src)="(\/assets\/comic\/[^"]+)"/g)) if (!existsSync(join(out, m[1]))) bad(`${comic.path}: ${m[1]} is not a file of the site`);
+    for (const m of comic.html.matchAll(/<img src="\/assets\/comic[^>]*>/g)) if (!/ alt="[^"]{20,}"/.test(m[0])) bad(`${comic.path}: a picture without an alt that says what happens`);
+    if (!comic.html.includes(esc(ui.credit))) bad(`${comic.path}: the page does not say the pictures are AI-made`);
+    if ((kind === "story2") !== comic.html.includes('class="story-note"')) bad(`${comic.path}: the note that Chapter 2 is a story and not a feature must be on its comic, and only there`);
+  }
+
+  // The comic reader script (ADR-0198, update): the comic pages load it and no other page does; it stores nothing, keeps no cookie and makes no request
+  {
+    const js = existsSync(join(out, "comic-reader.js")) ? readFileSync(join(out, "comic-reader.js"), "utf8") : "";
+    if (!js) bad("comic-reader.js was not built");
+    for (const word of ["localStorage", "sessionStorage", "cookie", "indexedDB", "fetch(", "XMLHttpRequest", "sendBeacon"]) if (js.includes(word)) bad(`comic-reader.js mentions ${word}: the reader keeps and sends nothing`);
+    const comicPaths = new Set(LANGS.flatMap((l) => ["story", "story2", "story3"].map((k) => PATHS[l][COMIC_KIND[k]]).filter(Boolean)));
+    for (const p of pages) if (p.html.includes("/comic-reader.js") !== comicPaths.has(p.path)) bad(`${p.path}: the comic reader script must be on the comic pages and only there`);
   }
 
   // 9. the files exist and are not empty

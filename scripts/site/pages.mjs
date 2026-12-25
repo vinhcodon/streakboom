@@ -1,7 +1,8 @@
 // The pages of the website as functions of (language, release facts). Output is plain static HTML that GitHub Pages
 // serves as it is; nothing here runs in the visitor's browser. Text comes from site/strings.mjs, facts from facts.mjs.
-import { STRINGS, FEATURE_IDS, HTML_KEYS, STICKER_UI_KEYS, UI_KEYS, LANGS } from "../../site/strings.mjs";
+import { STORY_AI_NOTE, STRINGS, FEATURE_IDS, HTML_KEYS, STICKER_UI_KEYS, UI_KEYS, LANGS } from "../../site/strings.mjs";
 import { SCENES } from "../../site/scenes.js";
+import { COMIC, COMIC_KIND, comicImage, hasComic } from "../../site/comic.mjs";
 import { AUTHOR, FACEBOOK_URL, ORIGIN, RELEASES_URL, REPO_URL, fmtDate } from "./facts.mjs";
 import { formatCount } from "./downloads.mjs";
 import { inlineScript } from "./langsuggest.mjs";
@@ -13,9 +14,9 @@ import { DEFAULT_TAGLINE, TAGLINE_KEYS, taglineScript } from "./taglines.mjs";
 import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 
 export const PATHS = {
-  en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/" },
-  vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/" },
-  ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/" },
+  en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/", story2: "/story/chapter-2/", story3: "/story/chapter-3/" },
+  vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/", story2: "/vi/story/chapter-2/", story3: "/vi/story/chapter-3/", comic: "/vi/story/comic/", comic2: "/vi/story/chapter-2/comic/", comic3: "/vi/story/chapter-3/comic/" },
+  ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/", story2: "/ja/story/chapter-2/", story3: "/ja/story/chapter-3/" },
   changelog: "/changelog/",
   feed: "/changelog.xml",
 };
@@ -27,10 +28,13 @@ export const LANG_INFO = {
   ja: { short: "JA", name: "日本語", locale: "ja_JP" },
 };
 
-/** The hreflang set of a page that exists in every language: one link per language and x-default (English). */
+/** The hreflang set of a page: one link per language that really has it, and x-default (English). A kind that only some languages have (the second chapter
+ *  of the story: English and Vietnamese) lists only those: never a link or hreflang for a page that does not exist. */
 export function alternatesFor(kind) {
-  return [...LANGS.map((l) => ({ hreflang: l, path: PATHS[l][kind] })), { hreflang: "x-default", path: PATHS.en[kind] }];
+  return [...LANGS.filter((l) => PATHS[l][kind]).map((l) => ({ hreflang: l, path: PATHS[l][kind] })), { hreflang: "x-default", path: PATHS.en[kind] || PATHS[LANGS.find((l) => PATHS[l][kind])][kind] }];
 }
+/** The languages that have a kind of page. */
+export const langsWith = (kind) => LANGS.filter((l) => PATHS[l][kind]);
 
 export const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -89,8 +93,8 @@ ${jsonld.map((o) => `  <script type="application/ld+json">${json(o)}</script>`).
 
 /** The language suggestion (ADR-0067): an inline script that builds a thin strip before the first paint, only for a visitor whose browser's
  *  first language that the site has is not the page's own. Only the pages that have a same-page translation get it. */
-function langSuggest(lang, switchTo) {
-  const targets = Object.fromEntries(LANGS.filter((l) => l !== lang).map((l) => [l, { href: switchTo[l], text: STRINGS[l].ls_text, close: STRINGS[l].ls_close }]));
+function langSuggest(lang, switchTo, only = LANGS) {
+  const targets = Object.fromEntries(only.filter((l) => l !== lang).map((l) => [l, { href: switchTo[l], text: STRINGS[l].ls_text, close: STRINGS[l].ls_close }]));
   return `  <script id="lang-suggest">${inlineScript(lang, targets)}</script>`;
 }
 
@@ -98,7 +102,7 @@ function langSuggest(lang, switchTo) {
 function header({ lang, ctx, switchTo }) {
   const s = (k) => tx(lang, k, ctx);
   const home = PATHS[lang].home;
-  const links = LANGS.filter((l) => l !== lang)
+  const links = LANGS.filter((l) => l !== lang && switchTo[l])
     .map((l) => `<a class="lang" href="${switchTo[l]}" hreflang="${l}" lang="${l}" title="${esc(LANG_INFO[l].name)}" aria-label="${LANG_INFO[l].short} (${esc(LANG_INFO[l].name)})">${LANG_INFO[l].short}</a>`).join("\n      ");
   return `<header class="nav">
     <div class="brandbox">
@@ -126,12 +130,12 @@ function footer({ lang, ctx }) {
   </footer>`;
 }
 
-function htmlDoc({ lang, ctx, switchTo, headArgs, main, script = true, suggest = true }) {
+function htmlDoc({ lang, ctx, switchTo, headArgs, main, script = true, suggest = true, suggestOnly = LANGS }) {
   return `<!doctype html>
 <html lang="${lang}">
 ${head({ lang, ctx, ...headArgs })}
 <body>
-${suggest ? langSuggest(lang, switchTo) : ""}
+${suggest ? langSuggest(lang, switchTo, suggestOnly) : ""}
 
   ${header({ lang, ctx, switchTo })}
 
@@ -396,25 +400,137 @@ ${faqHtml(faqPairs(lang, ctx, HOW_FAQ))}
 }
 
 /** The story of Peak (ADR-0110): the author's text word for word, two voices (the author's plain, Peak's in a soft block), no script. */
-export function storyPage(lang, ctx) {
-  const t = (k) => esc(raw(lang, k, ctx));
-  const blocks = STRINGS[lang].sb_blocks.map((b) => {
+/** The voices of a chapter: the author's in plain text, Peak's in a soft block; a part is a paragraph, a dialogue with labels (q) or lines (lines). */
+function voiceBlocks(blocks) {
+  return blocks.map((b) => {
     const peak = b.who === "Peak";
     const parts = b.parts.map((p) => typeof p === "string" ? `        <p>${esc(p)}</p>`
+      : p.lines ? `        <blockquote><p>${p.lines.map((l, i) => `<span class="vl">${(p.paws || []).includes(i) ? '<img class="voice-paws" src="/assets/paws-avatar.svg" width="22" height="22" alt="">' : ""}${esc(l)}</span>`).join("\n")}</p></blockquote>`
       : `        <blockquote><p>${p.q.map(([who, say]) => `<strong>${esc(who)}</strong> ${esc(say)}`).join("<br>\n")}</p></blockquote>`).join("\n");
     return `      <section class="voice ${peak ? "voice-peak" : "voice-author"}">
         <h2 class="voice-name">${peak ? '<img src="/assets/peak-logo.png" width="22" height="22" alt="">' : ""}${esc(b.who)}</h2>
 ${parts}
       </section>`;
   }).join("\n");
-  const main = `
-    <article class="section prose story">
-      <h1>${t("sb_title")}</h1>
-      <p class="story-scene"><em>${t("sb_scene")}</em></p>
-${blocks}
-      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
-    </article>
+}
+
+/** The line that says a chapter is an AI translation no native speaker has read (ADR-0195); nothing for a language without one. */
+const storyAiNote = (lang) => STORY_AI_NOTE[lang] ? `      <p class="note story-ai-note">${esc(STORY_AI_NOTE[lang])}</p>\n` : "";
+
+/** The chapters of the story, in order: the one source of the chapter list (ADR-0193). A language lists only the chapters it has a page for. */
+export const CHAPTERS = [["story", "sb_title"], ["story2", "sb2_title"], ["story3", "sb3_title"]];
+
+/** The chapter list around an article (ADR-0193): a folded <details> above it on a narrow screen and a column beside it on a wide one.
+ *  Both are in the HTML and the style shows one of them; the column comes after the article, so a screen reader reads the story first. No script. */
+function storyLayout(lang, current, ctx, article, mode = "text") {
+  const label = esc(raw(lang, "sb_chapters", ctx));
+  const list = `<ol>
+${CHAPTERS.filter(([kind]) => PATHS[lang][kind]).map(([kind, title]) => `          <li><a href="${mode === "comic" && hasComic(lang, kind) ? PATHS[lang][COMIC_KIND[kind]] : PATHS[lang][kind]}"${kind === current ? ' aria-current="page"' : ""}>${esc(raw(lang, title, ctx))}</a></li>`).join("\n")}
+        </ol>`;
+  return `
+    <div class="story-layout">
+      <nav class="chapters chapters-narrow" aria-label="${label}">
+        <details><summary>${label}</summary>
+        ${list}
+        </details>
+      </nav>
+${article}
+      <nav class="chapters chapters-wide" aria-label="${label}">
+        <p class="chapters-label">${label}</p>
+        ${list.replace("<ol>", '<ol role="list">')}
+      </nav>
+    </div>
 `;
+}
+
+/** The switch between the text and the comic of a chapter (a pair of links, not tabs; no script, nothing stored): only for a language that has the comic. */
+function storyModeNav(lang, kind, mode) {
+  if (!hasComic(lang, kind)) return "";
+  const ui = COMIC[lang].ui;
+  const link = (m, href, label) => `<a href="${href}"${mode === m ? ' aria-current="page"' : ""}>${esc(label)}</a>`;
+  return `      <nav class="story-mode" aria-label="${esc(ui.mode)}">${link("text", PATHS[lang][kind], ui.text)}${link("comic", PATHS[lang][COMIC_KIND[kind]], ui.comic)}</nav>\n`;
+}
+
+/** The comic page of a chapter: the text chapter's title, the switch, the cover, then the pages as plain links to the full pictures; the note of Chapter 2 goes with it. */
+export function comicPage(lang, kind, ctx) {
+  const c = COMIC[lang], ch = c.chapters[kind], t = (k) => esc(raw(lang, k, ctx));
+  const title = { story: "sb_title", story2: "sb2_title", story3: "sb3_title" }[kind];
+  const fig = (img, i) => `      <figure class="comic-page"><a href="${comicImage(lang, img.file)}" title="${esc(c.ui.open)}"><img src="${comicImage(lang, img.file)}" srcset="${comicImage(lang, img.file.replace(".webp", "-750.webp"))} 750w, ${comicImage(lang, img.file)} 1500w" sizes="(min-width: 64em) 760px, 100vw" width="1500" height="${img.h || 2000}" alt="${esc(img.alt)}"${i === 0 ? "" : ' loading="lazy"'} decoding="async"></a></figure>`;
+  const order = CHAPTERS.map(([k]) => k).filter((k) => hasComic(lang, k));
+  const at = order.indexOf(kind);
+  const nextLabel = { story: null, story2: "sb2_next", story3: "sb3_next" }, backLabel = { story: null, story2: "sb2_back", story3: "sb3_back" };
+  const links = [];
+  if (at > 0) links.push(`      <p class="story-next"><a href="${PATHS[lang][COMIC_KIND[order[at - 1]]]}">${t(backLabel[kind])}</a></p>`);
+  if (at < order.length - 1) links.push(`      <p class="story-next"><a href="${PATHS[lang][COMIC_KIND[order[at + 1]]]}">${t(nextLabel[order[at + 1]])}</a></p>`);
+  const article = `    <article class="section prose story comic" data-reader="${esc(JSON.stringify(c.ui.reader))}">
+      <h1>${t(title)}</h1>
+${storyModeNav(lang, kind, "comic")}      <p class="story-scene"><em>${esc(c.ui.sub.replace("{n}", ch.n))}</em></p>
+${kind === "story2" ? `      <p class="story-note">${t("sb2_note")}</p>\n` : ""}      <p class="note comic-credit">${esc(c.ui.credit)}</p>
+${fig(ch.cover, 0)}
+      <p class="note comic-hint">${esc(c.ui.hint)}</p>
+${ch.pages.map((p, i) => fig(p, i + 1)).join("\n")}
+${links.join("\n")}
+      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
+    </article>`;
+  const only = LANGS.filter((l) => hasComic(l, kind));
+  return htmlDoc({
+    lang, ctx, switchTo: Object.fromEntries(only.map((l) => [l, PATHS[l][COMIC_KIND[kind]]])),
+    headArgs: { path: PATHS[lang][COMIC_KIND[kind]], title: ch.title, description: ch.desc, alternates: alternatesFor(COMIC_KIND[kind]) },
+    main: storyLayout(lang, kind, ctx, article, "comic"), script: "/comic-reader.js", suggestOnly: only,
+  });
+}
+
+/** Chapter 2 of the story (English and Vietnamese): a standalone page under the story's address, linked from the end of Chapter 1 and back. */
+export function storyChapter2Page(lang, ctx) {
+  const t = (k) => esc(raw(lang, k, ctx));
+  const only = langsWith("story2");
+  const article = `    <article class="section prose story">
+      <h1>${t("sb2_title")}</h1>
+${storyModeNav(lang, "story2", "text")}      <p class="story-scene"><em>${t("sb2_sub")}</em></p>
+${storyAiNote(lang)}      <p class="story-note">${t("sb2_note")}</p>
+${voiceBlocks(STRINGS[lang].sb2_blocks)}
+      <p class="story-next"><a href="${PATHS[lang].story}">${t("sb2_back")}</a></p>
+${PATHS[lang].story3 ? `      <p class="story-next"><a href="${PATHS[lang].story3}">${t("sb3_next")}</a></p>
+` : ""}      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
+    </article>`;
+  const main = storyLayout(lang, "story2", ctx, article);
+  return htmlDoc({
+    lang, ctx, switchTo: Object.fromEntries(only.map((l) => [l, PATHS[l].story2])), // only the languages that have Chapter 2: no chip for the others
+    headArgs: { path: PATHS[lang].story2, title: raw(lang, "sb2_page_title", ctx), description: raw(lang, "sb2_desc", ctx), alternates: alternatesFor("story2") },
+    main, script: false, suggestOnly: only,
+  });
+}
+
+/** Chapter 3 of the story (English and Vietnamese): a standalone page, linked from the end of Chapter 2 and back. */
+export function storyChapter3Page(lang, ctx) {
+  const t = (k) => esc(raw(lang, k, ctx));
+  const only = langsWith("story3");
+  const article = `    <article class="section prose story">
+      <h1>${t("sb3_title")}</h1>
+${storyModeNav(lang, "story3", "text")}      <p class="story-scene"><em>${t("sb3_sub")}</em></p>
+${storyAiNote(lang)}${voiceBlocks(STRINGS[lang].sb3_blocks)}
+      <p class="story-next"><a href="${PATHS[lang].story2}">${t("sb3_back")}</a></p>
+      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
+    </article>`;
+  const main = storyLayout(lang, "story3", ctx, article);
+  return htmlDoc({
+    lang, ctx, switchTo: Object.fromEntries(only.map((l) => [l, PATHS[l].story3])), // only the languages that have Chapter 3: no chip for the others
+    headArgs: { path: PATHS[lang].story3, title: raw(lang, "sb3_page_title", ctx), description: raw(lang, "sb3_desc", ctx), alternates: alternatesFor("story3") },
+    main, script: false, suggestOnly: only,
+  });
+}
+
+export function storyPage(lang, ctx) {
+  const t = (k) => esc(raw(lang, k, ctx));
+  const blocks = voiceBlocks(STRINGS[lang].sb_blocks);
+  const next = PATHS[lang].story2 ? `      <p class="story-next"><a href="${PATHS[lang].story2}">${t("sb2_next")}</a></p>\n` : "";
+  const article = `    <article class="section prose story">
+      <h1>${t("sb_title")}</h1>
+${storyModeNav(lang, "story", "text")}      <p class="story-scene"><em>${t("sb_scene")}</em></p>
+${storyAiNote(lang)}${blocks}
+${next}      <p><a href="${PATHS[lang].home}">${tx(lang, "pv_back", ctx)}</a></p>
+    </article>`;
+  const main = storyLayout(lang, "story", ctx, article);
   return htmlDoc({
     lang, ctx, switchTo: Object.fromEntries(LANGS.map((l) => [l, PATHS[l].story])),
     headArgs: { path: PATHS[lang].story, title: raw(lang, "sb_page_title", ctx), description: raw(lang, "sb_desc", ctx), alternates: alternatesFor("story") },

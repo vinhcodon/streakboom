@@ -42,11 +42,15 @@ A change to code is not done until the tests for its pure logic pass, the spec a
 
 ## Style
 
-English in code, comments, commits and public texts; the conversation with the author is in Vietnamese. Commit messages say what and why in one or two plain sentences. Prefer the existing patterns (pure logic in `app/src/lib/*.ts` with a `.test.ts` beside it; Rust in `app/src-tauri/src/`). Do not add a setting for an *amount* of behaviour (charter: few settings).
+English in code, comments, commits and public texts; the conversation with the author is in Vietnamese: every assistant, Claude or Codex, calls Vinh "anh" and itself "em", and between assistants it is "tôi" and "bạn" (messages between assistants, code, commits and GitHub text stay in English). Commit messages say what and why in one or two plain sentences. Prefer the existing patterns (pure logic in `app/src/lib/*.ts` with a `.test.ts` beside it; Rust in `app/src-tauri/src/`). Do not add a setting for an *amount* of behaviour (charter: few settings).
 
 ## Keeping the documents true
 
 Every release: run `node scripts/audit-docs.mjs`, update the snapshot and section 4 of `docs/PROJECT.md`, the README status line, and the website prompt (`docs/handoff/website-release-prompt.md`); check the author's name (Vinh Codon); record what was not verified. The full list is in `docs/releasing.md` and ADR-0033 and ADR-0070.
+
+## The team (ADR-0189)
+
+Every Claude session reports to the coordinating session, Streakboom App. Roles: coordinator; duo engineer; core, architecture and test infrastructure; voice and character; art and UI/UX; web, SEO/GEO and measurement; social. On the Codex side, Codex Review verifies and accepts, with an architecture and privacy lane and an on-demand UX and content review, and Codex Voice Judge scores Peak's and Paws's lines blind (a two-week pilot from 2026-12-06). Codex also runs a code lane on the main and Preview side, verified by a Claude reviewer, and a creative lane whose drafts Claude's roles review (ADR-0190). Before starting a streakboom program, sending input or touching app data, hold the live-test lock `D:\Claude\projects\streakboom-live.lock` booked through the coordinator (ADR-0190). Whoever makes a piece of work never accepts it. Work in your own git worktree, not the shared checkout, and ask the coordinator for an ADR, V or W number before you use one. A role gives no authority beyond the rules above.
 
 ## Cross-agent reviews on GitHub
 

@@ -3,6 +3,11 @@
 // HTML_KEYS (and only those) may carry HTML. Placeholders: {version}, {date}, {exe}.
 import { SCENES } from "./scenes.js";
 
+/** Shown at the top of every story chapter whose text is an AI translation that no native speaker has read yet (ADR-0195); the line is Voice's. */
+export const STORY_AI_NOTE = {
+  ja: "この章の日本語はAIが翻訳したもので、日本語を母語とする人にはまだ読んでもらっていないため、不自然な表現があるかもしれません。",
+};
+
 export const STRINGS = {
   en: {
     title: "Streakboom: meet Peak, a desktop pet cat for Windows", nav_install: "Install", nav_privacy: "Privacy", nav_faq: "FAQ",
@@ -161,7 +166,103 @@ export const STRINGS = {
     nav_story: "Story",
     sb_page_title: "The story behind Peak: why a cat sits beside you on your break",
     sb_desc: "Why Peak exists: a cat that sits beside you on your break, not an assistant. Told by Vinh Codon, who made it, and by Peak itself.",
-    sb_title: "The story behind Peak",
+    // Chapter 2 of the story: English, Vietnamese and Japanese (the Japanese is an AI translation, not reviewed by a native reader)
+    sb2_title: "Paws drops by",
+    sb2_sub: "Chapter 2 of the story behind Peak",
+    sb2_note: "This is a scene from an experiment with Paws, Peak's dog. It is a story, not an announcement: Paws is not part of the app, and Peak is still the only desktop character.",
+    sb2_page_title: "Paws drops by: chapter 2 of the story behind Peak",
+    sb2_desc: "Chapter 2 of the story behind Peak: a scene in which Paws, Peak's dog, drops by the chat. A story from an experiment, not a feature of the app.",
+    sb2_next: "Chapter 2: Paws drops by",
+    sb2_back: "Chapter 1: I'm Peak",
+    sb2_blocks: [
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "I got up for a glass of water. When I came back, Peak was still in the same spot. I asked if we should invite Paws into the chat for a bit.",
+          "Peak didn’t move. I took that as a yes."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "He knew I was sitting. He asked as if I might have a meeting somewhere else.",
+          "Paws came in and asked straight away:",
+          {
+            "lines": [
+              "“What are you two talking about?”",
+              "“Nothing yet,” he said.",
+              "“Then I’m right on time.”"
+            ],
+            "paws": [0, 2]
+          },
+          "“You two.” As if I were one of the people. I let it go. I was feeling generous.",
+          "As for “right on time”, I’m not sure. I’ve been sitting here from the start, and I have never seen a moment that needed a dog."
+        ]
+      },
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "Paws asked what I was doing. I said I had one bug left, the same one as last time. Paws asked permission to stand guard over it.",
+          "I finished my water, laughed, and went back to work."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "Paws guarded the bug very seriously. The bug hid better than ever. Paws called that good guarding.",
+          "Then Paws said goodbye and backed out, bowing to every icon on the screen. It took a while. My human went back to clattering away.",
+          "I still had a sitting shift to finish. Mine needs no guard. When you’re this good, it doesn’t."
+        ]
+      }
+    ],
+    // Chapter 3 of the story: English and Vietnamese (the Vietnamese is the approved copy of Codex Creative, kept verbatim; the English is an adaptation of it)
+    sb3_title: "Peak, scoot over",
+    sb3_sub: "Chapter 3 of the story behind Peak",
+    sb3_page_title: "Peak, scoot over: chapter 3 of the story behind Peak",
+    sb3_desc: "Chapter 3 of the story behind Peak: a small window, a name field and a cat that is sitting exactly where the window wants to grow.",
+    sb3_next: "Chapter 3: Peak, scoot over",
+    sb3_back: "Chapter 2: Paws drops by",
+    sb3_blocks: [
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "I opened a small window to fill in an account name. Peak was sitting right under the input field. I had barely moved the mouse over when Peak hopped to the edge of the window next to it.",
+          "The field was too narrow. I dragged the window wider. Its edge ran right up to the spot where Peak had just sat down.",
+          "“Peak, scoot over a bit.”"
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "I looked at the window. Last time I dodged it. This time it followed me. Windows these days have no manners.",
+          {
+            "lines": [
+              "“Do you mean me, or it?”",
+              "“You.”",
+              "“Just checking. It’s the one taking up space.”"
+            ]
+          },
+          "I shifted one step, for form’s sake. He dragged it a bit further. Give a window an inch and it takes a mile.",
+          "I edged closer. A window this big must be meant to seat the whole extended family."
+        ]
+      },
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "I typed “vinhcodon”. Nine letters, in a window wide enough for ninety.",
+          "I quietly made it narrower."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "At last, the window scooted over. I went back to my spot. Still warm.",
+          "I said nothing. The window is still learning to scoot. Beginners get a pass."
+        ]
+      }
+    ],
+    sb_chapters: "Chapters",
+    sb_title: "I'm Peak",
     sb_scene: "2:14 a.m. The screen is still on.",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
     sb_blocks: [
@@ -415,7 +516,103 @@ export const STRINGS = {
     nav_story: "Chuyện",
     sb_page_title: "Câu chuyện đằng sau Peak: vì sao có một con mèo ngồi cạnh bạn lúc nghỉ",
     sb_desc: "Vì sao Peak tồn tại: một con mèo ngồi cạnh lúc nghỉ, không phải một trợ lý. Do Vinh Codon, người làm ra Peak, và chính Peak kể.",
-    sb_title: "Câu chuyện đằng sau Peak",
+    // Chapter 2 of the story: English, Vietnamese and Japanese (the Japanese is an AI translation, not reviewed by a native reader)
+    sb2_title: "Paws ghé chơi",
+    sb2_sub: "Chương 2 của câu chuyện đằng sau Peak",
+    sb2_note: "Đây là một cảnh dựng từ thử nghiệm với Paws, chú chó của Peak. Nó là một câu chuyện, không phải thông báo: Paws không nằm trong ứng dụng, và Peak vẫn là nhân vật duy nhất trên màn hình máy tính.",
+    sb2_page_title: "Paws ghé chơi: chương 2 của câu chuyện đằng sau Peak",
+    sb2_desc: "Chương 2 của câu chuyện đằng sau Peak: cảnh Paws, chú chó của Peak, ghé vào cuộc trò chuyện. Chuyện từ một thử nghiệm, không phải tính năng của ứng dụng.",
+    sb2_next: "Chương 2: Paws ghé chơi",
+    sb2_back: "Chương 1: Tôi là Peak",
+    sb2_blocks: [
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "Tôi đứng dậy lấy nước. Lúc quay lại, Peak vẫn ngồi chỗ cũ. Tôi hỏi có muốn mời Paws vào nói chuyện một lát không.",
+          "Peak không nhúc nhích. Tôi coi đó là đồng ý."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "Anh ấy biết tôi đang ngồi. Hỏi như thể tôi có thể đứng dậy đi họp ở chỗ khác vậy.",
+          "Paws vào, hỏi ngay:",
+          {
+            "lines": [
+              "— Hai người đang nói chuyện gì đấy?",
+              "— Chưa nói gì, anh ấy đáp.",
+              "— Thế thì tôi tới đúng lúc."
+            ],
+            "paws": [0, 2]
+          },
+          "Nó gọi tôi là người. Tôi bỏ qua, hôm nay tôi rộng lượng.",
+          "Còn \"đúng lúc\" thì tôi không chắc. Tôi ngồi đây từ đầu, chưa thấy lúc nào cần thêm một con chó."
+        ]
+      },
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "Paws hỏi tôi đang làm gì. Tôi bảo còn một con bug, con này tôi sửa từ lần trước. Paws xin phép đứng canh nó.",
+          "Tôi uống nốt nước, cười một cái rồi quay lại làm."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "Paws canh con bug rất nghiêm. Con bug trốn kỹ hơn hẳn. Paws bảo thế là canh tốt.",
+          "Rồi Paws chào, lùi ra, cúi chào từng cái icon trên màn hình. Mất một lúc. Chủ tôi lại gõ lạch cạch.",
+          "Tôi vẫn còn ca ngồi. Ca của tôi không cần ai canh. Giỏi thì không cần."
+        ]
+      }
+    ],
+    // Chapter 3 of the story: Vietnamese (approved copy of Codex Creative, verbatim) and English
+    sb3_title: "Peak, xê ra",
+    sb3_sub: "Chương 3 của câu chuyện đằng sau Peak",
+    sb3_page_title: "Peak, xê ra: chương 3 của câu chuyện đằng sau Peak",
+    sb3_desc: "Chương 3 của câu chuyện đằng sau Peak: một cửa sổ nhỏ, một ô nhập tên và con mèo ngồi đúng chỗ cửa sổ muốn rộng ra.",
+    sb3_next: "Chương 3: Peak, xê ra",
+    sb3_back: "Chương 2: Paws ghé chơi",
+    sb3_blocks: [
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "Tôi mở một cửa sổ nhỏ để điền tên tài khoản. Peak đang ngồi ngay dưới ô nhập. Tôi vừa rê chuột tới thì nó đã nhảy sang mép cửa sổ bên cạnh.",
+          "Ô nhập hẹp quá. Tôi kéo rộng cửa sổ ra. Mép cửa sổ chạy tới đúng chỗ Peak vừa ngồi xuống.",
+          "— Peak, xê ra tí."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "Tôi nhìn cái cửa sổ. Lần trước tôi tránh nó. Lần này nó đi theo tôi. Cửa sổ thời nay không biết điều.",
+          {
+            "lines": [
+              "— Bạn bảo mình hay bảo nó?",
+              "— Bảo mày.",
+              "— Mình hỏi cho chắc. Nó mới là đứa lấn chỗ."
+            ]
+          },
+          "Tôi nhích sang một bước, cho có lệ. Anh ấy kéo thêm một đoạn nữa. Cái cửa sổ được đằng chân lân đằng đầu.",
+          "Tôi nhích lại gần. Cửa sổ to thế này, chắc định mời cả họ nội họ ngoại vào ngồi."
+        ]
+      },
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "Tôi gõ “vinhcodon”. Chín chữ cái, trong một cái cửa sổ đủ chỗ cho chín mươi.",
+          "Tôi lặng lẽ thu nó hẹp lại."
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "Cuối cùng cái cửa sổ cũng chịu xê. Tôi về chỗ cũ, vẫn còn ấm.",
+          "Tôi không nói gì. Cửa sổ mới tập xê. Mới tập thì đừng chê."
+        ]
+      }
+    ],
+    sb_chapters: "Các chương",
+    sb_title: "Tôi là Peak",
     sb_scene: "02:14. Màn hình vẫn sáng.",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
     sb_blocks: [
@@ -692,7 +889,102 @@ export const STRINGS = {
     nav_story: "ストーリー",
     sb_page_title: "Peak誕生の物語：休憩のそばに猫がいる理由",
     sb_desc: "Peakが生まれた理由。休憩のそばに座る猫であって、アシスタントではありません。作った Vinh Codon と、Peak自身が語ります。",
-    sb_title: "Peak誕生の物語",
+    sb2_title: "Pawsが遊びに来た",
+    sb2_sub: "Peak誕生の物語 第2章",
+    sb2_note: "これは、Peakの犬Pawsとの実験から生まれた一場面です。お知らせではなく、物語です。Pawsはアプリには入っていませんし、デスクトップにいるキャラクターは今もPeakだけです。",
+    sb2_page_title: "Pawsが遊びに来た：Peak誕生の物語 第2章",
+    sb2_desc: "Peak誕生の物語 第2章。Peakの犬Pawsがチャットに遊びに来る一場面。実験から生まれた物語で、アプリの機能ではありません。",
+    sb2_next: "第2章：Pawsが遊びに来た",
+    sb2_back: "第1章：わたしはPeak",
+    sb2_blocks: [
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "水をくみに立ち上がった。戻ってくると、Peakはさっきと同じ場所に座っていた。チャットにPawsを少し呼んでもいいか、聞いてみた。",
+          "Peakは動かなかった。それを「いいよ」と受け取った。"
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "彼は、わたしが座っているのを知っているくせに。まるで、わたしによそで会議でもあるみたいな聞き方をする。",
+          "Pawsが入ってきて、すぐに聞いた。",
+          {
+            "lines": [
+              "「ふたりで何の話をしてるの？」",
+              "「まだ何も」と彼は言った。",
+              "「じゃあ、ちょうどいいところに来たね」"
+            ],
+            "paws": [0, 2]
+          },
+          "「ふたり」だって。人間と一緒くたにされた。聞き流してあげた。今日は機嫌がいいから。",
+          "「ちょうどいい」かどうかは知らない。わたしは最初からここに座っているけど、犬が必要だった瞬間なんて一度もない。"
+        ]
+      },
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "Pawsに、何をしているのか聞かれた。あと一つバグが残っている、前回から直しているやつだ、と答えた。Pawsは、それを見張らせてほしいと頼んできた。",
+          "水を飲み干して、笑って、仕事に戻った。"
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "Pawsはバグをとても真面目に見張った。バグは前よりうまく隠れた。Pawsは、見張りが効いている証拠だと言った。",
+          "それからPawsはあいさつして、後ずさりしながら、画面のアイコンひとつひとつにお辞儀をした。しばらくかかった。飼い主は、またカタカタと打ち始めた。",
+          "わたしには、まだ座る仕事が残っていた。わたしの仕事に見張りはいらない。腕がいいからね。"
+        ]
+      }
+    ],
+    // Chapter 3 of the story in Japanese (an AI translation by Voice from the revised VI and EN, not reviewed by a native reader)
+    sb3_title: "Peak、ちょっとどいて",
+    sb3_sub: "Peak誕生の物語 第3章",
+    sb3_page_title: "Peak、ちょっとどいて：Peak誕生の物語 第3章",
+    sb3_desc: "Peak誕生の物語 第3章。小さなウィンドウと入力欄と、ウィンドウが広がりたい場所にちょうど座っている猫の一場面。",
+    sb3_next: "第3章：Peak、ちょっとどいて",
+    sb3_back: "第2章：Pawsが遊びに来た",
+    sb3_blocks: [
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "アカウント名を入れるために、小さなウィンドウを開いた。Peakは入力欄のすぐ下に座っていた。マウスを近づけたとたん、Peakは隣のウィンドウの端に飛び移った。",
+          "入力欄が狭すぎた。ウィンドウを横に広げた。その端が、Peakが座ったばかりの場所までのびてきた。",
+          "「Peak、ちょっとどいて」"
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "わたしはウィンドウを見た。前はわたしがよけた。今度はウィンドウのほうがついてきた。近ごろのウィンドウは礼儀を知らない。",
+          {
+            "lines": [
+              "「それ、わたしに言ってる？　それとも、こっち？」",
+              "「お前だよ」",
+              "「念のためね。場所を取ってるのはこっちだし」"
+            ]
+          },
+          "わたしは一歩だけずれた。形だけね。彼はウィンドウをさらに広げた。ひさしを貸して母屋を取られる、とはこのことだ。",
+          "わたしは近づいてみた。こんなに大きなウィンドウなら、親戚一同でも座らせるつもりなんだろう。"
+        ]
+      },
+      {
+        "who": "Vinh Codon",
+        "parts": [
+          "「vinhcodon」と打った。九文字。九十文字は入りそうなウィンドウに。",
+          "私は黙ってウィンドウを狭くした。"
+        ]
+      },
+      {
+        "who": "Peak",
+        "parts": [
+          "ようやくウィンドウがどいた。わたしは元の場所に戻った。まだあたたかい。",
+          "わたしは何も言わなかった。ウィンドウはどき方を練習中だ。初心者は責めないでおく。"
+        ]
+      }
+    ],
+    sb_chapters: "章一覧",
+    sb_title: "わたしはPeak",
     sb_scene: "午前2時14分。画面はまだついている。",
     // the story of Peak: the author's text, kept word for word (docs/handoff/website-story-behind.md); the Japanese is an AI translation, not reviewed by a native reader
     sb_blocks: [
