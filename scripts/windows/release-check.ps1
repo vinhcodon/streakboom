@@ -165,7 +165,7 @@ try {
       Result $case "no shortcut" $(if (-not $probed) { "VOID" } else { PassFail ($hot.Count -eq 0) }) ($hot -join " ")
       Result $case "shortcut unset" (PassFail ($keyBox -eq "")) $(if ($keyBox) { "duo-keys.json holds '$keyBox' on fresh data" } else { "no shortcut saved" })
     }
-    $watchDetail = "{0} samples, largest gap {1:N0} ms at {3:N0} ms after the start (start to first sample included){2}" -f $samples, $maxGap, $(if ($w.error) { "; the watch stopped: $($w.error)" } else { "" }), $w.maxGapAt
+    $watchDetail = "{0} samples, largest gap {1:N0} ms at {3:N0} ms after the start (start to first sample included; that gap: {4}){2}" -f $samples, $maxGap, $(if ($w.error) { "; the watch stopped: $($w.error)" } else { "" }), $w.maxGapAt, $w.why
     $connOutcome = if ($conns.Count) { "FAIL" } elseif ($maxGap -gt $maxGapMs -or $w.error -or -not $w.finished -or $samples -lt 2) { "VOID" } else { "pass" }
     Result $case "no remote connection" $connOutcome $(if ($conns.Count) { ((@($conns | Select-Object -Unique)) -join " ") + "; $watchDetail" } else { $watchDetail })
     if ($old) {

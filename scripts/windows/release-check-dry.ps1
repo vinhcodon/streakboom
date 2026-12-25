@@ -91,13 +91,36 @@ Check $ownOk "input goes only to the main process or a process in the program's 
 # the order of the invitation's checks, offline, with fakes (Codex on #29): every fixture ok on the library; with one check removed, its fixture turns bad
 $fx = Join-Path $here "release-invite-fixtures.ps1"; $lib = Join-Path $here "lib\release-invite.ps1"
 $out = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $fx -Lib $lib 2>&1 | ForEach-Object { "$_" })
-Check ($out.Count -eq 9 -and @($out | Where-Object { $_ -notmatch ' ok$' }).Count -eq 0) "the invitation's order fixtures pass: focus lost during the read-back (nothing read or recorded, no Enter), focus moved during the read (no Enter), the window in front lost during the read (no Enter), another window of the program in front of the chat (no Enter), the click target changed (no second click), a window that lets the pointer through until hovered (pointer moved, then both clicks), a point never the program's (no click), a key field's name not printed, and the control; got: $($out -join ' | ')"
-foreach ($m in @(@("readback-before", "readback-focus-lost"), @("readback-same", "readback-focus-moved"), @("click-again", "click-target-changed"), @("readback-after", "readback-front-lost"), @("expected-window", "expected-window"), @("click-first", "click-never-own"))) {
+Check ($out.Count -eq 10 -and @($out | Where-Object { $_ -notmatch ' ok$' }).Count -eq 0) "the invitation's order fixtures pass: focus lost during the read-back (nothing read or recorded, no Enter), focus moved during the read (no Enter), the window in front lost during the read (no Enter), another window of the program in front of the chat (no Enter), the click target changed (no second click), a window that lets the pointer through until hovered (pointer moved, then both clicks), a point never the program's (no click), the invitation bound to the bubble by its title though Peak's main window was in front first, a key field's name not printed, and the control; got: $($out -join ' | ')"
+foreach ($m in @(@("readback-before", "readback-focus-lost"), @("readback-same", "readback-focus-moved"), @("click-again", "click-target-changed"), @("readback-after", "readback-front-lost"), @("expected-window", "expected-window"), @("click-first", "click-never-own"), @("input-by-title", "input-is-the-bubble"))) {
   $copy = Join-Path $Scratch "mutant-$($m[0]).ps1"
   @(Get-Content -LiteralPath $lib | Where-Object { $_ -notmatch [regex]::Escape("[check:$($m[0])]") }) | Set-Content -LiteralPath $copy -Encoding ascii
   $mo = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $fx -Lib $copy 2>&1 | ForEach-Object { "$_" })
   Check (@($mo | Where-Object { $_ -match "^fixture $($m[1]) bad" }).Count -eq 1) "mutation: without the check [$($m[0])] the fixture $($m[1]) fails"
 }
+
+# the watch and this script's garbage collection (C1 c1-c3-live-82): a forced full collection of a large heap in the script's process leaves the watch, in
+# its own process, without a long gap; the old arrangement (the same watch on a thread of this process) shows the gap (the mutation)
+$gcProbe = Join-Path $Scratch "gc-probe.ps1"
+Set-Content -LiteralPath $gcProbe -Encoding ascii -Value @'
+param([string]$Lib, [switch]$InProcess)
+. $Lib
+Add-Type -TypeDefinition 'public static class GcHeap { public static object[] Keep; public static void Fill(int n) { Keep = new object[n]; for (int i = 0; i < n; i++) Keep[i] = new int[4]; } }'
+[GcHeap]::Fill(15000000)
+if ($InProcess) { $w = New-Object ReleaseProbe.Watch("", 50, 0); $w.Begin(); [void]$w.Warm.WaitOne(10000); $w.Target($PID, [DateTime]::UtcNow.Ticks) }
+else { $w = Start-ConnWatch; Set-ConnWatchTarget $w $PID ([DateTime]::UtcNow) }
+Start-Sleep -Milliseconds 300
+$t = [Diagnostics.Stopwatch]::StartNew(); [GC]::Collect(2, [GCCollectionMode]::Forced, $true); $gc = $t.ElapsedMilliseconds
+Start-Sleep -Milliseconds 300
+if ($InProcess) { [void]$w.Halt(5000); $gap = $w.MaxGap } else { $gap = (Stop-ConnWatch $w).maxGap }
+"{0} {1}" -f $gc, [int]$gap
+'@
+$probeLib = Join-Path $here "lib\release-probe.ps1"
+$iso = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $gcProbe -Lib $probeLib 2>&1 | Select-Object -Last 1) -split " "
+$inp = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $gcProbe -Lib $probeLib -InProcess 2>&1 | Select-Object -Last 1) -split " "
+$meaningful = $iso.Count -eq 2 -and $inp.Count -eq 2 -and [int]$inp[0] -ge 150
+Check ($meaningful -and [int]$iso[1] -lt [int]$iso[0] / 2) "the watch in its own process is not held by the script's garbage collection: a $($iso[0]) ms full collection, largest gap $($iso[1]) ms"
+Check ($meaningful -and [int]$inp[1] -ge [int]$inp[0] * 0.8) "mutation: the same watch on a thread of the script's process is held by it: a $($inp[0]) ms collection, largest gap $($inp[1]) ms"
 
 # the upgrade compare (C1 c1-c3-live-79): its tests pass, and with each exactness check weakened in a copy, a test fails (a real loss would pass)
 $cmpDir = Join-Path $Scratch "compare-mut"; $upDir = Join-Path $cmpDir "scripts\upgrade"; $fxDir = Join-Path $cmpDir "app\src\lib\fixtures"

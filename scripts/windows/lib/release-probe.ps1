@@ -36,8 +36,7 @@ function Get-HotkeysHeld { @($script:DuoHotkeys | Where-Object { -not (Test-Hotk
 # the main process (ureq, in brain.rs); WebView2 runs in its own processes, which are not passed here. The table is read with GetExtendedTcpTable (IPv4 and
 # IPv6, with the owning process), about a millisecond a read, so the watch samples every 50 ms. A connection that opens and closes between two samples is still
 # missed: the watch is a second line, and the guarantee is the provider guard. -DryFile: lines "pid,remote,port,state" replace the table.
-if (-not ("ReleaseProbe.Watch" -as [type])) { # one compiled block: the watch below uses Tcp
-  Add-Type -TypeDefinition @'
+$script:ProbeCs = @'
 using System; using System.Collections.Generic; using System.Diagnostics; using System.IO; using System.Net; using System.Runtime.InteropServices; using System.Threading;
 namespace ReleaseProbe {
   public static class Tcp {
@@ -76,7 +75,10 @@ namespace ReleaseProbe {
     [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint p);
     public volatile bool Stop; public volatile int Pid; public long StartTicks; // UTC ticks of the start, set with the target
     public int Samples; public double MaxGap; public double MaxGapAt; public long LastTicks; public string Error = ""; public bool Finished;
+    // what made the largest gap: the sleep before it (measured), the table read that ended it, and the garbage collections of this process across it
+    public double GapSleepMs, GapReadMs; public string GapGc = "0/0/0";
     public readonly List<string> Conns = new List<string>();
+    public readonly ManualResetEvent Warm = new ManualResetEvent(false);
     readonly string dryFile; readonly int every, stall; Thread t;
     public Watch(string dryFile, int every, int stall) { this.dryFile = dryFile; this.every = every; this.stall = stall; }
     static bool Loopback(string a) { return a.StartsWith("127.") || a == "::1" || a == "0.0.0.0" || a == "::" || a.StartsWith("::ffff:127."); }
@@ -87,31 +89,79 @@ namespace ReleaseProbe {
     void Run() {
       timeBeginPeriod(1);
       try {
-        Tcp.Rows(); // warm up
+        Tcp.Rows(); Tcp.Rows(); // warm up: the table API's DLL, this loop's code and the first allocations, before any target
+        Warm.Set();
         while (Pid == 0 && !Stop) Thread.Sleep(1);
-        int pid = Pid; bool stalled = false; var since = Stopwatch.StartNew();
+        int pid = Pid; bool stalled = false; var since = Stopwatch.StartNew(); var clock = Stopwatch.StartNew();
+        double sleptMs = 0; int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
         while (!Stop) {
+          long r0 = clock.ElapsedTicks;
           List<string[]> rows;
           if (!string.IsNullOrEmpty(dryFile)) { rows = new List<string[]>(); if (File.Exists(dryFile)) foreach (var l in File.ReadAllLines(dryFile)) if (l.Length > 0) rows.Add(l.Split(',')); }
           else rows = Tcp.Rows();
+          double readMs = (clock.ElapsedTicks - r0) * 1000.0 / Stopwatch.Frequency;
           foreach (var r in rows) {
             int rp; if (!int.TryParse(r[0], out rp) || rp != pid) continue;
             if (r[3] == "Listen" || r[3] == "Closed" || r[3] == "" || Loopback(r[1])) continue;
             lock (Conns) Conns.Add(r[1] + ":" + r[2] + " " + r[3]);
           }
           long now = DateTime.UtcNow.Ticks;
-          lock (this) { double g = (now - LastTicks) / 10000.0; if (g > MaxGap) { MaxGap = g; MaxGapAt = (LastTicks - StartTicks) / 10000.0; } LastTicks = now; Samples++; }
+          int n0 = GC.CollectionCount(0), n1 = GC.CollectionCount(1), n2 = GC.CollectionCount(2);
+          lock (this) {
+            double g = (now - LastTicks) / 10000.0;
+            if (g > MaxGap) { MaxGap = g; MaxGapAt = (LastTicks - StartTicks) / 10000.0; GapSleepMs = sleptMs; GapReadMs = readMs; GapGc = (n0 - g0) + "/" + (n1 - g1) + "/" + (n2 - g2); }
+            LastTicks = now; Samples++;
+          }
+          g0 = n0; g1 = n1; g2 = n2;
+          long s0 = clock.ElapsedTicks;
           if (stall > 0 && !stalled && since.ElapsedMilliseconds >= 800) { Thread.Sleep(stall); stalled = true; }
           Thread.Sleep(every);
+          sleptMs = (clock.ElapsedTicks - s0) * 1000.0 / Stopwatch.Frequency;
         }
         Finished = true;
-      } catch (Exception e) { Error = e.Message; }
+      } catch (Exception e) { Error = e.Message; Warm.Set(); }
       finally { timeEndPeriod(1); }
     }
   }
 }
 '@
+$script:WatchMainCs = @'
+
+namespace ReleaseProbe {
+  // The watch as a process of its own (connwatch.exe, compiled by Start-ConnWatch): stdin "target <pid> <utc ticks>", then "stop"; stdout "ready" once
+  // warm, then the result lines and "end". Started before the program, at above-normal priority.
+  public static class WatchMain {
+    static string F(double v) { return v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture); }
+    public static int Main(string[] a) {
+      try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
+      var w = new Watch(a[0] == "-" ? "" : a[0], int.Parse(a[1]), int.Parse(a[2]));
+      w.Begin(); w.Warm.WaitOne(10000);
+      Console.WriteLine("ready"); Console.Out.Flush();
+      string line;
+      while ((line = Console.ReadLine()) != null) {
+        var p = line.Split(' ');
+        if (p[0] == "target") w.Target(int.Parse(p[1]), long.Parse(p[2]));
+        else if (p[0] == "stop") break;
+      }
+      long stopAt = DateTime.UtcNow.Ticks;
+      bool joined = w.Halt(5000);
+      double end; double gap, at; string why;
+      lock (w) {
+        end = (stopAt - w.LastTicks) / 10000.0; gap = w.MaxGap; at = w.MaxGapAt;
+        why = "sleep " + F(w.GapSleepMs) + " ms, table read " + F(w.GapReadMs) + " ms, collections " + w.GapGc;
+        if (end > gap) { gap = end; at = (w.LastTicks - w.StartTicks) / 10000.0; why = "from the last sample to the stop"; }
+      }
+      Console.WriteLine("result " + w.Samples + " " + F(gap) + " " + F(at) + " " + (joined && w.Finished ? "1" : "0"));
+      Console.WriteLine("why " + why);
+      if (w.Error.Length > 0) Console.WriteLine("error " + w.Error.Replace("\r", " ").Replace("\n", " "));
+      foreach (var c in w.ConnList()) Console.WriteLine("conn " + c);
+      Console.WriteLine("end"); Console.Out.Flush();
+      return 0;
+    }
+  }
 }
+'@
+if (-not ("ReleaseProbe.Watch" -as [type])) { Add-Type -TypeDefinition $script:ProbeCs } # one compiled block: the watch uses Tcp
 function Test-Loopback([string]$Address) { $Address -match '^(127\.|::1$|0\.0\.0\.0$|::$|::ffff:127\.)' }
 function Get-RemoteConnections([int[]]$Pids, [string]$DryFile = "") {
   $rows = New-Object System.Collections.ArrayList # filled row by row: PowerShell would flatten a single row into its fields
@@ -120,24 +170,55 @@ function Get-RemoteConnections([int[]]$Pids, [string]$DryFile = "") {
   @($rows | Where-Object { $Pids -contains [int]$_[0] -and $_[3] -notin @("Listen", "Closed", "") -and -not (Test-Loopback $_[1]) } | ForEach-Object { "{0}:{1} {2}" -f $_[1], $_[2], $_[3] })
 }
 
-# The watch runs on its own thread, so the invitation step can type while it samples. It records every sample's time; Stop-ConnWatch returns the
-# connections seen, the number of samples, the largest gap and where it fell (ms after the start), the gap from the start to the first sample and from the
-# last sample to the stop included. -StallMs (dry only) makes it miss a stretch once, to show that a missed stretch is VOID.
-# Start it before the program (no target): the thread warms up and waits; Set-ConnWatchTarget gives it the process and the start time.
-# Steadier since the live run of 2026-12-25 (a 628 ms gap in the first case; C1 c1-c3-live-79): the loop is compiled C# on a dedicated thread above normal
-# priority with a 1 ms timer resolution, not a PowerShell runspace, so neither the pipeline nor its garbage collection nor the main thread's work (the
-# identity poll walks folders every 500 ms) can hold it; and the caller passes the time taken just before the process is created, so no Get-Process call
-# stands between the start and the target. The 500 ms limit is unchanged.
-function Start-ConnWatch([string]$DryFile = "", [int]$EveryMs = 50, [int]$StallMs = 0) {
-  $w = New-Object ReleaseProbe.Watch($DryFile, $EveryMs, $StallMs); $w.Begin(); $w
+# The watch runs in a process of its own, so the invitation step can type while it samples. It records every sample's time; Stop-ConnWatch returns
+# the connections seen, the number of samples, the largest gap, where it fell (ms after the start) and what made it (the measured sleep before it, the
+# table read that ended it, and the watch's own garbage collections across it), the gap from the start to the first sample and from the last sample to
+# the stop included. -StallMs (dry only) makes it miss a stretch once, to show that a missed stretch is VOID.
+# Start it before the program: it warms up (the table API, its loop, its first allocations), says "ready", and waits; Set-ConnWatchTarget gives it the
+# process and the start time, taken just before the process is created, so every gap from that moment counts. The 500 ms limit is unchanged.
+# Why a process of its own (C1 c1-c3-live-82): the first case of both live runs had one long gap (628 ms, then 528 ms at 136 ms after the start), the
+# other cases at most 96 ms. A thread inside this PowerShell process stops whenever the process collects garbage: shown here, a 274 ms forced
+# collection made a 281 ms gap. The first case follows the preflight's work (the build's hash, the real folders' listing), so its first collection is
+# likely the largest; that is an inference, not seen. In its own small process the watch shares no heap with this script. Whatever still holds it
+# (the machine itself, the disk, a scan) is now named in the row, and still makes the case VOID.
+function Get-ConnWatchExe([string]$Dir = [IO.Path]::GetTempPath()) {
+  $src = $script:ProbeCs + "`n" + $script:WatchMainCs
+  $h = [BitConverter]::ToString((New-Object Security.Cryptography.SHA256Managed).ComputeHash([Text.Encoding]::UTF8.GetBytes($src))).Replace("-", "").Substring(0, 12)
+  $exe = Join-Path $Dir "streakboom-connwatch-$h.exe"
+  if (-not (Test-Path -LiteralPath $exe)) { Add-Type -TypeDefinition $src -OutputAssembly $exe -OutputType ConsoleApplication }
+  $exe
 }
-function Set-ConnWatchTarget($W, [int]$ProcessId, [DateTime]$StartUtc) { $W.Target($ProcessId, $StartUtc.ToUniversalTime().Ticks) }
+function Start-ConnWatch([string]$DryFile = "", [int]$EveryMs = 50, [int]$StallMs = 0) {
+  $psi = New-Object Diagnostics.ProcessStartInfo (Get-ConnWatchExe)
+  $psi.Arguments = '"{0}" {1} {2}' -f $(if ($DryFile) { $DryFile } else { "-" }), $EveryMs, $StallMs
+  $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.CreateNoWindow = $true
+  $p = [Diagnostics.Process]::Start($psi)
+  $r = $p.StandardOutput.ReadLineAsync()
+  if (-not $r.Wait(20000) -or $r.Result -ne "ready") { try { $p.Kill() } catch {}; throw "the connection watch did not start" }
+  [pscustomobject]@{ p = $p }
+}
+function Set-ConnWatchTarget($W, [int]$ProcessId, [DateTime]$StartUtc) { $W.p.StandardInput.WriteLine("target $ProcessId $($StartUtc.ToUniversalTime().Ticks)"); $W.p.StandardInput.Flush() }
 function Stop-ConnWatch($W) {
-  $joined = [bool]$W.Halt(5000)
-  $end = ([DateTime]::UtcNow.Ticks - $W.LastTicks) / 10000.0
-  $gap = $W.MaxGap; $at = $W.MaxGapAt
-  if ($end -gt $gap) { $gap = $end; $at = ($W.LastTicks - $W.StartTicks) / 10000.0 }
-  [pscustomobject]@{ conns = @($W.ConnList() | Select-Object -Unique); samples = $W.Samples; maxGap = $gap; maxGapAt = $at; error = $W.Error; finished = ($joined -and $W.Finished) }
+  $o = [pscustomobject]@{ conns = @(); samples = 0; maxGap = [double]::MaxValue; maxGapAt = 0.0; why = ""; error = ""; finished = $false }
+  $conns = New-Object System.Collections.ArrayList
+  try {
+    $W.p.StandardInput.WriteLine("stop"); $W.p.StandardInput.Flush()
+    $end = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $end) {
+      $t = $W.p.StandardOutput.ReadLineAsync()
+      if (-not $t.Wait([Math]::Max(1, ($end - [DateTime]::UtcNow).TotalMilliseconds)) -or $null -eq $t.Result) { $o.error = "the watch process did not answer"; break }
+      $l = $t.Result
+      if ($l -eq "end") { break }
+      $k, $v = $l -split " ", 2
+      switch ($k) {
+        "result" { $f = $v -split " "; $o.samples = [int]$f[0]; $o.maxGap = [double]::Parse($f[1], [Globalization.CultureInfo]::InvariantCulture); $o.maxGapAt = [double]::Parse($f[2], [Globalization.CultureInfo]::InvariantCulture); $o.finished = $f[3] -eq "1" }
+        "why" { $o.why = $v } "error" { $o.error = $v } "conn" { [void]$conns.Add($v) }
+      }
+    }
+  } catch { $o.error = "the watch process failed: $($_.Exception.Message)" }
+  finally { if (-not $W.p.WaitForExit(2000)) { try { $W.p.Kill() } catch {} } }
+  $o.conns = @($conns | Select-Object -Unique)
+  $o
 }
 
 # The app's real data folders (C1 c1-c3-live-68, point 4): names, sizes and write times only, never opened. A run fails if any of them changes.

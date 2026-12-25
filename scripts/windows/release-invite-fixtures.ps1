@@ -75,8 +75,28 @@ $st = New-Fake @{ focusAfter = "own"; fgAfter = 100; flipOn = ""; pidAt = @(999)
 $r = Invoke-OwnDoubleClick $OWN 10 10
 Out-Fixture "click-never-own" @($(if (-not $r) { "no refusal" }), $(if (@($st.log | Where-Object { $_ -eq "click" }).Count) { "clicked" }) | Where-Object { $_ })
 
+# right after the double click Peak's main window (101, "Streakboom") is in front with its page focused, a Document that passes as a text field; the
+# bubble (102, "Streakboom bubble") comes in front a few polls later. The invitation must be bound to the bubble by its title, and typed there.
+$st = @{ log = (New-Object System.Collections.Generic.List[string]); polls = 0 }
+$script:InviteIO = @{
+  ForegroundWindow = { $st.polls++; if ($st.polls -gt 6) { 102 } else { 101 } }.GetNewClosure()
+  WindowPid        = { param($h) if ($h -in @(101, 102)) { 500 } else { 999 } }
+  OwnWindows       = { param($p) @([pscustomobject]@{ h = 101; title = "Streakboom" }, [pscustomobject]@{ h = 102; title = "Streakboom bubble" }) }
+  Focused          = { "own" }
+  ElementInfo      = { param($e) [pscustomobject]@{ pid = 500; text = $true; password = $false; keyLike = $false } }
+  SameElement      = { param($a, $b) $a -eq $b }
+  Read             = { param($e) "call Paws" }
+  Key              = { param($c) $st.log.Add("key") }.GetNewClosure()
+  Enter            = { $st.log.Add("enter") }.GetNewClosure()
+  Sleep            = { param($ms) }
+}
+$w = Get-OwnInputWindow $OWN ([IntPtr]::Zero) "Streakboom bubble" 40
+$r = if ($w) { Send-OwnText $OWN ([IntPtr]::Zero) "call Paws" 0 -Window $w.h } else { "no window" }
+Out-Fixture "input-is-the-bubble" @($(if (-not $w -or $w.h -ne 102) { "bound to window $($w.h), not the bubble" }), $(if ($r) { "stopped: $r" }), $(if (@($st.log | Where-Object { $_ -eq "enter" }).Count -ne 1) { "Enter not sent once" }) | Where-Object { $_ })
+
 # the guard's refusals say nothing read from the element (a key field's name is not printed)
 $script:InviteIO.ElementInfo = { param($e) [pscustomobject]@{ pid = 500; text = $true; password = $false; keyLike = $true } }
 $script:InviteIO.Focused = { "own" }; $script:InviteIO.ForegroundWindow = { 100 }
+$script:InviteIO.OwnWindows = { param($p) @([pscustomobject]@{ h = 100; title = "Streakboom chat" }) }; $script:InviteIO.WindowPid = { param($h) if ($h -eq 100) { 500 } else { 999 } }
 $r = Test-InputSafe $OWN ([IntPtr]::Zero)
 Out-Fixture "keyfield-no-name" @($(if ($r -notmatch "password or key field") { "not refused as a key field: $r" }), $(if ($r -match "'") { "a quoted name in the refusal" }) | Where-Object { $_ })

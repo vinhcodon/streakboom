@@ -174,6 +174,20 @@ function Get-OwnWindowText([int]$ProcessId, $Win) {
     @($e.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join "`n"
   } catch { "" }
 }
+# The program's input window, by its title (its identity), once it is in front with a safe focused field: "Streakboom bubble" for Peak's input,
+# "Streakboom chat" for the group chat. Returns the window or $null. Not "whatever is in front at the first safe moment": the live run of 2026-12-25
+# (C1 c1-c3-live-82) took Peak's main window that way, since right after the double click the main window is in front and its page counts as a text
+# field (a Document), and then stopped when the bubble came in front. The guard is the full one, with this window as the expected one.
+function Get-OwnInputWindow([int]$ProcessId, [IntPtr]$Job, [string]$Title, [int]$Polls = 60) {
+  $io = $script:InviteIO
+  for ($k = 0; $k -lt $Polls; $k++) {
+    $w = [pscustomobject]@{ h = (& $io.ForegroundWindow); title = "" } # what is in front; replaced just below by the window of that title
+    $w = @(& $io.OwnWindows $ProcessId | Where-Object { $_.title -eq $Title }) | Select-Object -First 1 # [check:input-by-title]
+    if ($w -and -not (Test-InputSafe $ProcessId $Job $w.h)) { return $w }
+    & $io.Sleep 100
+  }
+  $null
+}
 # The opening double click on Peak: two single clicks, and the owner of the point is checked just before each.
 # Peak's window lets the pointer through (it is click-through, WS_EX_TRANSPARENT) until the program's hit test sees the pointer over the cat
 # (lib.rs spawn_hit_test, every 30 to 150 ms), and the point test skips a click-through window: the live run of 2026-12-25 found the point "belonging to
@@ -203,16 +217,19 @@ function Invoke-Invitation([int]$ProcessId, [IntPtr]$Job, [string]$Out, [string]
   if (-not (Test-PointOnScreen $cx $cy $screen)) { Row "invitation typed" "VOID" "Peak's window is not on the primary screen (point $cx,$cy; screen $($screen.Width)x$($screen.Height)): nothing clicked"; return $rows }
   $why = Invoke-OwnDoubleClick $ProcessId $cx $cy
   if ($why) { Row "invitation typed" "VOID" $why; return $rows }
-  $ready = Wait-Until { if (-not (Test-InputSafe $ProcessId $Job)) { $true } } 6
-  if (-not $ready) { Row "invitation typed" "VOID" ("Peak's input did not take the keyboard: " + (Test-InputSafe $ProcessId $Job)); return $rows }
-  $inputWin = & $script:InviteIO.ForegroundWindow # the program's window that took the keyboard after the double click (validated just above)
-  $why = Send-OwnText $ProcessId $Job $Invite -Window $inputWin # typed only while that very window is in front
+  $bubble = Get-OwnInputWindow $ProcessId $Job "Streakboom bubble" 60 # Peak's input, by its title, in front with a safe field (up to 6 s)
+  if (-not $bubble) {
+    $has = [bool](@(Get-OwnWindows $ProcessId | Where-Object { $_.title -eq "Streakboom bubble" }).Count)
+    Row "invitation typed" "VOID" ("Peak's input (the window titled Streakboom bubble; shown: $has) did not take the keyboard: " + (Test-InputSafe $ProcessId $Job)); return $rows
+  }
+  $why = Send-OwnText $ProcessId $Job $Invite -Window $bubble.h # typed only while the bubble itself is in front
   if ($why) { Row "invitation typed" "VOID" $why; return $rows }
   Row "invitation typed" "pass" "'$Invite' in Peak's own input, read back before Enter"
   $box = Wait-Until { @(Get-OwnWindows $ProcessId | Where-Object { $_.title -eq "Streakboom chat" }) | Select-Object -First 1 } 15
   if (-not $box) { Row "group chat opened" "FAIL" "no chat window within 15 s of the invitation, with no variable set"; return $rows }
   Row "group chat opened" "pass" ("the chat window opened; Paws's window: " + [bool](@(Get-OwnWindows $ProcessId | Where-Object { $_.title -eq "Streakboom Paws" }).Count))
-  $ready = Wait-Until { if (-not (Test-InputSafe $ProcessId $Job) -and (& $script:InviteIO.ForegroundWindow) -eq $box.h) { $true } } 10
+  $ready = Get-OwnInputWindow $ProcessId $Job "Streakboom chat" 100
+  if ($ready -and $ready.h -ne $box.h) { $ready = $null } # the same window that opened
   if (-not $ready) { Row "message sent" "VOID" ("the chat's field did not take the keyboard: " + (Test-InputSafe $ProcessId $Job)); return $rows }
   $why = Send-OwnText $ProcessId $Job $Message -Window $box.h # the chat's own window, checked on every key and around the read-back
   if ($why) { Row "message sent" "VOID" $why; return $rows }
