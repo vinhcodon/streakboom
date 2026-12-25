@@ -1,5 +1,5 @@
 // The talk among the person, Peak and Paws (ADR-0141). Pure logic, no window and no model: the model, the clock and the gates come in as
-// dependencies, so the whole thing is tested with a scripted model and a fake clock (as scene.ts is).
+// dependencies, so the whole thing is tested with a scripted model and a fake clock.
 //
 // The cut: the model decides words; this file (the code) decides who may speak, in what order, how many lines, and what is dropped.
 // One room log holds every turn; a pet is shown only the turns it heard (it spoke them, or they were said to it, or to both).

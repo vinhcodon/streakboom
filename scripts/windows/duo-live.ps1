@@ -6,7 +6,7 @@ param([string]$Out = "$env:TEMP\duo-live", [string]$Exe = "D:\Claude\projects\st
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class Dpi { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }'
-[void][Dpi]::SetProcessDPIAware() # full-resolution pictures, as in duo-test.ps1
+[void][Dpi]::SetProcessDPIAware() # full-resolution pictures
 New-Item -ItemType Directory -Force $Out | Out-Null
 $data = "$env:APPDATA\com.streakboom.duospike"
 function Cmd($c) { Set-Content -Path "$data\duo-cmd.txt" -Value $c -Encoding ascii; Start-Sleep -Milliseconds 900 }

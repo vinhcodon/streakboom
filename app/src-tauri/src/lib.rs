@@ -2277,13 +2277,9 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            duo::duo_stage,
-            duo::duo_pos,
             duo::duo_paws_drag,
             duo::duo_paws_pos,
             duo::duo_paws_floor,
-            duo::duo_ball,
-            duo::duo_peak_pose,
             duo::duo_scene_cancel,
             duo::duo_log,
             duo::duo_enabled,

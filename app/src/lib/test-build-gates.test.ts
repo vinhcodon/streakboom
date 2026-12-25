@@ -91,7 +91,7 @@ const NO_WORDS = new Set([
 
 test("a duo_log line of the pet page is a plain literal, a template that holds no words, or a line one of the libraries made", () => {
   let templates = 0;
-  for (const src of [page, read("../routes/paws/+page.svelte")]) {
+  for (const src of [page]) {
     for (const m of src.matchAll(/invoke\("duo_log", /g)) {
       const rest = src.slice(m.index + m[0].length);
       if (rest.startsWith("{ line })")) continue; // a library's line, checked below; wordsLog's own call
@@ -100,7 +100,6 @@ test("a duo_log line of the pet page is a plain literal, a template that holds n
       const template = templateAt(src, m.index + m[0].length + "{ line: ".length);
       assert.ok(src.slice(m.index + m[0].length + "{ line: ".length + template.length).startsWith(" })"), `the template is the whole line: ${template}`);
       templates++;
-      if (src !== page) continue; // the old walking Paws page: its lines name a scene and floor heights
       for (const hole of holes(template)) assert.ok(NO_WORDS.has(hole), `\${${hole}} in ${template}`);
     }
   }

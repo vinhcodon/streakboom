@@ -21,8 +21,6 @@ const PET: f64 = 140.0;
 /// The drawn pet inside its window, as in lib.rs (PET_LEFT, PET_TOP, PET_SIZE): the window is 140 and the pet 120 at offset 10.
 const INSET: f64 = 10.0;
 const BODY: f64 = 120.0;
-/// Logical size of the shared object window.
-const BALL: f64 = 48.0;
 const SLIDE: Duration = Duration::from_millis(900);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -265,8 +263,8 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
             match line {
                 "call" => call_other(&app),
-                "scene" => scene_start(&app, ""),
-                l if l.starts_with("scene:") => scene_start(&app, &l[6..]),
+                // the wordless scenes are gone (T6); the word is still read, so that `duo-fadeend.ps1` (plan "old") can send it and see that nothing happens
+                l if l == "scene" || l.starts_with("scene:") => log(&app, "scene: removed (T6), nothing done"),
                 "tray" => tray(&app),
                 l if l.starts_with("openbox:") => duo_open_box(app.clone(), l[8..].to_string()), // a double click on a pet, without the mouse
                 "opensettings" => crate::open_settings_window(&app, None),
@@ -329,6 +327,7 @@ fn spawn_dev_commands(app: AppHandle, dir: PathBuf) {
 
 fn dump(app: &AppHandle, dir: &PathBuf) {
     let mut o = String::new();
+    // "paws none" and "ball none" are always true since T6 (no code makes these windows); the lines stay because `duo-fadeend.ps1` reads them
     for l in ["main", "paws", "ball", "bubble", "chatbox"] {
         match app.get_webview_window(l) {
             Some(w) => {
@@ -866,83 +865,15 @@ fn portrait_dismiss(app: &AppHandle) -> bool {
     true
 }
 
-// ------------------------------------------------------------------ scenes (step 3)
-// The scene engine is `app/src/lib/scene.ts`; it runs in the page of Paws (a scene needs both pets out, and that page exists exactly then).
-// Rust only moves windows, shows the shared ball, and tells Peak's page to hold its own wandering and show a pose.
+// ------------------------------------------------------------------ Peak's held pose
+// Rust makes Peak's page hold a pose while it walks through its door (`peak_walk`) or while a test asks for one (`peakpose:`), with `duo-scene-pose`.
 
-static BALL_LOCK: Mutex<()> = Mutex::new(());
-
-#[derive(Serialize)]
-pub struct Stage { pub peak: (i32, i32), pub paws: (i32, i32), pub size: i32, pub inset: i32, pub body: i32, pub scale: f64 }
-
-/// Where the two pet windows are (physical px, top-left) and how big a pet window is; None unless both are out.
-#[tauri::command]
-pub fn duo_stage(app: AppHandle) -> Option<Stage> {
-    let main = app.get_webview_window("main")?;
-    let paws = app.get_webview_window(PAWS_LABEL)?;
-    if !main.is_visible().unwrap_or(false) { return None; }
-    let (a, b) = (main.outer_position().ok()?, paws.outer_position().ok()?);
-    let scale = scale(&app);
-    Some(Stage { peak: (a.x, a.y), paws: (b.x, b.y), size: (PET * scale).round() as i32, inset: (INSET * scale).round() as i32, body: (BODY * scale).round() as i32, scale })
-}
-
-/// Move one of the windows of a scene: "main" (Peak), "paws" or "ball".
-#[tauri::command]
-pub fn duo_pos(app: AppHandle, label: String, x: i32, y: i32) {
-    let l = if label == "peak" { "main" } else { label.as_str() };
-    if !matches!(l, "main" | "paws" | "ball") { return; }
-    if let Some(w) = app.get_webview_window(l) { let _ = w.set_position(PhysicalPosition::new(x, y)); }
-}
-
-/// Show the shared object (a window of its own, click-through) or take it away. `kind` is "ball" or "cushion".
-#[tauri::command]
-pub async fn duo_ball(app: AppHandle, show: bool, kind: String, x: i32, y: i32) -> Result<(), String> {
-    // one call at a time: the page asks every frame, and two calls that both find no window would build two (seen as several balls)
-    let _one = BALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if !show {
-        if let Some(w) = app.get_webview_window("ball") { let _ = w.destroy(); }
-        return Ok(());
-    }
-    let kind = if kind == "cushion" { "cushion" } else { "ball" };
-    if let Some(w) = app.get_webview_window("ball") {
-        let _ = w.set_position(PhysicalPosition::new(x, y));
-        let _ = app.emit_to("ball", "ball-kind", kind);
-        return Ok(());
-    }
-    let url = format!("ball?kind={kind}");
-    let w = WebviewWindowBuilder::new(&app, "ball", WebviewUrl::App(url.into()))
-        .title("Streakboom ball").inner_size(BALL, BALL)
-        .decorations(false).transparent(true).always_on_top(true).skip_taskbar(true).resizable(false).shadow(false).focused(false)
-        .additional_browser_args(BROWSER_ARGS).build().map_err(|e| e.to_string())?;
-    let _ = w.set_position(PhysicalPosition::new(x, y));
-    let _ = w.set_ignore_cursor_events(true);
-    Ok(())
-}
-
-/// Peak's page holds its own wandering while a scene runs and shows the pose given; `hold: false` gives the control back.
-#[tauri::command]
-pub fn duo_peak_pose(app: AppHandle, pose: String, dir: i32, hold: bool) {
-    let _ = app.emit_to("main", "duo-scene-pose", serde_json::json!({ "pose": pose, "dir": dir, "hold": hold }));
-}
-
-/// Start a scene (a prototype menu item for now; the automatic start needs the attention mode of Peak's page). Needs both pets out.
-pub fn scene_start(app: &AppHandle, id: &str) {
-    if visit_mode() { return; } // no full-body scenes with the portrait or the chat member (non-goals of #15 and #17)
-    if let Some(d) = app.try_state::<Duo>() {
-        let s = d.state.lock().unwrap();
-        if s.out().len() != 2 || d.busy.load(Ordering::SeqCst) { return; }
-    } else { return; }
-    let _ = app.emit_to(PAWS_LABEL, "scene-start", id.to_string());
-}
-
-/// A touch, or a pet going in: the scene ends at once, the object goes, Peak gets its own behaviour back.
+/// A touch, or a pet going in or out: a held pose ends and Peak gets its own behaviour back.
 pub fn scene_cleanup(app: &AppHandle) {
-    let _ = app.emit_to(PAWS_LABEL, "scene-cancel", ());
-    { let _one = BALL_LOCK.lock().unwrap_or_else(|e| e.into_inner()); if let Some(w) = app.get_webview_window("ball") { let _ = w.destroy(); } }
     let _ = app.emit_to("main", "duo-scene-pose", serde_json::json!({ "pose": "idle", "dir": 1, "hold": false }));
 }
 
-/// A line for `duo-log.txt` in the data folder (why a scene did not start, when it ended): the prototype's own trace, read by the test script.
+/// A line for `duo-log.txt` in the data folder (what was decided and why): the prototype's own trace, read by the test script.
 #[tauri::command]
 pub fn duo_log(app: AppHandle, line: String) { log(&app, &line); }
 
