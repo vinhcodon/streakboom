@@ -105,6 +105,20 @@ $bad2 = Join-Path $f.dir "noenv.json"; (Get-Content $bad -Raw) -replace '"env":\
 $r = Invoke-Run $f $lease @("$bad2=1")
 Check ($r.code -eq 2 -and (Hashes $f.data) -eq $h0 -and -not (Test-Path $f.lock) -and [bool](Select-String -Path (Join-Path $f.root "runner.txt") -Pattern "did not take 'press:tray'" -SimpleMatch)) "void: a program that does not read its command file (no STREAKBOOM_DUO) stops the run, restored and released"
 
+# 2b2. a streakboom program the run did not start, with the very path of the build under test: it is left running and named, the data is not touched, the
+# backup and the lock stay (own-process.ps1; before, a live run ended every process with the path of one of its builds)
+$f = Fresh "foreign"; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
+$fexe = Join-Path $f.dir "perffake-foreign.exe"; Copy-Item (Join-Path $PSHOME "powershell.exe") $fexe
+$fp = Start-Process $fexe -ArgumentList @("-NoProfile", "-Command", "Start-Sleep 300") -WindowStyle Hidden -PassThru; $null = $fp.Handle
+try {
+  $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $fexe -Root $f.root -Plan "$bad=1" -Data $f.data -LockFile $f.lock -Dry -TimeScale $TimeScale -ProcessFilter "perffake-foreign*" 2>&1 }
+  $fr = if (Test-Path (Join-Path $f.root "runner.txt")) { Get-Content (Join-Path $f.root "runner.txt") -Raw } else { "" }
+  $rec = @(if (Test-Path (Join-Path $f.root "started.txt")) { Get-Content (Join-Path $f.root "started.txt") | ForEach-Object { $_ | ConvertFrom-Json } })
+  Check (-not $fp.HasExited) "foreign: a program of the same path that the run did not start is left running"
+  Check ($r -match "a program is still running" -and $fr -match "left alone: process $($fp.Id) " -and (Test-Path (Join-Path $f.root "backup")) -and (Test-Path $f.lock)) "foreign: the run names it, and keeps the backup and the lock"
+  Check ($rec.Count -eq 1 -and $rec[0].id -ne $fp.Id -and -not (Get-Process -Id $rec[0].id -ErrorAction SilentlyContinue | Where-Object { $_.StartTime.ToUniversalTime().Ticks -eq $rec[0].started })) "foreign: the run wrote down the one program it started, and that one is over"
+} finally { if (-not $fp.HasExited) { $fp.Kill(); [void]$fp.WaitForExit(5000) } } # ours: started just above, held by its handle
+
 # 2c. VOID: a build that does not log its cards (the start line never comes): the run stops before the first interval, the data is restored
 $f = Fresh "nocardlog"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
 $bad3 = Join-Path $f.dir "nocardlog.json"; (Get-Content "$sc\baseline-solo.json" -Raw) -replace '"\^panel log on\$"', '"^this line never comes$"' | Set-Content $bad3 -Encoding ascii

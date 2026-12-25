@@ -10,7 +10,8 @@
 #     stopped and the data folder is restored with every hash matching, and only if the lease id still matches. Otherwise the lock stays and it is reported.
 #   - The build is the build of the data folder (exe-identity.ps1): only %APPDATA%\com.streakboom.duospike, never the installed Peak's com.streakboom.app.
 #   - The data folder is backed up and restored, checked by a SHA-256 of every file; nothing of the data is touched while a program of the run is alive.
-#   - It stops only its own program: the job's processes (kill-on-close), then any process left whose path is one of the run's builds.
+#   - It stops only what it started (own-process.ps1): the job's processes (kill-on-close), then a sampled one or a launch's program that is left, each told by
+#     its id and start time. Any other streakboom process, the same build included, is left running and named, and the run fails closed.
 #   - A command that moves Paws must be followed by the program's own log line (`expect`), or the run is VOID (exit 2): a tray press outside a visit would hide
 #     Peak and the rest of the launch would measure the wrong thing.
 # Power (C1 on #9): a run starts on AC only, unless -AllowBattery says battery is measured; every sample records the source and the plan, and the summary
@@ -34,6 +35,8 @@ $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent (Split-Path -Parent $here)
 . (Join-Path $here "live-lock.ps1")
+. (Join-Path $here "own-process.ps1")
+$lookForOthers = -not $Dry -or $PSBoundParameters.ContainsKey("ProcessFilter") # a dry run looks for foreign processes only under a filter of its own
 if (-not $LockFile) { $LockFile = $script:LiveLockDefault }
 if (-not $FakeProgram) { $FakeProgram = Join-Path $here "t3b1-fakeprogram.ps1" }
 $fakeTakesBoxSec = $Dry -and (Test-Path $FakeProgram) -and ((Get-Content -Raw $FakeProgram) -match '\[double\]\$BoxSec') # read once; an older stand-in is started as before
@@ -181,6 +184,7 @@ function Alive-Members($members) {
   @(foreach ($k in $members) { $pidS, $ticks = $k -split "@"; $p = Get-Process -Id ([int]$pidS) -ErrorAction SilentlyContinue; if ($p) { try { if ([math]::Abs($p.StartTime.ToUniversalTime().Ticks - [long]$ticks) -lt 10000) { $p } } catch { } } }) # CIM's creation time has microseconds, the process's 100 ns: within 1 ms is the same process
 }
 
+$ownRecord = Join-Path $Root "started.txt"; $own = New-Object System.Collections.ArrayList # what this run started
 $code = 0; $voidWhy = ""; $allMembers = New-Object 'System.Collections.Generic.List[string]'
 $savedEnv = @{}; Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | ForEach-Object { $savedEnv[$_.Name] = $_.Value }
 try {
@@ -217,6 +221,9 @@ try {
           if ($fakeTakesBoxSec) { $fa += " -BoxSec " + (45 * $TimeScale).ToString([System.Globalization.CultureInfo]::InvariantCulture) }
           $rootPid = Start-InPerfJob -Job $job -Exe (Get-Command powershell.exe).Source -Arguments "-NoProfile -STA -ExecutionPolicy Bypass -File `"$FakeProgram`" -Data `"$Data`"$fa"
         } else { $rootPid = Start-InPerfJob -Job $job -Exe $exeOf }
+        # held by its handle and written down (id and start time), if it is still in this launch's job: a program that is over needs no ending
+        $lp = Get-Process -Id $rootPid -ErrorAction SilentlyContinue
+        if ($lp) { $null = $lp.Handle; if ([PerfJob]::InJob($rootPid, $job) -eq 1) { [void]$own.Add($lp); Add-OwnProcess $ownRecord $lp "launch $launch" } }
         $pwL = Get-PowerNow $DryPower -Dry:$Dry; Add-Event $launch "power" "$($pwL.source)|$($pwL.plan)" # the power at each launch (Codex on #9)
         Add-Event $launch "launched" "pid=$rootPid block=$($b.name) build=$(& $hash $exeOf)"
         $wu = Get-WarmupPlan $b.warmupSec $TimeScale -Dry:$Dry
@@ -252,15 +259,17 @@ try {
   Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | ForEach-Object { Remove-Item "env:$($_.Name)" }
   foreach ($k in $savedEnv.Keys) { Set-Item "env:$k" $savedEnv[$k] }
   # only once no program of this run is left is the data folder cleared and restored (fail closed, as run-t3b1.ps1); only its own processes are stopped
-  $stopped = $false
+  $stopped = $false; $left = @()
   for ($try = 0; $try -lt 5; $try++) {
-    Alive-Members $allMembers | Stop-Process -Force -ErrorAction SilentlyContinue
-    if (-not $Dry) { Get-Process $ProcessFilter -ErrorAction SilentlyContinue | Where-Object { $builds -contains $_.Path } | Stop-Process -Force -ErrorAction SilentlyContinue }
+    $left = @(foreach ($p in (Alive-Members $allMembers)) { Stop-OwnProcess $p }) + @(foreach ($p in $own) { Stop-OwnProcess $p }) + @(Stop-RecordedOwn $ownRecord)
+    $left = @($left | Where-Object { $_ })
     Start-Sleep 1
-    $stopped = ((Alive-Members $allMembers).Count -eq 0) -and ($Dry -or -not (Get-Process $ProcessFilter -ErrorAction SilentlyContinue))
+    $left += @(Alive-Members $allMembers | ForEach-Object { "process $($_.Id) of this run is still running" })
+    if ($lookForOthers) { $left += @(Get-Process $ProcessFilter -ErrorAction SilentlyContinue | ForEach-Object { "process $($_.Id) ($($_.ProcessName)) is running" }) }
+    $stopped = $left.Count -eq 0
     if ($stopped) { break }
   }
-  $restoreNote = "not restored: a program is still running, the data folder was not touched, the backup is kept in $bak"; $same = $false; $released = $false
+  $restoreNote = "not restored: a program is still running, the data folder was not touched, the backup is kept in $bak; left alone: $($left -join ', ')"; $same = $false; $released = $false
   if ($stopped) {
     Get-ChildItem $Data -Force | Remove-Item -Recurse -Force
     if (@(Get-ChildItem $bak -Force).Count -gt 0) { Copy-Item (Join-Path $bak "*") $Data -Recurse -Force }
@@ -271,7 +280,7 @@ try {
   }
   Add-Content (Join-Path $Root "runner.txt") ("segment finished (exit {0}: 0 measured, 2 VOID, 3 error){1}; programs stopped: {2}; {3}; lock: {4}" -f $code, $(if ($voidWhy) { " - $voidWhy" } else { "" }), $stopped, $restoreNote, $(if ($released) { "released" } else { "KEPT (report it to the coordinator)" }))
 }
-if (-not $stopped) { throw "a program of the run is still running: the data was not touched, the backup is kept in $bak and the lock is kept" }
+if (-not $stopped) { throw "a program is still running ($($left -join ', ')): the data was not touched, the backup is kept in $bak and the lock is kept" }
 if (-not $same) { throw "the data could not be put back exactly; the backup is kept in $bak and the lock is kept" }
 if (-not $released) { throw "the lock was not released (the lease changed or the file is not accessible); report it to the coordinator" }
 $use = Get-ProviderUse @(Get-Content (Join-Path $Root "duo-log.txt") -Encoding utf8 -ErrorAction SilentlyContinue)
