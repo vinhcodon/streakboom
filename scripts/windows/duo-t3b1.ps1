@@ -31,6 +31,8 @@
 #               a 1x1 transparent, never-activated per-monitor-aware window of the harness's own on the box's monitor (GetDpiForMonitor is not for a per-monitor-
 #               aware thread). Every read is validated. The route is judged on the SETTLED observation (unchanged for 4 s): a new reference DPI is a scale
 #               change, and the box must follow it; a new work area with the same DPI is the display route. No change, no settling, or an invalid read: VOID.
+#   t6*         (not in the default list; ADR-0165 T6) t6place, t6talk, t6mention, t6restart, t6off: in duo-t6-cases.ps1, after every other case. No dry run with
+#               the stand-in program (it does not know them): their inert test is duo-t6-inert.ps1
 #   quick       (not in the default list) the held reply: refused submits come back in order, once; after the restored draft is sent only the later one comes back
 # Exit: 0 every case passed, 1 a FAIL, 2 VOID (a script error, the idle precondition not met, someone else in front, a test aid that did not act, a case whose
 # precondition or stimulus was not there). Decided BEFORE the run (R2 of #28, Codex X1):
@@ -1174,6 +1176,13 @@ try {
     $validReply = $tally.reply[0] + $tally.reply[1]; $validControl = $tally.control[0] + $tally.control[1]
     if ($validReply -lt $MinValid -or $validControl -lt $MinValid) { VoidErr "typing: inconclusive: $validReply valid trials while the reply renders and $validControl with it shown, fewer than the $MinValid required" }
   }
+
+  if (@($list | Where-Object { $_ -like "t6*" }).Count) {
+    if ($Dry) { VoidErr "the t6 cases have no dry run with the stand-in program: run duo-t6-inert.ps1" }
+    . (Join-Path $here "duo-t6-cases.ps1")
+    $unknown = @($list | Where-Object { $_ -like "t6*" -and $script:T6Cases -notcontains $_ }); if ($unknown.Count) { VoidErr "unknown case $($unknown -join ', ')" }
+    Invoke-T6Cases $list
+  }
 } catch {
   $m = $_.Exception.Message
   $code = 2
@@ -1183,7 +1192,7 @@ try {
   SaveProgramLog # before the program is stopped and the runner restores the data folder
   if ($script:proc) { Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue }
   if ($script:standinProc) { Stop-Process -Id $script:standinProc.Id -Force -ErrorAction SilentlyContinue }
-  Remove-Item Env:STREAKBOOM_DUO, Env:STREAKBOOM_DUO_FAKE, Env:STREAKBOOM_PAWS_CHAT -ErrorAction SilentlyContinue
+  Remove-Item Env:STREAKBOOM_DUO, Env:STREAKBOOM_DUO_FAKE, Env:STREAKBOOM_PAWS_CHAT, Env:STREAKBOOM_TEST_NO_BRAIN -ErrorAction SilentlyContinue
 }
 if ($code -eq 0 -and $script:fails -gt 0) { $code = 1 }
 foreach ($k in $summary.Keys) { Note "SUMMARY" "${k}: $($summary[$k])" }
