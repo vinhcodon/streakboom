@@ -181,7 +181,6 @@ function Get-OwnWindowText([int]$ProcessId, $Win) {
 function Get-OwnInputWindow([int]$ProcessId, [IntPtr]$Job, [string]$Title, [int]$Polls = 60) {
   $io = $script:InviteIO
   for ($k = 0; $k -lt $Polls; $k++) {
-    $w = [pscustomobject]@{ h = (& $io.ForegroundWindow); title = "" } # what is in front; replaced just below by the window of that title
     $w = @(& $io.OwnWindows $ProcessId | Where-Object { $_.title -eq $Title }) | Select-Object -First 1 # [check:input-by-title]
     if ($w -and -not (Test-InputSafe $ProcessId $Job $w.h)) { return $w }
     & $io.Sleep 100

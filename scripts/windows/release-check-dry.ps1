@@ -94,9 +94,10 @@ $out = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $fx -Lib $lib 2>&
 Check ($out.Count -eq 10 -and @($out | Where-Object { $_ -notmatch ' ok$' }).Count -eq 0) "the invitation's order fixtures pass: focus lost during the read-back (nothing read or recorded, no Enter), focus moved during the read (no Enter), the window in front lost during the read (no Enter), another window of the program in front of the chat (no Enter), the click target changed (no second click), a window that lets the pointer through until hovered (pointer moved, then both clicks), a point never the program's (no click), the invitation bound to the bubble by its title though Peak's main window was in front first, a key field's name not printed, and the control; got: $($out -join ' | ')"
 foreach ($m in @(@("readback-before", "readback-focus-lost"), @("readback-same", "readback-focus-moved"), @("click-again", "click-target-changed"), @("readback-after", "readback-front-lost"), @("expected-window", "expected-window"), @("click-first", "click-never-own"), @("input-by-title", "input-is-the-bubble"))) {
   $copy = Join-Path $Scratch "mutant-$($m[0]).ps1"
-  @(Get-Content -LiteralPath $lib | Where-Object { $_ -notmatch [regex]::Escape("[check:$($m[0])]") }) | Set-Content -LiteralPath $copy -Encoding ascii
+  # removed, except [input-by-title], which is replaced by the old binding (whatever window of the program is in front when the guard first passes)
+  @(Get-Content -LiteralPath $lib | ForEach-Object { if ($_ -notmatch [regex]::Escape("[check:$($m[0])]")) { $_ } elseif ($m[0] -eq "input-by-title") { '    $w = [pscustomobject]@{ h = (& $io.ForegroundWindow); title = "" }' } }) | Set-Content -LiteralPath $copy -Encoding ascii
   $mo = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $fx -Lib $copy 2>&1 | ForEach-Object { "$_" })
-  Check (@($mo | Where-Object { $_ -match "^fixture $($m[1]) bad" }).Count -eq 1) "mutation: without the check [$($m[0])] the fixture $($m[1]) fails"
+  Check (@($mo | Where-Object { $_ -match "^fixture $($m[1]) bad" }).Count -eq 1) "mutation: without the check [$($m[0])]$(if ($m[0] -eq 'input-by-title') { ' (the old binding in its place)' }) the fixture $($m[1]) fails"
 }
 
 # the watch and this script's garbage collection (C1 c1-c3-live-82): a forced full collection of a large heap in the script's process leaves the watch, in

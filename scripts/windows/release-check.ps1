@@ -59,6 +59,7 @@ function Refuse([string]$Why) { if ($Root -and (Test-Path $Root)) { Add-Content 
 $watch = $null
 # ---- preflight: nothing is started or written to the data folder before all of it passes
 if (-not $Root) { Refuse "no -Root" }
+$Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root) # absolute: the watch's build, its hash and its start all use this path
 if (Test-Path -LiteralPath $Root) { Refuse "-Root $Root exists: give a new folder" }
 New-Item -ItemType Directory -Path $Root | Out-Null
 try { $null = Assert-LiveLease $LockFile $Lease 15 } catch { Refuse $_.Exception.Message }
