@@ -8,6 +8,7 @@ $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Harness = Join-Path $here "duo-t3b1.ps1"; $Runner = Join-Path $here "run-t3b1.ps1"
 . (Join-Path $here "live-lock.ps1")
+. (Join-Path $here "own-process.ps1")
 if (-not $Scratch) { $Scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("t3b1-dry-" + [guid]::NewGuid().ToString("N")) }
 New-Item -ItemType Directory -Force $Scratch | Out-Null
 $idle = Join-Path $Scratch "idle.txt"; Set-Content $idle "300000 200000" -Encoding ascii
@@ -131,36 +132,42 @@ Case "hangstart" 2 @("VOID\s+starting the program did not return within 3 s") @(
 Case "exitstart" 2 @("VOID\s+the program ended within 2 s of its start \(exit code 3\)") @("-IdleFile", $idle, "-Fault", "exitstart", "-Cases", "dblclick")
 Case "caselist" 0 @("cases dblclick,tray;", "done: \d+ passed, 0 failed") @("-IdleFile", $idle, "-Cases", "dblclick,tray")
 # R3: the runner. A scratch lock, a stub harness that tampers with the data folder and (in one case) leaves a program running.
-function RunnerCase([string]$name, [bool]$stoppable) {
+# $ours: the harness starts a program and writes it down; $foreign: a process of the SAME path is started and not written down (it must survive).
+function RunnerCase([string]$name, [bool]$ours, [bool]$foreign) {
   if ($Only -and $name -ne $Only) { return }
   $dir = Join-Path $Scratch "runner-$name"; if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }; New-Item -ItemType Directory -Force $dir | Out-Null
   $d = Join-Path $dir "data"; New-Item -ItemType Directory -Force $d | Out-Null; Set-Content (Join-Path $d "pet.json") '{"a":1}' -Encoding ascii
   $lock = Join-Path $dir "live.lock"; $lease = New-LiveLease $lock "C2" "#28" "dry" 60
-  $fake = Join-Path $dir ("streakboomfake" + $name + ".exe"); Copy-Item (Join-Path $PSHOME "powershell.exe") $fake
+  $fake = Join-Path $dir ("t3b1fake" + $name + ".exe"); Copy-Item (Join-Path $PSHOME "powershell.exe") $fake
   $stub = Join-Path $dir "stub-harness.ps1"
   Set-Content $stub -Encoding ascii @"
 param([string]`$Exe, [string]`$Out, [string]`$Data, [string]`$Lease, [string]`$LockFile, [switch]`$Dry)
 Set-Content (Join-Path `$Data "tamper.txt") "x" -Encoding ascii
 Remove-Item (Join-Path `$Data "pet.json")
-Start-Process "$fake" -ArgumentList @("-NoProfile", "-Command", "Start-Sleep 90") -WindowStyle Hidden | Out-Null
+. "$here\own-process.ps1"; New-Item -ItemType Directory -Force `$Out | Out-Null
+foreach (`$k in @($(@($(if ($ours) { "'started.txt'" }), $(if ($foreign) { "'foreign.txt'" })) -ne $null -join ", "))) {
+  `$p = Start-Process "$fake" -ArgumentList @("-NoProfile", "-Command", "Start-Sleep 90") -WindowStyle Hidden -PassThru
+  Add-OwnProcess (Join-Path `$Out `$k) `$p "fake"
+}
 Start-Sleep 1
 exit 0
 "@
-  $filter = "streakboomfake$name*"
-  $exe = if ($stoppable) { $fake } else { Join-Path $dir "not-the-running-program.exe" } # the runner stops only a process of its own -Exe
+  $filter = "t3b1fake$name*"
   $ErrorActionPreference = "Continue" # the runner's refusal is a line on its error stream; its exit code is the result
-  & powershell -NoProfile -ExecutionPolicy Bypass -File $Runner -Dry -Lease $lease -Exe $exe -Root (Join-Path $dir "run") -Data $d -LockFile $lock -Harness $stub -ProcessFilter $filter -NeedMinutes 0 *> (Join-Path $dir "console.txt")
+  & powershell -NoProfile -ExecutionPolicy Bypass -File $Runner -Dry -Lease $lease -Exe $fake -Root (Join-Path $dir "run") -Data $d -LockFile $lock -Harness $stub -ProcessFilter $filter -NeedMinutes 0 *> (Join-Path $dir "console.txt")
   $code = $LASTEXITCODE; $ErrorActionPreference = "Stop"
-  $running = [bool](Get-Process $filter -ErrorAction SilentlyContinue)
+  $alive = { param($f) $f = Join-Path $dir "run\t3b1\$f"; if (Test-Path $f) { $e = Get-Content $f -Raw | ConvertFrom-Json; $q = Get-Process -Id $e.id -ErrorAction SilentlyContinue; [bool]($q -and $q.StartTime.ToUniversalTime().Ticks -eq $e.started) } else { $false } }
+  $oursAlive = & $alive "started.txt"; $foreignAlive = & $alive "foreign.txt"
   $note = Get-Content (Join-Path $dir "run\runner.txt") -ErrorAction SilentlyContinue | Select-Object -Last 1
   $bakThere = Test-Path (Join-Path $dir "run\backup"); $tamper = Test-Path (Join-Path $d "tamper.txt"); $petBack = Test-Path (Join-Path $d "pet.json"); $lockThere = Test-Path $lock
-  Get-Process $filter -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-  if ($stoppable) {
-    $ok = ($code -eq 0) -and (-not $bakThere) -and (-not $tamper) -and $petBack -and (-not $lockThere) -and ($note -match "program stopped: True; restored: 1 files, every hash matches; lock: released")
+  $still = @(@("started.txt", "foreign.txt") | ForEach-Object { Stop-RecordedOwn (Join-Path $dir "run\t3b1\$_") }) # the suite's own two, by id and start time
+  if ($still.Count) { $script:results += "FAIL runner-$name (left behind: $($still -join ', '))" }
+  if (-not $foreign) {
+    $ok = ($code -eq 0) -and (Test-Path (Join-Path $dir "run\t3b1\started.txt")) -and (-not $oursAlive) -and (-not $bakThere) -and (-not $tamper) -and $petBack -and (-not $lockThere) -and ($note -match "program stopped: True; restored: 1 files, every hash matches; lock: released")
     $script:results += $(if ($ok) { "PASS runner-$name (the program stopped: data restored, backup dropped, lock released)" } else { "FAIL runner-$name (exit $code; backup $bakThere tamper $tamper pet $petBack lock $lockThere; $note)" })
   } else {
-    $ok = ($code -ne 0) -and $bakThere -and $tamper -and (-not $petBack) -and $lockThere -and ($note -match "program stopped: False; not restored: the program is still running, the data folder was not touched") -and $running
-    $script:results += $(if ($ok) { "PASS runner-$name (a program still running: the data folder untouched, the backup and the lock kept, nonzero exit)" } else { "FAIL runner-$name (exit $code; backup $bakThere tamper $tamper pet $petBack lock $lockThere running $running; $note)" })
+    $ok = ($code -ne 0) -and $bakThere -and $tamper -and (-not $petBack) -and $lockThere -and ($note -match "program stopped: False; not restored: the program is still running, the data folder was not touched.*left alone: process \d+ \(t3b1fake$name\) is running") -and $foreignAlive -and (-not $oursAlive)
+    $script:results += $(if ($ok) { "PASS runner-$name (a process of the same path that the run did not start survives$(if ($ours) { ", its own is ended" }): the data folder untouched, the backup and the lock kept, reported by id, nonzero exit)" } else { "FAIL runner-$name (exit $code; backup $bakThere tamper $tamper pet $petBack lock $lockThere ours $oursAlive foreign $foreignAlive; $note)" })
   }
 }
 # No function parameter or local assignment may carry the name of a script parameter (PowerShell names are case-insensitive: 2026-12-10 KeysTo's own `$dry`
@@ -354,8 +361,9 @@ if (-not $Only -or $Only -eq "runner-realharness") {
   }
   $script:results += $(if ($bad.Count -eq 0) { "PASS runner-realharness (the real harness starts through the runner with no approved SHA-256 and with one, and gets the cases and the value)" } else { "FAIL runner-realharness: " + ($bad -join "; ") })
 }
-RunnerCase "closed" $false
-RunnerCase "stopped" $true
+RunnerCase "closed" $false $true
+RunnerCase "mixed" $true $true
+RunnerCase "stopped" $true $false
 
 $results | Set-Content (Join-Path $Scratch "dry-result.txt")
 $results

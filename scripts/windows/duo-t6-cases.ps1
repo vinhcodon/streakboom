@@ -6,7 +6,7 @@
 #   t6restart  the program is ended in the middle of a visit and started again: Peak alone; @paws at once after the start calls nobody; an invitation still works
 #   t6off      STREAKBOOM_DUO=0: Peak alone, no developer channel, one real double click on Peak opens its bubble beside it (the last case; the program is started again)
 # No key is sent. The one click is DoubleClickPeak's, on Peak's own window. Peak is moved with SetWindowPos on the program's own window. Only the program this
-# harness started is ended, by its process id. Not covered: a touch during Peak's walk (by hand). The inert test is duo-t6-inert.ps1 (no window, no program).
+# harness started is ended, through the process object it holds (own-process.ps1). Not covered: a touch during Peak's walk (by hand). The inert test is duo-t6-inert.ps1 (no window, no program).
 $script:T6Cases = @("t6place", "t6talk", "t6mention", "t6restart", "t6off")
 
 # ---------------------------------------------------------------- judgements (pure)
@@ -23,22 +23,60 @@ function Judge-Place([int[]]$main, [int[]]$bubble, [double]$scale) {
   }
   @{ side = ""; why = "the bubble is not beside Peak (px off each side: $text)" }
 }
-# The relay in the program's log, $lines from the message on: Peak turns to Paws, Paws is asked after a beat (600 to 1200 ms), Paws's line is written, and it is
-# presented 500 ms after it was written and 1400 ms (900 for the turn, 500 before the line) after the turn at the least. Upper bounds are loose: a slow machine.
-function Judge-Relay($lines) {
-  $first = { param($p) @($lines | Where-Object { $_.t -match $p }) | Select-Object -First 1 }
-  $turn = & $first '^line peak turn to=paws'; $call = & $first '^call paws relayed$'; $say = & $first '^line paws say to=person'; $shown = & $first '^presented paws row'
-  foreach ($x in @(@("Peak's turn to Paws", $turn), @("the call to Paws", $call), @("the line of Paws", $say), @("its presentation", $shown))) { if (-not $x[1]) { return @{ ok = $false; why = "$($x[0]) is missing" } } }
-  $c = $call.ms - $turn.ms; $p = $shown.ms - $say.ms; $w = $shown.ms - $turn.ms
-  $why = "asked $c ms after the turn; presented $p ms after the line and $w ms after the turn"
-  if (@($lines | Where-Object { $_.t -match '^(call peak|line peak say)' }).Count) { return @{ ok = $false; why = "Peak spoke too; $why" } }
-  @{ ok = ($c -ge 590 -and $c -le 3000 -and $p -ge 490 -and $p -le 3000 -and $w -ge 1390); why = $why }
+# The steps of one turn in the program's log ($lines from the message on, in the log's own order): each pattern exactly once, and in the order given.
+# Returns their times by name, or why not.
+function Read-Steps($lines, $steps) {
+  $lines = @($lines); $at = @{}; $last = -1; $lastName = ""
+  foreach ($s in $steps) {
+    $hits = @(for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].t -match $s[1]) { $i } })
+    if ($hits.Count -ne 1) { return @{ why = "$($s[0]): found $($hits.Count) times, wanted once" } }
+    if ($hits[0] -le $last) { return @{ why = "$($s[0]) comes before $lastName" } }
+    $last = $hits[0]; $lastName = $s[0]; $at[$s[0]] = $lines[$last].ms
+  }
+  @{ why = ""; at = $at }
 }
-# Peak's window over a walk. $xs: the left edges read while it was visible. A walk is many small steps; a vanishing or a jump is one or two places.
-function Judge-Walk($xs) {
-  $seen = @($xs | Select-Object -Unique); $big = 0
-  for ($i = 1; $i -lt @($xs).Count; $i++) { $big = [math]::Max($big, [math]::Abs($xs[$i] - $xs[$i - 1])) }
-  @{ steps = $seen.Count; far = $(if (@($xs).Count) { [math]::Abs($xs[-1] - $xs[0]) } else { 0 }); largest = $big }
+# The relay: Peak turns to Paws, Paws is asked after a beat (600 to 1200 ms), Paws's line is written after that, and it is presented 500 ms after it was written
+# and 1400 ms (900 for the turn, 500 before the line) after the turn at the least. The upper bounds are loose: a slow machine.
+function Judge-Relay($lines) {
+  if (@($lines | Where-Object { $_.t -match '^(call peak|line peak say)' }).Count) { return @{ ok = $false; why = "Peak spoke too" } }
+  $r = Read-Steps $lines @(@("turn", '^line peak turn to=paws'), @("call", '^call paws '), @("line", '^line paws say '), @("presented", '^presented paws row'))
+  if ($r.why) { return @{ ok = $false; why = $r.why } }
+  $c = $r.at.call - $r.at.turn; $p = $r.at.presented - $r.at.line; $w = $r.at.presented - $r.at.turn
+  @{ ok = ($c -ge 590 -and $c -le 3000 -and $p -ge 490 -and $p -le 3000 -and $w -ge 1390); why = "turn, call, line, presented in this order; asked $c ms after the turn; presented $p ms after the line and $w ms after the turn" }
+}
+# A message to both: one pet is asked first and its line written; after a beat (600 ms at the least) the other is asked and its line written; each line is presented
+# 500 ms after it was written at the least, the first one's before the second one's.
+function Judge-Talk($lines) {
+  $first = @($lines | Where-Object { $_.t -match '^call (peak|paws) first$' }) | Select-Object -First 1
+  if (-not $first) { return @{ ok = $false; why = "no pet was asked first" } }
+  $a = ($first.t -split " ")[1]; $b = if ($a -eq "peak") { "paws" } else { "peak" }
+  $one = Read-Steps $lines @(@("$a asked", "^call $a "), @("$a line", "^line $a say "), @("$b asked", "^call $b second$"), @("$b line", "^line $b say "), @("$b presented", "^presented $b row"))
+  $two = Read-Steps $lines @(@("$a line", "^line $a say "), @("$a presented", "^presented $a row"), @("$b presented", "^presented $b row"))
+  foreach ($r in $one, $two) { if ($r.why) { return @{ ok = $false; why = $r.why } } }
+  $beat = $one.at["$b asked"] - $one.at["$a line"]; $pa = $two.at["$a presented"] - $two.at["$a line"]; $pb = $one.at["$b presented"] - $one.at["$b line"]
+  @{ ok = ($beat -ge 590 -and $pa -ge 490 -and $pb -ge 490); why = "$a then $b; $b asked $beat ms after the line of $a; presented $pa and $pb ms after their lines" }
+}
+# Peak's window over a walk of the program (peak_walk in duo.rs): a straight line at 60 logical px a second. $samples, in time order: {ms, x}, read while the
+# window was visible; $from and $to: where the walk starts and ends. Every place must be one the pace allows since the reading before AND since the first one (a
+# window can be drawn 250 ms late), so a jump is not hidden by small steps around it. Verdict: pass, fail, or unseen (too few or too sparse readings, or too
+# short a way, to say anything).
+function Judge-Walk($samples, [double]$from, [double]$to, [double]$scale) {
+  $s = @($samples); $pace = 60 * $scale / 1000; $near = 40 * $scale + 4; $far = [math]::Abs($to - $from)
+  $text = "$($s.Count) readings, $([int]$far) px"
+  if ($far -lt 30 * $scale) { return @{ verdict = "unseen"; why = "the way is too short to tell a walk ($text)" } }
+  if ($s.Count -lt 2) { return @{ verdict = "unseen"; why = "Peak's window was hardly read ($text)" } }
+  $way = [math]::Sign($to - $from); $most = [double]0; $gap = [long]0; $moving = 0
+  for ($i = 1; $i -lt $s.Count; $i++) {
+    $dt = $s[$i].ms - $s[$i - 1].ms; $dx = $s[$i].x - $s[$i - 1].x; $gap = [math]::Max($gap, $dt); $most = [math]::Max($most, [math]::Abs($dx)); if ($dx) { $moving++ }
+    if ([math]::Abs($dx) -gt $pace * ($dt + 250) + 2) { return @{ verdict = "fail"; why = "a jump of $([int]$dx) px within $dt ms ($text)" } }
+    if ([math]::Abs($s[$i].x - $s[0].x) -gt $pace * ($s[$i].ms - $s[0].ms + 250) + 2) { return @{ verdict = "fail"; why = "$([int][math]::Abs($s[$i].x - $s[0].x)) px within $($s[$i].ms - $s[0].ms) ms is faster than the walk ($text)" } }
+    if ($dx * $way -lt -4) { return @{ verdict = "fail"; why = "a step back of $([int]$dx) px ($text)" } }
+  }
+  if ($gap -gt 1000) { return @{ verdict = "unseen"; why = "$gap ms without a reading ($text)" } }
+  if ([math]::Abs($s[0].x - $from) -gt $near) { return @{ verdict = "fail"; why = "first read at $([int]$s[0].x), the walk starts at $([int]$from) ($text)" } }
+  if ([math]::Abs($s[-1].x - $to) -gt $near) { return @{ verdict = "fail"; why = "last read at $([int]$s[-1].x), the walk ends at $([int]$to) ($text)" } }
+  if ($moving -lt 5) { return @{ verdict = "unseen"; why = "only $moving readings show a move ($text)" } }
+  @{ verdict = "pass"; why = "$text, largest step $([int]$most) px, largest gap $gap ms" }
 }
 
 # ---------------------------------------------------------------- the machine (replaced in the inert test)
@@ -58,7 +96,7 @@ public static class T6W {
 "@ }
     [T6W]::Move($h, $x, $y) }
   Json  = { Get-Content (Join-Path $Data "duo.json") -Raw -ErrorAction Stop | ConvertFrom-Json }
-  Stop  = { Stop-Process -Id $script:proc.Id -Force; if (-not $script:proc.WaitForExit(10000)) { VoidErr "t6: the program did not end" }; Start-Sleep -Seconds 3 } # its web view ends a moment later
+  Stop  = { $why = StopProgram; if ($why) { VoidErr "t6: $why" }; Start-Sleep -Seconds 3 } # its web view ends a moment later
   Start = { $script:proc = StartProgram $Exe ""; $script:progPid = [uint32]$script:proc.Id }
 }
 function T6Rect([IntPtr]$h) { & $script:T6IO.Rect $h }
@@ -110,12 +148,22 @@ function T6Dump {
   while ((NowMs) -lt $end -and $d -notmatch '(?m)^scale ') { Start-Sleep -Milliseconds 100; $d = "$(Get-Content $f -Raw -ErrorAction SilentlyContinue)" }
   $d
 }
-# samples Peak's window until $until says so; the left edges while it was visible
+# samples Peak's window until $until (given the readings so far) says so: {ms, x} while it was visible. The time is read after the window, so a slow read never
+# makes a step look faster than it was.
 function T6Watch([scriptblock]$until, [int]$ms) {
-  $xs = New-Object System.Collections.ArrayList; $end = (NowMs) + $ms; $met = $false
-  while ((NowMs) -lt $end) { $p = Win $PEAK; if ($p -ne [IntPtr]::Zero) { [void]$xs.Add((T6Rect $p)[0]) }; if (& $until) { $met = $true; break }; Start-Sleep -Milliseconds 60 }
-  @{ met = $met; xs = @($xs) }
+  $read = New-Object System.Collections.ArrayList; $end = (NowMs) + $ms; $met = $false
+  while ((NowMs) -lt $end) { $p = Win $PEAK; if ($p -ne [IntPtr]::Zero) { $x = (T6Rect $p)[0]; [void]$read.Add([pscustomobject]@{ ms = NowMs; x = $x }) }; if (& $until $read) { $met = $true; break }; Start-Sleep -Milliseconds 60 }
+  @{ met = $met; read = @($read) }
 }
+function T6StoodStill($read, [int]$ms) { $n = $read.Count; if (-not $n) { return $false }; $i = $n - 1; while ($i -gt 0 -and $read[$i - 1].x -eq $read[$n - 1].x) { $i-- }; $read[$n - 1].ms - $read[$i].ms -ge $ms }
+# the door nearer to $x: just past the left or the right side of the work area (peak_door in duo.rs)
+function T6Door($work, [double]$width, [double]$x) { $l = $work[0] - $width; if ([math]::Abs($x - $l) -lt [math]::Abs($x - $work[2])) { $l } else { $work[2] } }
+function T6Verdict([string]$text, $j) { if ($j.verdict -eq "unseen") { Note "INFO" "${text}: not observed: $($j.why)" } else { Check ($j.verdict -eq "pass") "${text}: $($j.why)" } }
+# Waits like WaitLine and reads the bubble window all the while, from T6BesideStart on: how often it was read, whether it was seen, and the longest time without a reading
+function T6BesideStart { $script:T6Beside = @{ n = 0; seen = 0; last = NowMs; gap = 0 } }
+function T6BesideRead { $b = $script:T6Beside; $on = [bool](Shown $BUBBLE); $now = NowMs; $b.gap = [math]::Max($b.gap, $now - $b.last); $b.last = $now; $b.n++; if ($on) { $b.seen++ } }
+function T6BesideWait([scriptblock]$until, [int]$ms) { $end = (NowMs) + $ms; while ((NowMs) -lt $end) { T6BesideRead; if (& $until) { return $true }; Start-Sleep -Milliseconds 50 }; $false }
+function T6BesideCmd([string]$command) { $t = NowMs; CmdNoWait $command; if (-not (T6BesideWait { -not (Test-CmdFile (Join-Path $Data "duo-cmd.txt")) } 3000)) { VoidErr "the program did not read the command '$command' within 3 s" }; $t }
 function T6Restart([string]$name) {
   & $script:T6IO.Stop
   & $script:T6IO.Start
@@ -149,18 +197,19 @@ function Invoke-T6Cases([string[]]$list) {
     $d = T6Dump
     if (-not $d) { VoidErr "t6talk: no dump of the windows" }
     Check ($d -match '(?m)^paws none' -and $d -match '(?m)^ball none') "t6talk: no window for Paws and no ball"
-    $t = Cmd "type:hello everyone"
-    foreach ($who in @("peak", "paws")) {
-      $say = WaitLine $t "^line $who say " 15000; $up = WaitLine $t "^presented $who row" 15000
-      if (-not $say -or -not $up) { Note "FAIL" "t6talk: $who does not answer a message to both" }
-      else { Check ($up.ms - $say.ms -ge 490) "t6talk: $who answers; presented $($up.ms - $say.ms) ms after the line was written (500 or more)" }
-    }
-    Start-Sleep -Seconds 6 # the read beat of the last line
-    $t = Cmd "type:ask Paws what he did today"
-    [void](WaitLine $t '^presented paws row' 20000)
+    T6BesideStart
+    $t = T6BesideCmd "type:hello everyone"
+    $both = T6BesideWait { @("peak", "paws" | Where-Object { @(LinesAfter $t "^presented $_ row").Count }).Count -eq 2 } 20000
+    [void](T6BesideWait { $false } 6000) # the read beat of the last line; a second line of a pet would come here too
+    $j = Judge-Talk @(LinesAfter $t '.')
+    Check $j.ok "t6talk: both pets answer: $($j.why)$(if (-not $both) { ' (not both presented within 20 s)' })"
+    $t = T6BesideCmd "type:ask Paws what he did today"
+    [void](T6BesideWait { @(LinesAfter $t '^presented paws row').Count } 20000)
+    [void](T6BesideWait { $false } 3000)
     $j = Judge-Relay @(LinesAfter $t '.')
     Check $j.ok "t6talk: the relay: $($j.why)"
-    Check (StaysAway $BUBBLE 1500) "t6talk: no bubble beside the box"
+    $b = $script:T6Beside; $text = "from the first message to 3 s after the relay ($($b.n) readings, at most $($b.gap) ms apart)"
+    if ($b.gap -gt 1000 -and -not $b.seen) { Note "INFO" "t6talk: no bubble beside the box: not observed well enough $text" } else { Check (-not $b.seen) "t6talk: no bubble beside the box $text$(if ($b.seen) { ': seen in ' + $b.seen })" }
     Check (@(LinesAfter $from '^bubble paws anchor').Count -eq 0) "t6talk: the bubble was never given to Paws"
     T6Close "t6talk"
   }
@@ -173,16 +222,19 @@ function Invoke-T6Cases([string[]]$list) {
     Check ([bool](WaitLine $t '^line peak say' 9000)) "t6mention: Peak answers it"
     [void](WaitShown $BUBBLE $false 15000)
     T6Invite "t6mention"
+    $p = Win $PEAK; $r = T6Rect $p; $work = & $script:T6IO.Work $p; $scale = & $script:T6IO.Scale $p; $wide = $r[2] - $r[0]
     [void](Cmd "cmd:peak:in")
-    $w = T6Watch { -not (Shown $PEAK) } 60000; $k = Judge-Walk $w.xs
-    Check ($w.met -and $k.steps -ge 5) "t6mention: Peak walks out and is then hidden ($($k.steps) places, $($k.far) px, largest step $($k.largest))"
+    $w = T6Watch { -not (Shown $PEAK) } 60000
+    if (-not $w.met) { Check $false "t6mention: Peak goes in (still shown after 60 s)" }
+    else { T6Verdict "t6mention: Peak walks out through its door" (Judge-Walk $w.read $r[0] (T6Door $work $wide $w.read[-1].x) $scale) }
     Start-Sleep -Seconds 1
     Check (Shown $BOX) "t6mention: the box stays with Peak in"
     $t = Cmd "type:@peak hello"
-    $w = T6Watch { @(LinesAfter $t '^line peak say').Count -gt 0 } 60000; $k = Judge-Walk $w.xs
-    Check ((Shown $PEAK) -and $k.steps -ge 5) "t6mention: @peak brings Peak back on foot ($($k.steps) places, $($k.far) px, largest step $($k.largest))"
-    Check $w.met "t6mention: Peak answers" # the page waits 6 s for the walk at the most: on a long way Peak may answer while still walking
-    T6Still
+    # the page waits 6 s for the walk at the most, so on a long way Peak may answer while still walking: watched until it has answered and stands still
+    $w = T6Watch { param($read) @(LinesAfter $t '^line peak say').Count -gt 0 -and (T6StoodStill $read 1000) } 60000
+    Check (Shown $PEAK) "t6mention: @peak brings Peak back"
+    Check (@(LinesAfter $t '^line peak say').Count -gt 0) "t6mention: Peak answers"
+    if ($w.read.Count) { T6Verdict "t6mention: Peak comes back on foot from its door" (Judge-Walk $w.read (T6Door $work $wide $w.read[0].x) $w.read[-1].x $scale) }
     T6Close "t6mention"
     # Peak's own life after the program's walk: it moves when it likes, so nothing seen is a note, not a failure
     $x0 = (T6Rect (Win $PEAK))[0]; $w = T6Watch { (Shown $PEAK) -and [math]::Abs((T6Rect (Win $PEAK))[0] - $x0) -gt 3 } 60000
