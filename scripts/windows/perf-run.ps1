@@ -10,8 +10,9 @@
 #     stopped and the data folder is restored with every hash matching, and only if the lease id still matches. Otherwise the lock stays and it is reported.
 #   - The build is the build of the data folder (exe-identity.ps1): only %APPDATA%\com.streakboom.duospike, never the installed Peak's com.streakboom.app.
 #   - The data folder is backed up and restored, checked by a SHA-256 of every file; nothing of the data is touched while a program of the run is alive.
-#   - It stops only what it started (own-process.ps1): the job's processes (kill-on-close), then a sampled one or a launch's program that is left, each told by
-#     its id and start time. Any other streakboom process, the same build included, is left running and named, and the run fails closed.
+#   - It ends only the job's processes (kill-on-close) and each launch's program through the handle held since its start. Being sampled in the tree is not a
+#     right to end a process: one that is left, and any other streakboom process, the same build included, is left running and named, and the run fails closed.
+#   - The start record (started.txt) is evidence only, never read back by the run; one that is already there, whatever it is, refuses the run before any write.
 #   - A command that moves Paws must be followed by the program's own log line (`expect`), or the run is VOID (exit 2): a tray press outside a visit would hide
 #     Peak and the rest of the launch would measure the wrong thing.
 # Power (C1 on #9): a run starts on AC only, unless -AllowBattery says battery is measured; every sample records the source and the plan, and the summary
@@ -29,7 +30,7 @@
 param([Parameter(Mandatory = $true)][string]$Lease, [Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Root,
       [Parameter(Mandatory = $true)][string[]]$Plan, [string]$BaselineExe = "",
       [string]$Data = "$env:APPDATA\com.streakboom.duospike", [string]$LockFile = "", [string]$ProcessFilter = "streakboom*",
-      [switch]$Dry, [double]$TimeScale = 1, [string]$FakeProgram = "", [string]$Fault = "none",
+      [switch]$Dry, [double]$TimeScale = 1, [string]$FakeProgram = "", [string]$DryHost = "", [string]$Fault = "none",
       [switch]$AllowBattery, [string]$DryPower = "", [string]$DryPowerEvents = "", [string]$ApprovedSha256 = "") # one SHA-256, or the build's and the baseline's with a comma
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -46,7 +47,7 @@ if ($Dry) {
   if ($LockFile -eq $script:LiveLockDefault) { throw "a dry run needs a scratch -LockFile, never the live lock" }
 } else {
   if ($TimeScale -ne 1) { throw "-TimeScale is for dry runs only" }
-  if ($DryPower -or $DryPowerEvents) { throw "-DryPower and -DryPowerEvents are for dry runs only" }
+  if ($DryPower -or $DryPowerEvents -or $DryHost) { throw "-DryPower, -DryPowerEvents and -DryHost are for dry runs only" }
   # live: only the one shared lock of ADR-0190 (Codex on #9), checked before anything else
   if ([System.IO.Path]::GetFullPath($LockFile) -ne [System.IO.Path]::GetFullPath($script:LiveLockDefault)) { throw "a live run uses only the live lock $script:LiveLockDefault, not $LockFile. Refused, nothing was written" }
 }
@@ -87,11 +88,15 @@ if (-not $Dry) {
 . (Join-Path $here "lib\proc-sample.ps1")
 
 # 3. the backup, checked by hash
+# before any write: no start record may be there, not as a file, a folder, a link or a junction (listed by name, so a link to nowhere is seen too)
+if ((Test-Path -LiteralPath $Root) -and @(Get-ChildItem -LiteralPath $Root -Force | Where-Object { $_.Name -eq "started.txt" }).Count) { throw "$Root already holds a start record (started.txt): not run, nothing was written (the lock is kept)" }
 if (-not (Test-Path $Data)) { New-Item -ItemType Directory -Force $Data | Out-Null }
 if (Test-Path (Join-Path $Root "runner.txt")) { throw "$Root already holds a run: a run never writes over an earlier one (the lock is kept)" }
 New-Item -ItemType Directory -Force $Root | Out-Null
 $bak = Join-Path $Root "backup"
 if (Test-Path $bak) { throw "a backup is already there ($bak): an earlier run was not restored; look before running again (the lock is kept)" }
+# the start record is this segment's own: made new or not at all, and held open, so nothing else writes to it until the run ends
+$ownRecord = New-Object System.IO.FileStream((Join-Path $Root "started.txt"), [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::Read)
 function Manifest([string]$dir) { @(Get-ChildItem $dir -Recurse -File | ForEach-Object { "{0} {1}" -f $_.FullName.Substring($dir.Length).TrimStart('\'), (Get-FileHash $_.FullName -Algorithm SHA256).Hash } | Sort-Object) }
 $hash = { param($f) if ($Dry) { "dry" } else { (Get-FileHash $f -Algorithm SHA256).Hash } }
 "runner: lease $Lease; segment about $($pl.segment.minutes) min (need $need); build sha256 $(& $hash $Exe)$(if ($BaselineExe) { "; baseline build sha256 $(& $hash $BaselineExe)" } else { '; baseline = the same build with the duo flags off' }); data $Data; plan $($Plan -join ','); script $(git -C $repo rev-parse HEAD 2>$null)$(if ($Dry) { "; DRY, time scale $TimeScale, fault $Fault" })" | Set-Content (Join-Path $Root "runner.txt")
@@ -179,12 +184,24 @@ function Sample-Interval($launch, $phase, $label, [double]$sec, $rootPid, $membe
   # planned against written (Codex on #9): late samples or slow command handling can end the interval with lines still queued
   if ($intended) { Add-Event $launch "talk" "$phase|$label|$intended|$issued" }
 }
-# the processes of a launch still alive, by pid and creation time (a reused pid is another process and is never touched)
+# the processes sampled in a launch's tree that are still alive, by pid and creation time. Enough to hold the restore back, not to end one: the tree takes a
+# process in by its parent's id too, and the times are compared to 1 ms
 function Alive-Members($members) {
   @(foreach ($k in $members) { $pidS, $ticks = $k -split "@"; $p = Get-Process -Id ([int]$pidS) -ErrorAction SilentlyContinue; if ($p) { try { if ([math]::Abs($p.StartTime.ToUniversalTime().Ticks - [long]$ticks) -lt 10000) { $p } } catch { } } }) # CIM's creation time has microseconds, the process's 100 ns: within 1 ms is the same process
 }
 
-$ownRecord = Join-Path $Root "started.txt"; $own = New-Object System.Collections.ArrayList # what this run started
+# Ends the programs this run started, through the handles held since their start, and returns what still runs, as texts: a sampled process or, with a filter,
+# any process of that name. Those are left alone.
+function Stop-OwnAndList($own, $members, [string]$filter) {
+  $left = @(foreach ($p in $own) { $why = Stop-OwnProcess $p; if ($why) { $why } })
+  Start-Sleep 1
+  $seen = @{}
+  foreach ($p in (Alive-Members $members)) { if (-not $seen[$p.Id]) { $seen[$p.Id] = $true; $left += "process $($p.Id) ($($p.ProcessName)) was sampled in this run's tree and is running, not ended" } }
+  if ($filter) { foreach ($p in (Get-Process $filter -ErrorAction SilentlyContinue)) { if (-not $seen[$p.Id]) { $seen[$p.Id] = $true; $left += "process $($p.Id) ($($p.ProcessName)) is running, not started by this run" } } }
+  $left
+}
+
+$own = New-Object System.Collections.ArrayList # the program of each launch, held by its handle
 $code = 0; $voidWhy = ""; $allMembers = New-Object 'System.Collections.Generic.List[string]'
 $savedEnv = @{}; Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | ForEach-Object { $savedEnv[$_.Name] = $_.Value }
 try {
@@ -219,11 +236,17 @@ try {
           $fa = if ($Fault -ne "none") { " -Fault $Fault" } else { "" }
           # ADR-0203: a stand-in that takes -BoxSec (C2's, 2f88ab5 on) destroys the closed box after 45 s scaled like every other wait, so it falls in the 5a to 5b gap
           if ($fakeTakesBoxSec) { $fa += " -BoxSec " + (45 * $TimeScale).ToString([System.Globalization.CultureInfo]::InvariantCulture) }
-          $rootPid = Start-InPerfJob -Job $job -Exe (Get-Command powershell.exe).Source -Arguments "-NoProfile -STA -ExecutionPolicy Bypass -File `"$FakeProgram`" -Data `"$Data`"$fa"
+          $rootPid = Start-InPerfJob -Job $job -Exe $(if ($DryHost) { $DryHost } else { (Get-Command powershell.exe).Source }) -Arguments "-NoProfile -STA -ExecutionPolicy Bypass -File `"$FakeProgram`" -Data `"$Data`"$fa"
         } else { $rootPid = Start-InPerfJob -Job $job -Exe $exeOf }
-        # held by its handle and written down (id and start time), if it is still in this launch's job: a program that is over needs no ending
+        # the handle first, then the question whether this id is in the launch's job: the id cannot pass to another process while the handle is open, so a yes
+        # is about the process held. A program that is already over needs no ending
         $lp = Get-Process -Id $rootPid -ErrorAction SilentlyContinue
-        if ($lp) { $null = $lp.Handle; if ([PerfJob]::InJob($rootPid, $job) -eq 1) { [void]$own.Add($lp); Add-OwnProcess $ownRecord $lp "launch $launch" } }
+        try { if ($lp) { $null = $lp.Handle } } catch { $lp = $null }
+        if ($lp -and [PerfJob]::InJob($rootPid, $job) -eq 1) {
+          [void]$own.Add($lp)
+          $row = [System.Text.Encoding]::UTF8.GetBytes(([ordered]@{ id = $lp.Id; started = $lp.StartTime.ToUniversalTime().Ticks; what = "launch $launch"; path = "$($lp.Path)" } | ConvertTo-Json -Compress) + "`r`n")
+          $ownRecord.Write($row, 0, $row.Length); $ownRecord.Flush()
+        }
         $pwL = Get-PowerNow $DryPower -Dry:$Dry; Add-Event $launch "power" "$($pwL.source)|$($pwL.plan)" # the power at each launch (Codex on #9)
         Add-Event $launch "launched" "pid=$rootPid block=$($b.name) build=$(& $hash $exeOf)"
         $wu = Get-WarmupPlan $b.warmupSec $TimeScale -Dry:$Dry
@@ -258,14 +281,11 @@ try {
 } finally {
   Get-ChildItem env: | Where-Object { $_.Name -like "STREAKBOOM_*" } | ForEach-Object { Remove-Item "env:$($_.Name)" }
   foreach ($k in $savedEnv.Keys) { Set-Item "env:$k" $savedEnv[$k] }
-  # only once no program of this run is left is the data folder cleared and restored (fail closed, as run-t3b1.ps1); only its own processes are stopped
+  # only once no program of this run is left is the data folder cleared and restored (fail closed, as run-t3b1.ps1); the jobs are closed by now, and only the programs held are ended
   $stopped = $false; $left = @()
+  $ownRecord.Dispose()
   for ($try = 0; $try -lt 5; $try++) {
-    $left = @(foreach ($p in (Alive-Members $allMembers)) { Stop-OwnProcess $p }) + @(foreach ($p in $own) { Stop-OwnProcess $p }) + @(Stop-RecordedOwn $ownRecord)
-    $left = @($left | Where-Object { $_ })
-    Start-Sleep 1
-    $left += @(Alive-Members $allMembers | ForEach-Object { "process $($_.Id) of this run is still running" })
-    if ($lookForOthers) { $left += @(Get-Process $ProcessFilter -ErrorAction SilentlyContinue | ForEach-Object { "process $($_.Id) ($($_.ProcessName)) is running" }) }
+    $left = @(Stop-OwnAndList $own $allMembers $(if ($lookForOthers) { $ProcessFilter } else { "" }))
     $stopped = $left.Count -eq 0
     if ($stopped) { break }
   }

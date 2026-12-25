@@ -105,19 +105,50 @@ $bad2 = Join-Path $f.dir "noenv.json"; (Get-Content $bad -Raw) -replace '"env":\
 $r = Invoke-Run $f $lease @("$bad2=1")
 Check ($r.code -eq 2 -and (Hashes $f.data) -eq $h0 -and -not (Test-Path $f.lock) -and [bool](Select-String -Path (Join-Path $f.root "runner.txt") -Pattern "did not take 'press:tray'" -SimpleMatch)) "void: a program that does not read its command file (no STREAKBOOM_DUO) stops the run, restored and released"
 
-# 2b2. a streakboom program the run did not start, with the very path of the build under test: it is left running and named, the data is not touched, the
-# backup and the lock stay (own-process.ps1; before, a live run ended every process with the path of one of its builds)
+# 2b2. a program the run did not start, of the same binary as the one it launches (-DryHost): it is left running and named, the data is not touched, the backup
+# and the lock stay. While it runs, two start records that were there before are refused: one with a row that names it exactly, and one that is a junction
 $f = Fresh "foreign"; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
 $fexe = Join-Path $f.dir "perffake-foreign.exe"; Copy-Item (Join-Path $PSHOME "powershell.exe") $fexe
-$fp = Start-Process $fexe -ArgumentList @("-NoProfile", "-Command", "Start-Sleep 300") -WindowStyle Hidden -PassThru; $null = $fp.Handle
+$fp = Start-Process $fexe -ArgumentList @("-NoProfile", "-Command", "Start-Sleep 600") -WindowStyle Hidden -PassThru; $null = $fp.Handle
+$runForeign = { param($g, $l) Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $l -Exe $fexe -DryHost $fexe -Root $g.root -Plan "$bad=1" -Data $g.data -LockFile $g.lock -Dry -TimeScale $TimeScale -ProcessFilter "perffake-foreign*" 2>&1 } }
 try {
-  $r = Invoke-Raw {& powershell -NoProfile -ExecutionPolicy Bypass -File $run -Lease $lease -Exe $fexe -Root $f.root -Plan "$bad=1" -Data $f.data -LockFile $f.lock -Dry -TimeScale $TimeScale -ProcessFilter "perffake-foreign*" 2>&1 }
+  $r = & $runForeign $f $lease
   $fr = if (Test-Path (Join-Path $f.root "runner.txt")) { Get-Content (Join-Path $f.root "runner.txt") -Raw } else { "" }
   $rec = @(if (Test-Path (Join-Path $f.root "started.txt")) { Get-Content (Join-Path $f.root "started.txt") | ForEach-Object { $_ | ConvertFrom-Json } })
-  Check (-not $fp.HasExited) "foreign: a program of the same path that the run did not start is left running"
+  Check ($rec.Count -eq 1 -and $rec[0].path -eq $fexe -and $fp.Path -eq $fexe -and $rec[0].id -ne $fp.Id) "foreign: the run's own program and the foreign one are two processes of the same binary"
+  Check ($rec.Count -eq 1 -and -not (Get-Process -Id $rec[0].id -ErrorAction SilentlyContinue | Where-Object { $_.StartTime.ToUniversalTime().Ticks -eq $rec[0].started })) "foreign: the run's own program is over"
+  Check (-not $fp.HasExited) "foreign: the one that the run did not start is left running"
   Check ($r -match "a program is still running" -and $fr -match "left alone: process $($fp.Id) " -and (Test-Path (Join-Path $f.root "backup")) -and (Test-Path $f.lock)) "foreign: the run names it, and keeps the backup and the lock"
-  Check ($rec.Count -eq 1 -and $rec[0].id -ne $fp.Id -and -not (Get-Process -Id $rec[0].id -ErrorAction SilentlyContinue | Where-Object { $_.StartTime.ToUniversalTime().Ticks -eq $rec[0].started })) "foreign: the run wrote down the one program it started, and that one is over"
+
+  $g = Fresh "oldrecord"; $h0 = Hashes $g.data; $l2 = New-LiveLease $g.lock "dry" "#9" "perf dry" 60
+  New-Item -ItemType Directory $g.root | Out-Null
+  $row = @{ id = $fp.Id; started = $fp.StartTime.ToUniversalTime().Ticks; what = "planted" } | ConvertTo-Json -Compress
+  Set-Content (Join-Path $g.root "started.txt") $row -Encoding ascii
+  $r = & $runForeign $g $l2
+  Check ($r -match "already holds a start record" -and @(Get-ChildItem $g.root -Force).Count -eq 1 -and (Get-Content (Join-Path $g.root "started.txt")) -eq $row -and (Hashes $g.data) -eq $h0 -and (Test-Path $g.lock)) "refused: a start record that is already there; nothing written, the lock kept"
+  Check (-not $fp.HasExited) "refused: the process its row names, by exact id and start time, is left running"
+
+  $g = Fresh "linkrecord"; $h0 = Hashes $g.data; $l2 = New-LiveLease $g.lock "dry" "#9" "perf dry" 60
+  New-Item -ItemType Directory $g.root | Out-Null; $to = Join-Path $g.dir "elsewhere"; New-Item -ItemType Directory $to | Out-Null
+  $jl = Join-Path $g.root "started.txt"; cmd /c mklink /J "$jl" "$to" | Out-Null
+  $made = Test-Path $jl; $r = & $runForeign $g $l2
+  Check ($made -and $r -match "already holds a start record" -and @(Get-ChildItem $g.root -Force).Count -eq 1 -and @(Get-ChildItem $to -Force).Count -eq 0 -and (Hashes $g.data) -eq $h0 -and (Test-Path $g.lock)) "refused: a start record that is a junction; nothing written, not through it either"
+  if ($made) { cmd /c rmdir "$jl" | Out-Null }
 } finally { if (-not $fp.HasExited) { $fp.Kill(); [void]$fp.WaitForExit(5000) } } # ours: started just above, held by its handle
+
+# 2b3. sampled in the tree is not a right to end: the run's own two functions, as written there, on two hidden sleepers of this suite. One is held as a launch's
+# program, the other is only a member of the sampled tree, with its exact id and start time
+. (Join-Path $here "own-process.ps1")
+$tk = $null; $er = $null; $ast = [System.Management.Automation.Language.Parser]::ParseFile($run, [ref]$tk, [ref]$er)
+. ([scriptblock]::Create((@($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @("Alive-Members", "Stop-OwnAndList") }, $true)) | ForEach-Object { $_.Extent.Text }) -join "`n"))
+$sleeper = { $p = Start-Process powershell -ArgumentList @("-NoProfile", "-Command", "Start-Sleep 120") -WindowStyle Hidden -PassThru; $null = $p.Handle; $p }
+$mine = & $sleeper; $member = & $sleeper
+try {
+  $keys = @($mine, $member | ForEach-Object { "$($_.Id)@$($_.StartTime.ToUniversalTime().Ticks)" })
+  $list = @(Stop-OwnAndList @($mine) $keys "")
+  Check ($mine.HasExited -and -not $member.HasExited) "ending: the program held is ended, a process that was only sampled in the tree is left running"
+  Check ($list.Count -eq 1 -and $list[0] -match "^process $($member.Id) .*sampled in this run's tree") "ending: the one left is named, so the restore waits; got: $($list -join '; ')"
+} finally { foreach ($p in @($mine, $member)) { if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(5000) } } }
 
 # 2c. VOID: a build that does not log its cards (the start line never comes): the run stops before the first interval, the data is restored
 $f = Fresh "nocardlog"; $h0 = Hashes $f.data; $lease = New-LiveLease $f.lock "dry" "#9" "perf dry" 60
