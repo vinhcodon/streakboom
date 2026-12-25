@@ -10,12 +10,12 @@ $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = (Resolve-Path (Join-Path $here "..\..")).Path
 $config = "src-tauri/tauri.$Identifier.conf.json"
-$identifier = "com.streakboom.$Identifier"
+$appId = "com.streakboom.$Identifier"
 if (Test-Path -LiteralPath $Out) { Write-Output "REFUSED: $Out exists: give a new folder"; exit 2 }
 $dirty = @(git -C $repo status --porcelain --untracked-files=no)
 if ($dirty.Count) { Write-Output "REFUSED: the checkout has changes; the record's commit would not be the source:`n$($dirty -join "`n")"; exit 2 }
 $cfg = Get-Content -LiteralPath (Join-Path $repo "app\$config") -Raw | ConvertFrom-Json
-if ($cfg.identifier -ne $identifier) { Write-Output "REFUSED: $config does not set $identifier"; exit 2 }
+if ($cfg.identifier -ne $appId) { Write-Output "REFUSED: $config does not set $appId"; exit 2 }
 $commit = (git -C $repo rev-parse HEAD).Trim()
 Push-Location (Join-Path $repo "app")
 try {
@@ -29,7 +29,7 @@ New-Item -ItemType Directory -Path $Out | Out-Null
 $exe = Join-Path $Out ("streakboom-{0}-{1}.exe" -f $Identifier, $commit.Substring(0, 7))
 Copy-Item (Join-Path $repo "app\src-tauri\target\release\streakboom.exe") $exe
 [ordered]@{
-  identifier = $identifier; config = $config; commit = $commit
+  identifier = $appId; config = $config; commit = $commit
   sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash; builtUtc = [DateTime]::UtcNow.ToString("o")
 } | ConvertTo-Json | Set-Content -LiteralPath "$exe.build.json" -Encoding utf8
 Write-Output "built $exe from $commit; record $exe.build.json"
