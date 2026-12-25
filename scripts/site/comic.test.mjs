@@ -67,7 +67,7 @@ test("honest and safe: every comic page says the pictures are AI-made; Chapter 2
     assert.doesNotMatch(art, /sắp ra mắt|sẽ có|coming soon|tải về|download|chữa lành|healing|therapy/i);
     assert.equal(h.includes('class="story-note"'), kind === "story2");
   }
-  assert.match(text(page(b, PATHS.vi.comic2).html), /không phải bản ghi lại ứng dụng: từ bản 0\.12\.0, Paws ghé khung chat khi bạn mời/);
+  assert.match(text(page(b, PATHS.vi.comic2).html), /không phải mô tả ứng dụng; từ bản 0\.12\.0, Paws có thể ghé khung chat khi bạn mời/);
 });
 
 test("hreflang: Vietnamese and x-default on the same page; in the sitemap with its pictures; in llms.txt; the style serves full-bleed pictures on a phone", () => {
