@@ -91,9 +91,17 @@ Check (@(Get-TableMisses @("a", "b", "gone") @("a", "b", "new") @("a", "b", "new
 Check ((@(Get-TableMisses @("a", "b") @("a") @("a", "b") @("a")) -join "|") -eq "the fast reader misses b" -and (@(Get-TableMisses @("a") @("a", "c") @("a") @("a", "c")) -join "|") -eq "Get-NetTCPConnection misses c") "the table comparison: one missing connection that stays is found, on either side"
 $readFast = { @([ReleaseProbe.Tcp]::Rows() | Where-Object { $_[3] -eq "Established" } | ForEach-Object { "$($_[0]),$($_[1]),$($_[2])" } | Sort-Object -Unique) }
 $readSlow = { @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | ForEach-Object { "$($_.OwningProcess),$($_.RemoteAddress),$($_.RemotePort)" } | Sort-Object -Unique) }
-$ts1 = & $readSlow; $tf1 = & $readFast; $ts2 = & $readSlow; $tf2 = & $readFast
+# a loopback connection of the test's own, open through all four reads: both its ends must be in each, so the check does not rest on what else the machine has open
+$tl = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0); $tc = New-Object System.Net.Sockets.TcpClient; $ta = $null
+try {
+  $tl.Start(); $tc.Connect([System.Net.IPAddress]::Loopback, $tl.LocalEndpoint.Port); $ta = $tl.AcceptTcpClient()
+  $pair = @("$PID,127.0.0.1,$($tl.LocalEndpoint.Port)", "$PID,127.0.0.1,$($tc.Client.LocalEndPoint.Port)")
+  $ts1 = @(& $readSlow); $tf1 = @(& $readFast); $ts2 = @(& $readSlow); $tf2 = @(& $readFast)
+} finally { if ($ta) { $ta.Close() }; $tc.Close(); $tl.Stop() }
+$held = @(foreach ($t in @(@("slow 1", $ts1), @("fast 1", $tf1), @("slow 2", $ts2), @("fast 2", $tf2))) { foreach ($e in $pair) { if ($t[1] -notcontains $e) { $t[0] } } })
+Check ($held.Count -eq 0) "both ends of the test's own loopback connection are in all four reads$(if ($held.Count) { '; missing in: ' + ($held -join ', ') })"
 $miss = @(Get-TableMisses $ts1 $tf1 $ts2 $tf2); $stay = @($ts1 | Where-Object { $ts2 -contains $_ }).Count
-Check ($stay -gt 0 -and $miss.Count -eq 0) "the fast table reader agrees with Get-NetTCPConnection on every connection that stayed ($stay of $(@($ts1).Count) and $(@($ts2).Count) read)$(if ($miss.Count) { ': ' + ($miss.Count) + ' missed' })"
+Check ($miss.Count -eq 0) "the fast table reader agrees with Get-NetTCPConnection on every connection that stayed ($stay of $($ts1.Count) and $($ts2.Count) read)$(if ($miss.Count) { ': ' + ($miss.Count) + ' missed' })"
 
 # the invitation step's two rules, on their own (C2 on f1d0f4a): the click only on the primary screen; input only to a process of the program's own job
 . (Join-Path $here "lib\proc-sample.ps1"); . (Join-Path $here "lib\release-invite.ps1")
