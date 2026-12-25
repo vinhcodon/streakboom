@@ -1985,7 +1985,7 @@
   }
   function closePanel() {
     soloGiveBack = undefined; // a stale give-back must not be put into a bubble opened later
-    if (panel === "chat" && duoOn) void invoke("duo_bubble_to", { pet: "peak", ms: 0 }).catch(() => {}); // the bubble goes back to Peak
+    if (panel === "chat" && duoOn) void invoke("duo_bubble_to", { pet: "peak" }).catch(() => {}); // the bubble goes back to Peak
     if (panel !== null) panelLog("panel closed");
     panel = null;
     clearTimeout(menuTimer);
@@ -2865,7 +2865,7 @@
   }
   const placement: Placement = {
     boxShowing: () => invoke<boolean>("chatbox_showing"),
-    bubbleTo: (pet, ms) => invoke<boolean>("duo_bubble_to", { pet, ms }),
+    bubbleTo: (pet) => invoke<boolean>("duo_bubble_to", { pet }),
     quiet: () => quiet,
     away: () => away,
     show: (pet, text) => { showBubble(text); bubbleWho = speakerTag(pet, pawsOutNow); }, // ADR-0199: no tag for Peak alone

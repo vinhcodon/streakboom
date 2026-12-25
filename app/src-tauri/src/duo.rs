@@ -384,29 +384,18 @@ pub fn duo_nod(app: AppHandle, pet: String) { let _ = app.emit_to(label_of(&pet)
 #[tauri::command]
 pub fn duo_paws_out(app: AppHandle) -> bool { app.get_webview_window(PAWS_LABEL).is_some() }
 
-/// The bubble belongs to the pet that answers (ADR-0139/0140): it stands next to `pet` ("peak" or "paws") for `ms` milliseconds, then goes
-/// back to Peak. The bubble window is the same one; only the window it is placed against changes.
+/// Whether a pet has a body on the desktop for a bubble to stand beside. Paws has none (ADR-0164 point 2): its words are the chat box's.
+fn has_body(pet: &str) -> bool { pet != "paws" }
+
+/// The page asks for the bubble beside the pet that speaks. False for a pet with no body: the page then shows no bubble (#18, point 2: Paws's words were
+/// once anchored above Peak).
 #[tauri::command]
-pub fn duo_bubble_to(app: AppHandle, pet: String, ms: u64) -> bool {
-    // a pet with no body on the screen has no bubble: Paws's words were anchored above Peak when its window did not exist (#18, point 2)
-    if pet == "paws" && app.get_webview_window(PAWS_LABEL).is_none() { log(&app, "bubble paws refused: no window"); return false; }
-    let state = app.state::<crate::AppState>();
-    let label = if pet == "paws" { PAWS_LABEL } else { "main" };
-    log(&app, &format!("bubble {pet} anchor={label}"));
-    *state.bubble_anchor.lock().unwrap() = label.to_string();
-    crate::place_bubble(&app); // a bubble already on the screen moves to the pet it now belongs to
-    let stamp = BUBBLE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    if label == PAWS_LABEL {
-        let app2 = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(ms));
-            if BUBBLE_GEN.load(Ordering::SeqCst) == stamp { *app2.state::<crate::AppState>().bubble_anchor.lock().unwrap() = "main".to_string(); } // a later call keeps its own anchor
-        });
-    }
+pub fn duo_bubble_to(app: AppHandle, pet: String) -> bool {
+    if !has_body(&pet) { log(&app, "bubble paws refused: no window"); return false; }
+    log(&app, &format!("bubble {pet} anchor=main"));
+    crate::place_bubble(&app); // a bubble already on the screen moves to the pet
     true
 }
-
-static BUBBLE_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// A touch on Paws (its window is click-through except over the pet, see `spawn_paws_hit_test`): a scene ends, the talk is cancelled (the page of Peak does it).
 #[tauri::command]
@@ -1063,6 +1052,18 @@ mod tests {
         assert!(!s.call(Id::Peak, Id::Paws), "already out");
         let mut none = DuoState::default(); none.pets.peak.out = false;
         assert!(!none.call(Id::Peak, Id::Paws), "a pet that is not out cannot call");
+    }
+    /// #18 point 2, and T6: Paws's line never gets a bubble, whatever window exists; Peak's does.
+    #[test]
+    fn a_bubble_is_refused_for_paws_and_given_to_peak() {
+        assert!(!has_body("paws"));
+        assert!(has_body("peak"));
+        let src = include_str!("duo.rs").replace("\r\n", "\n");
+        let body = &src[src.find("pub fn duo_bubble_to(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let refusal = body.find("if !has_body(&pet) {").unwrap();
+        assert!(body[refusal..].lines().next().unwrap().contains("return false;"));
+        assert!(refusal < body.find("place_bubble").unwrap(), "refused before anything is placed");
     }
     /// ADR-0200: a close ends the box session and the talk, also when Paws had left before; the press routing reads the session, not Paws alone.
     #[test]
