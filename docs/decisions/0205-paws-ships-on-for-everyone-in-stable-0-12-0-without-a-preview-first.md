@@ -1,6 +1,6 @@
 # ADR-0205: Paws ships on for everyone in Stable 0.12.0, without a Preview first
 
-- **Status:** accepted on 2026-12-25 for 0.12.0; built on `claude/t4-integration` (af09432), not merged or released. It amends ADR-0139 and ADR-0188 (the duo no longer stays behind its developer flag), ADR-0165 decision 1 (the cap), ADR-0159 (the shortcut) and, for this one release, ADR-0093 point 4 and spec 16 (a Stable is cut from the last Preview, and new behaviour goes to a Preview first). It authorises no merge, no tag and no release: each still waits for the author's order.
+- **Status:** accepted on 2026-12-25 for 0.12.0; built on `claude/t4-integration` (af09432), released in 0.12.0 on 2026-12-25 on the author's order. It amends ADR-0139 and ADR-0188 (the duo no longer stays behind its developer flag), ADR-0165 decision 1 (the cap), ADR-0159 (the shortcut) and, for this one release, ADR-0093 point 4 and spec 16 (a Stable is cut from the last Preview, and new behaviour goes to a Preview first). It authorises no merge, no tag and no release: each still waits for the author's order.
 - **Date:** 2026-12-25
 - **Decided by:** Vinh (author), as multiple choices. The coordinator recommended a Preview first, and keeping Show / Hide in the tray; the author chose otherwise on both.
 

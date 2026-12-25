@@ -34,7 +34,7 @@ Summarise what changed, list what you did not verify (the state on the Pages hos
 
 ---
 
-## 0.12.0 (prepared 2026-12-25; act on it only after the author has published it): Paws visits, Groq is gone, the right click changed
+## 0.12.0 (published 2026-12-25): Paws visits, Groq is gone, the right click changed
 
 Several sentences on the site become untrue the moment 0.12.0 is out, in all three languages. Read the 0.12.0 entry of `CHANGELOG.md`, the Paws bullet of `docs/privacy.md`, and ADR-0205, ADR-0206 and ADR-0207.
 

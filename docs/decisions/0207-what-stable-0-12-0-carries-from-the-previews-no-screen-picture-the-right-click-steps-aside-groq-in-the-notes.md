@@ -1,6 +1,6 @@
 # ADR-0207: What Stable 0.12.0 carries from the Previews: no screen picture, the right click steps aside, Groq's end is in the notes
 
-- **Status:** accepted on 2026-12-25 for 0.12.0; point 1 built on `claude/rel012-version` covered by tests, and looked at by the author in the release-identifier build on 2026-12-25 (V-258). It amends ADR-0128 (points 1 to 3: the person's switch worked in any build) and settles for this release what ADR-0123 and ADR-0136 left open. It authorises no merge, no tag and no release.
+- **Status:** accepted on 2026-12-25 for 0.12.0; point 1 built on `claude/rel012-version` covered by tests, and looked at by the author in the release-identifier build (V-258); released in 0.12.0 on 2026-12-25 on the author's order. It amends ADR-0128 (points 1 to 3: the person's switch worked in any build) and settles for this release what ADR-0123 and ADR-0136 left open. It authorises no merge, no tag and no release.
 - **Date:** 2026-12-25
 - **Decided by:** Vinh (author), as three multiple choices, each the option recommended by the coordinator.
 
