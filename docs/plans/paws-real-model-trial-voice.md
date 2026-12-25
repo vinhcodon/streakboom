@@ -229,8 +229,8 @@ The method is the frozen blind procedure (version 1) and the calibration on issu
    The results go only into the key. The pre-check never removes a line.
 3. **Blind the sheet.** `scripts/voice-trial/blind-sheet.mjs` builds it from C2's `replies.jsonl` and `messages.json`, deterministically from a seed:
    - The coordinator chooses the seed **after** the run, runs the script, and keeps `key.json` outside the repository until the scores are back.
-   - `sheet-b.md` holds the spoken lines in shuffled order, the pet names masked (`[tên]`, `[name]`, `[名前]`), each with a situation card: situation id, language, who is present, what the person said, and the lines that pet had heard before (C2's `earlier` field, at most 8), with every pet name masked.
-   - `sheet-a.md` holds the same lines in the same order, named, for Mode A.
+   - `sheet-b.md` holds **only the lines from the five messages to both pets** (M01, M05, M12, M14, M15), in their own shuffle, because a message to one pet names that pet or its traits and cannot be masked away (C2's test on canned lines, 2026-12-25). Every pet name is masked (`[tên]`, `[name]`, `[名前]`; Peak, Paws, ピーク, パウズ, ポーズ) in the line, in what the person said and in the lines that pet had heard before (C2's `earlier` field, at most 7). The card shows no situation id, since the id leads to this file. **The Mode B score counts only these lines.**
+   - `sheet-a.md` holds every spoken line, named, with the situation id, for Mode A. The key maps each sheet B line to its sheet A line.
    - `key.json` holds, per sheet line, the message, pet, role, sample, time and the pre-check of step 2; the lines not on the sheet (passes, the Quiet item) and why; the set counts (Paws's tail, repeated lines); and the SHA-256 of both sheets.
    - The only changes to a line are newlines to spaces and, on sheet B, the masked names. Its tests use invented lines only (`node --test scripts/voice-trial/`).
 

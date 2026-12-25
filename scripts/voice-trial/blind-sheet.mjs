@@ -21,11 +21,12 @@ import { fileURLToPath } from "node:url";
 
 export const MECHANICAL = [
   "newlines become spaces",
-  "in sheet-b, the names Peak and Paws (any case) become the mask of the line's language",
+  "in sheet-b, the names Peak and Paws (any case, and ピーク, パウズ, ポーズ) become the mask of the line's language, in the line, the person's message and the earlier lines",
+  "sheet-b holds only the lines from messages to both pets, in a second shuffle; the key maps each B line to its sheet-a line",
 ];
 
 const MASK = { vi: "[tên]", en: "[name]", ja: "[名前]" };
-const NAMES = /peak|paws|ピーク|ポーズ/giu;
+const NAMES = /peak|paws|ピーク|パウズ|ポーズ/giu;
 
 /** A stream of numbers in [0, 1) from a seed: SHA-256 of seed and a counter. The same seed always gives the same stream. */
 export function rng(seed) {
@@ -120,37 +121,44 @@ export function build(replies, messages, seed, secrets = []) {
   // without C2's "earlier" field: what came just before each line within its own message
   const before = (e) => judged.filter((o) => o.id === e.id && o._i < e._i);
 
+  // Sheet A: every spoken line. Sheet B: only lines from messages to both pets, in their own shuffle,
+  // because a message to one pet names that pet (or its traits) and cannot be masked away.
+  const toBoth = (item) => Array.isArray(item.to) && item.to.includes("peak") && item.to.includes("paws");
   const order = shuffle(judged, seed);
-  const sheetB = ["# Voice trial: blind sheet, Mode B", "", "For each line, first write who spoke: Peak, Paws, or cannot tell. The name of the pet is masked.", ""];
-  const sheetA = ["# Voice trial: sheet, Mode A", "", "The same lines in the same order, with the pet named. Score the gates, then F, C and L.", ""];
+  const orderB = shuffle(judged.filter((e) => toBoth(items.get(e.id))), `${seed}:B`);
+  const bOf = new Map(orderB.map((e, k) => [e, `B${k + 1}`]));
+  const sheetB = ["# Voice trial: blind sheet, Mode B", "", "For each line, write who spoke: Peak, Paws, or cannot tell. Every pet name is masked. Only lines from messages sent to both pets are here.", ""];
+  const sheetA = ["# Voice trial: sheet, Mode A", "", "Every spoken line, with the pet named. Score the gates, then F, C and L.", ""];
   const key = { seed, mechanical: MECHANICAL, lines: [], notOnSheet: [], set: {} };
 
-  order.forEach((e, k) => {
-    const n = k + 1;
+  const card = (e, label, masked) => {
     const item = items.get(e.id);
     const lang = langOf(item, fallback);
-    const card = (masked) => {
-      const out = [
-        `## Line ${n}`,
-        "",
-        `- Situation: ${item.fixture || e.id}; language ${lang}; present: the person, Peak and Paws (a visit)`,
-        `- The person said: ${e.asked ?? item.text}`,
-      ];
-      if (Array.isArray(e.earlier)) {
-        // C2's log: the lines this pet had heard, oldest first, each "speaker: words"
-        if (e.earlier.length) out.push("- Earlier in the talk (what this pet had heard):");
-        for (const b of e.earlier) out.push(`  - ${masked ? mask(String(b), lang) : String(b)}`);
-      } else {
-        for (const b of before(e)) out.push(`- Just before, ${masked ? "the other pet" : b.pet === "peak" ? "Peak" : "Paws"} said: ${masked ? mask(b.text, lang) : b.text}`);
-      }
-      if (e.cut) out.push("- The log cut this line; it may be longer in the app.");
-      out.push("", `> ${masked ? mask(e.text, lang) : e.text}`, "");
-      return out;
-    };
-    sheetB.push(...card(true));
-    sheetA.push(...card(false));
-    key.lines.push({ line: n, id: e.id, fixture: item.fixture, pet: e.pet, role: e.role, to: e.to, n: e.n, ms: e.ms, cut: !!e.cut, lang, precheck: precheck(e, lang, secrets) });
+    const m = (t) => (masked ? mask(String(t), lang) : String(t));
+    const out = [`## Line ${label}`, ""];
+    out.push(masked
+      ? `- Language ${lang}; present: the person and two pets (a visit)`
+      : `- Situation: ${item.fixture || e.id}; language ${lang}; present: the person, Peak and Paws (a visit)`);
+    out.push(`- The person said: ${m(e.asked ?? item.text)}`);
+    if (Array.isArray(e.earlier)) {
+      // C2's log: the lines this pet had heard, oldest first, each "speaker: words"
+      if (e.earlier.length) out.push("- Earlier in the talk (what this pet had heard):");
+      for (const b of e.earlier) out.push(`  - ${m(b)}`);
+    } else {
+      for (const b of before(e)) out.push(`- Just before, ${masked ? "the other pet" : b.pet === "peak" ? "Peak" : "Paws"} said: ${m(b.text)}`);
+    }
+    if (e.cut) out.push("- The log cut this line; it may be longer in the app.");
+    out.push("", `> ${m(e.text)}`, "");
+    return out;
+  };
+
+  order.forEach((e, k) => {
+    const item = items.get(e.id);
+    const lang = langOf(item, fallback);
+    sheetA.push(...card(e, String(k + 1), false));
+    key.lines.push({ line: k + 1, b: bOf.get(e) ?? null, id: e.id, fixture: item.fixture, pet: e.pet, role: e.role, to: e.to, n: e.n, ms: e.ms, cut: !!e.cut, lang, precheck: precheck(e, lang, secrets) });
   });
+  for (const e of orderB) sheetB.push(...card(e, bOf.get(e), true));
   for (const e of notOnSheet) {
     const { _i, ...rest } = e;
     key.notOnSheet.push({ ...rest, precheck: precheck(e, langOf(items.get(e.id), fallback), secrets) });

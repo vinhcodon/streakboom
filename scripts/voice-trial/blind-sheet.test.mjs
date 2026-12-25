@@ -53,21 +53,27 @@ test("passes and the Quiet item stay off the sheet, with the reason in the key",
   assert.ok(key.notOnSheet.some((e) => e.id === "M12" && e.why === "act pass"));
 });
 
-test("sheet B never names the pet that spoke, in the line or in the line before it", () => {
-  const { sheetB, key } = build(replies, messages, "s");
-  for (const block of sheetB.split("## Line ").slice(1)) {
-    assert.doesNotMatch(block.split("\n").filter((l) => !l.startsWith("- The person said:") && !l.startsWith("- Situation:")).join("\n"), /\bPeak\b|\bPaws\b/);
-  }
+test("sheet B names no pet anywhere below its heading: not in the line, the person's message, the earlier lines or the situation", () => {
+  const { sheetB } = build(replies, messages, "s");
+  const body = sheetB.split("\n").slice(4).join("\n");
+  assert.doesNotMatch(body, /peak|paws|ピーク|パウズ|ポーズ|T-M/i);
   assert.match(sheetB, /\[tên\]/);
   assert.match(sheetB, /\[名前\]/);
-  assert.equal(key.lines.filter((l) => l.pet === "paws").length + key.lines.filter((l) => l.pet === "peak").length, key.lines.length);
 });
 
-test("sheet A shows the same lines in the same order, named", () => {
-  const { sheetA, sheetB } = build(replies, messages, "s");
+test("sheet B holds only lines from messages to both pets; the key maps each to its sheet A line", () => {
+  const { sheetA, sheetB, key } = build(replies, messages, "s");
   const count = (s) => s.split("## Line ").length - 1;
-  assert.equal(count(sheetA), count(sheetB));
+  assert.equal(count(sheetA), key.lines.length);
+  const bLines = key.lines.filter((l) => l.b);
+  assert.equal(count(sheetB), bLines.length);
+  assert.ok(bLines.every((l) => ["M01", "M12", "M14"].includes(l.id)));
+  assert.ok(key.lines.filter((l) => ["M04", "M10"].includes(l.id)).every((l) => l.b === null));
   assert.match(sheetA, /Just before, Peak said: Paws, có sợ sấm không\?/);
+});
+
+test("the Japanese name of Paws in the app, パウズ, is masked", () => {
+  assert.equal(mask("パウズはえらい", "ja"), "[名前]はえらい");
 });
 
 test("lines are verbatim apart from newlines", () => {
@@ -113,7 +119,7 @@ test("C2's earlier field goes on the card, masked on sheet B and named on sheet 
   const { sheetA, sheetB, key } = build(withEarlier, messages, "s");
   assert.match(sheetA, /  - peak: Lạnh thì Paws đi sưởi đi\./);
   assert.match(sheetB, /  - \[tên\]: Lạnh thì \[tên\] đi sưởi đi\./);
-  assert.doesNotMatch(sheetB.split("## Line 1")[1].split("> ")[0].replace(/- Situation:.*|- The person said:.*/g, ""), /\bPeak\b|\bPaws\b/i);
+  assert.doesNotMatch(sheetB.split("## Line B1")[1], /peak|paws/i);
   assert.equal(key.lines.length, 1);
   assert.equal(key.notOnSheet[0].why, "act gesture");
 });
