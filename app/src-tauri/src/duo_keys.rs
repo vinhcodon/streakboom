@@ -3,6 +3,7 @@
 //! registered with Windows (`RegisterHotKey`) on a thread of their own: the program learns only that one of these two
 //! combinations was pressed, never any other key. A combination another program already holds is reported, never taken over. The two
 //! combinations are kept in `duo-keys.json` in the data folder (its own file: the shared files of Stable and Preview are not touched).
+//! Only Windows has it: elsewhere nothing is registered, and a combination is refused with that reason.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,12 +12,24 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Manager};
+#[cfg(windows)]
 use windows_sys::Win32::UI::{
     Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN},
     WindowsAndMessaging::{PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY},
 };
+/// The modifiers of a combination where there is no Windows to name them: the same numbers, so that one is read and written back alike.
+#[cfg(not(windows))]
+const MOD_ALT: u32 = 1;
+#[cfg(not(windows))]
+const MOD_CONTROL: u32 = 2;
+#[cfg(not(windows))]
+const MOD_SHIFT: u32 = 4;
+#[cfg(not(windows))]
+const MOD_WIN: u32 = 8;
 
+#[cfg(windows)]
 const ID_BOX: i32 = 1;
+#[cfg(windows)]
 const ID_ALL: i32 = 2;
 pub const DEFAULT_BOX: &str = ""; // no shortcut until the person sets one (ADR-0205)
 pub const DEFAULT_ALL: &str = "Ctrl+Alt+Shift+P";
@@ -78,6 +91,7 @@ enum Cmd { Apply(Combos, mpsc::Sender<(Option<String>, Option<String>)>) }
 struct State { combos: Combos, view: KeysView, tx: mpsc::Sender<Cmd>, path: PathBuf }
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 
+#[cfg(windows)]
 fn register(id: i32, combo: &str) -> Result<(), String> {
     let (mods, vk) = parse(combo)?;
     // SAFETY: a plain Win32 call with no window (the hotkey belongs to this thread's message queue)
@@ -85,11 +99,13 @@ fn register(id: i32, combo: &str) -> Result<(), String> {
     if ok != 0 { Ok(()) } else { Err("another program already uses this combination".into()) }
 }
 
+#[cfg(windows)]
 fn run_action(app: &AppHandle, id: i32) {
     let app = app.clone();
     std::thread::spawn(move || if id == ID_BOX { crate::duo::chatbox_open(&app) });
 }
 
+#[cfg(windows)]
 fn spawn_thread(app: AppHandle, rx: mpsc::Receiver<Cmd>) {
     std::thread::spawn(move || {
         let mut msg: MSG = unsafe { std::mem::zeroed() };
@@ -105,6 +121,18 @@ fn spawn_thread(app: AppHandle, rx: mpsc::Receiver<Cmd>) {
                 if msg.message == WM_HOTKEY { run_action(&app, msg.wParam as i32); }
             }
             std::thread::sleep(Duration::from_millis(40));
+        }
+    });
+}
+
+/// No global shortcut outside Windows yet: nothing is registered, and a combination is answered with the reason, so that Settings says it
+/// and it is not saved as if it worked.
+#[cfg(not(windows))]
+fn spawn_thread(_app: AppHandle, rx: mpsc::Receiver<Cmd>) {
+    std::thread::spawn(move || {
+        while let Ok(Cmd::Apply(c, reply)) = rx.recv() {
+            let e1 = (!c.r#box.is_empty()).then(|| "there is no global shortcut on this system yet".to_string());
+            let _ = reply.send((e1, None));
         }
     });
 }
