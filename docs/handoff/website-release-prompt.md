@@ -34,6 +34,24 @@ Summarise what changed, list what you did not verify (the state on the Pages hos
 
 ---
 
+## 0.12.0 (prepared 2026-12-25; act on it only after the author has published it): Paws visits, Groq is gone, the right click changed
+
+Several sentences on the site become untrue the moment 0.12.0 is out, in all three languages. Read the 0.12.0 entry of `CHANGELOG.md`, the Paws bullet of `docs/privacy.md`, and ADR-0205, ADR-0206 and ADR-0207.
+
+- **The Pages build** passed offline on the release branch (26 pages) with the new README and changelog, so a green build does not show that these sentences are right.
+- **Must change:**
+  - **Groq** is no longer offered: `f3_p`, `a1`, `a6`, `glance`, the API-key section of the privacy page, Adding an AI brain and `fl3`. The brains are Gemini, Claude and OpenAI; only Gemini has a free tier and only Gemini has been tried with a real key. A stored Groq key is deleted at the first start.
+  - **The right click** asks Peak to step aside and a double right click sends it to its usual place. There is no push any more: `f2_p`, `g8`, `cap_push`, `fl2`, the gesture table and the right-click demo.
+  - **The daily cap** (`a7`): 60 chats, or 120 on a day Paws has joined, one count for both pets.
+  - **Memory** (`f6_p` and the FAQ): about 100 to 120 MB with Peak alone; about 180 MB while Paws visits or the chat box is open, with short peaks up to about 215 MB. Measured on one laptop.
+  - **The tray menu** has no Show / Hide item; a click on the icon still does it.
+  - **The pet can no longer be named**, if the site says so anywhere.
+  - **The privacy page** needs the Paws facts and the kept days (sent with each chat under the noted-facts switch).
+- **What to say about Paws:** Peak's dog, who visits the chat when invited and goes home when asked; nothing changes for a person who never invites Paws. Without a key Paws has a few scripted lines. Paws is a visitor: never write that Paws or Peak misses, waits for or needs the person.
+- **What not to say:** that Paws was tried with a real model (it was not), that the Japanese was read by a native speaker, or that Peak looks at a picture of the screen (Previews only, ADR-0207).
+- **SEO and GEO:** one plain sentence near the features in each language, for example "Peak's dog, Paws, can visit the chat". Propose to the author, as a multiple choice, whether Story Chapter 2 is linked from it; its note says Paws is not in the app, which is no longer true once this is out.
+- **GitHub keeps the newest two Stable releases:** `v0.12.0` and `v0.10.0` (`v0.8.1` is deleted when 0.12.0 is published).
+
 ## 0.10.0 (published 2026-11-14): one new thing to show, nothing to restructure
 - **The Pages build:** the README changed its status line (v0.10.0); `docs/features.md` has a new bullet (it steps aside when asked) and a new row (double right-click, or type xê ra, move over, どいて); `CHANGELOG.md` has a new first entry whose first sentence is the short bold **"You can ask Peak to step aside."** (the home page shows it). The entry does not name Previews or test builds, as the build requires (ADR-0101).
 - **What to say, if the site has a features list or an FAQ:** you can ask Peak to get out of the way by double right-clicking it or typing a short phrase; it walks away from the pointer and never leaves; in a light chat, "go away" is taken as a joke unless said three times; the date and part of the day are now right in the model's own lines. Nothing needs a new page. For SEO and answer engines (GEO): keep the short plain sentence "You can ask Peak to step aside" near the features, in the three languages.
