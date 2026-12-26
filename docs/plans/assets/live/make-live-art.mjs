@@ -50,7 +50,7 @@ save("still.webp", await evaluate(`(() => { const c = document.createElement("ca
 writeFileSync(new URL("curves.json", OUT), JSON.stringify(grab("CURVES")));
 // C5's painter as written
 const painter = readFileSync(new URL("room.js", import.meta.url), "utf8").replaceAll("\r\n", "\n");
-writeFileSync(new URL("site/live-light.js", ROOT), "// Made by sketches-live/make-live-art.mjs from C5's sketches-live/day-14/room.js: change it there.\n" + painter);
+writeFileSync(new URL("site/live-light.js", ROOT), "// Made by docs/plans/assets/live/make-live-art.mjs from room.js beside it: change it there.\n" + painter);
 console.log("art", (total / 1024).toFixed(0), "KB");
 send("Browser.close", {});
 await wait(1000);

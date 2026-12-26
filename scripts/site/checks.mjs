@@ -21,8 +21,8 @@ import { COMIC, COMIC_KIND, hasComic } from "../../site/comic.mjs";
 
 /** The size budget (ADR-0040 N5): what the browser must download to show a page stays small. Limits are in bytes. */
 export const BUDGET = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024, liveGzip: 30 * 1024 };
-/** The scripts only the Live page loads: they have their own budget, with the rig they use (ADR-0209, proposed). */
-const LIVE_ONLY = /[\\/]live(-day|-light|-weather|-room|-peak)?\.js$/;
+/** The scripts only the Live page loads: they have their own budget (ADR-0209). The painted page loads no cat rig. */
+const LIVE_ONLY = /[\\/]live(-day|-air|-light|-weather|-room|-peak)?\.js$/;
 
 /** All .js files under a directory (the scripts a page loads: the page script, the rig and the tour). */
 function jsFiles(dir) {
@@ -35,7 +35,7 @@ export function sizeProblems({ pages, out }, limits = BUDGET) {
   const size = (files) => files.reduce((n, file) => n + gzipSync(readFileSync(file)).length, 0);
   const all = jsFiles(out);
   const scripts = size(all.filter((f) => !LIVE_ONLY.test(f)));
-  const live = size(all.filter((f) => LIVE_ONLY.test(f) || /[\\/]peak[\\/]/.test(f)));
+  const live = size(all.filter((f) => LIVE_ONLY.test(f)));
   if (live > limits.liveGzip) problems.push(`size: the scripts of the Live page are ${(live / 1024).toFixed(1)} KB gzipped, over the budget of ${(limits.liveGzip / 1024).toFixed(0)} KB`);
   if (scripts > limits.scriptsGzip) problems.push(`size: the scripts are ${(scripts / 1024).toFixed(1)} KB gzipped, over the budget of ${(limits.scriptsGzip / 1024).toFixed(0)} KB`);
   for (const p of pages) {

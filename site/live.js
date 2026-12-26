@@ -1,16 +1,18 @@
 // The Live page (ADR-0209, proposed): C5's accepted curtain and day. Peak at the window; the light is
 // that of the hour in Hanoi, from that date's sunrise and sunset; the curtain hangs, a gust fills it, and it falls again. When a gust comes
-// is fixed by the date (live-day.js), so everyone sees the same one. Nothing to operate, and no word names a place or an hour. Peak sits by
+// is fixed by the date (live-day.js), and between gusts the hem, a small puff and a passing cloud (live-air.js), so everyone sees the same. Nothing to operate, and no word names a place or an hour. Peak sits by
 // day, naps after noon and sleeps at night; someone watching sees the picture sink into the wall's blue and come back with the new pose. Rain and drizzle hang the curtain still; under cloud it
-// still moves. Between gusts the picture is painted every ten seconds; nothing while the page is hidden. Reduced motion: the hour, without gusts. No WebGL, WebGL
+// still moves. Between gusts a picture is painted when the air says one is worth it; nothing while the page is hidden. Reduced motion: the hour, still. No WebGL, WebGL
 // lost, no script or a picture that does not come: the still painting. Without WebGL none of the pictures is fetched.
-// Everything painted is C5's one module (live-light.js, from sketches-live/day-14); this file keeps the time, the weather and the pose.
+// Everything painted is C5's one module (live-light.js, from docs/plans/assets/live/room.js); this file keeps the time, the weather and the pose.
+import { airAt } from "./live-air.js";
 import { GUST, gustAt, poseAt, roomTime, sunTimes } from "./live-day.js";
 import { Room } from "./live-light.js";
 
 const W = 1672, H = 941; // the painting
 const FROM = 2, TO = 18.4, FRAME_MS = 32; // seconds of C5's round in which anything moves; 30 pictures a second at most
-const STILL_MS = 10_000; // between gusts the clouds still drift: one picture this often (C5)
+const STILL_MS = 10_000; // the pose and the weather move on in steps of this; with reduced motion it is also how often a picture is painted
+const DIE_MS = 8_000; // when rain comes the air dies down within this
 const FOCUS_X = 0.33, FOCUS_Y = 0.62; // what stays in view when the frame is narrower, and how much of a height crop comes off the top
 const MAX_CROP = 0.75; // never show less than this share of the height: a very low window gets the wall's colour at the sides
 
@@ -83,10 +85,15 @@ async function start() {
   const seconds = () => (calm ? 100 : performance.now() / 1000); // what moves the drops; reduced motion holds them
   const sheet = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c.getContext("2d"); };
 
-  /** One picture: the curtain at second t of its round (0 = at rest), in the light and weather of the moment. */
+  let air = null, damp = 1, eased = 0; // what airAt() last said, and how much of it the rain has left
+  /** One picture: the curtain at second t of its round (0 = at rest, or in the air), in the light and weather of the moment. */
   function draw(t) {
-    const at = now(), sun = sunTimes(at);
-    room.draw({ t, minute: roomTime(at).second / 60, rise: sun.rise, set: sun.set, ...sky, sec: seconds(), ...pose });
+    const at = now(), sun = sunTimes(at), minute = roomTime(at).second / 60;
+    const clock = performance.now(), aim = goal.wet || sky.wet ? 0 : 1, step = (clock - eased) / DIE_MS;
+    damp = eased ? damp + Math.max(-step, Math.min(step, aim - damp)) : aim;
+    eased = clock;
+    air = calm ? null : airAt(at, { minute, rise: sun.rise, set: sun.set, gust: t > 0, damp, sun: sky.sun });
+    room.draw({ t, minute, rise: sun.rise, set: sun.set, ...sky, sec: seconds(), ...pose, air });
     scene.dataset.paints = Number(scene.dataset.paints || 0) + 1;
   }
 
@@ -194,7 +201,15 @@ async function start() {
     if (!falling()) return wait(); // the rain is over, or has turned to drizzle
     later(pour);
   });
-  /** Sleep until the next gust; if one is blowing, join it. In rain the curtain hangs still and only the drops move. */
+  /** Between the gusts: a picture whenever the air says one is worth painting, and every ten seconds what a still picture does (pose, weather). */
+  const breathe = safe(() => {
+    // a gust is joined only when it is dry, as wait() does: otherwise the two would call each other on every frame
+    if (falling() || (!sky.wet && !goal.wet && gustAt(now()).gust > 0)) return wait();
+    if (Math.floor(now() / STILL_MS) === shown) draw(0);
+    else atRest();
+    soon = setTimeout(() => (raf = requestAnimationFrame(breathe)), Math.max(4, Math.min(air.every, gustAt(now()).left) - 12));
+  });
+  /** Join the gust that blows, or go on in the air until one does. In rain the curtain hangs still and only the drops move. With reduced motion, sleep. */
   const wait = safe(() => {
     stop();
     if (document.hidden) return;
@@ -215,8 +230,8 @@ async function start() {
       return;
     }
     atRest();
-    const still = STILL_MS - (now() % STILL_MS);
-    timer = setTimeout(wait, Math.max(200, Math.min(calm ? still : state.left, still) + 20));
+    if (!calm) return (raf = requestAnimationFrame(breathe));
+    timer = setTimeout(wait, Math.max(200, STILL_MS - (now() % STILL_MS) + 20));
   });
 
   // before anything is awaited: a context lost while the weather is on its way must find the teardown in place

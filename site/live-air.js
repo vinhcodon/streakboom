@@ -1,0 +1,37 @@
+// What the air and the light do on the Live page at a moment, between the big gusts (ADR-0209 points 23 to 25). Pure: everything comes from the
+// time, so everyone sees the same. Between two gusts there is one small puff, and one of these: a thin cloud passes before the sun (by day), or
+// the hem hangs wholly still for a while. One thing at a time; after a gust at least 30 seconds with only the hem. At night half as many puffs.
+import { GUST, gustOf, nightAt } from "./live-day.js";
+const clamp = (v) => Math.min(1, Math.max(0, v)), ease = (a, b, v) => (1 - Math.cos(Math.PI * clamp((v - a) / (b - a)))) / 2;
+const dice = (n, salt) => { let r = Math.imul(n ^ salt, 0x9e3779b1); r ^= r >>> 15; r = Math.imul(r, 0x85ebca6b); r ^= r >>> 13; let t = r >>> 0; return () => { t = (t + 0x6d2b79f5) >>> 0; let q = Math.imul(t ^ (t >>> 15), 1 | t); q ^= q + Math.imul(q ^ (q >>> 7), 61 | q); return ((q ^ (q >>> 14)) >>> 0) / 4294967296; }; };
+const TAIL = 2.5; // the hem answers a puff a little later than the rail
+
+/** What lies between the gust of a slot and the next one; seconds as gustOf() counts them. */
+let kept = {};
+export function planOf(slot) {
+  if (kept[slot]) return kept[slot];
+  const d = dice(slot, 0x51ed27), here = gustOf(slot), next = gustOf(slot + 1), night = nightAt(slot * GUST.every);
+  const from = here === null ? slot * GUST.every + 4 : here + GUST.length + 32, to = (next ?? (slot + 1) * GUST.every) - 6;
+  const puff = { len: 7 + 3 * d(), amp: (.13 + .07 * d()) * (night ? .5 : 1) }, light = { len: 30 + 14 * d(), amp: .6 + .4 * d() }, still = { len: 10 + 10 * d() };
+  const cloud = d() < .6 && !night, second = cloud ? light : still, list = d() < .5 ? [puff, second] : [second, puff];
+  if (night && here !== null) list.splice(list.indexOf(puff), 1); // at night half as many
+  const long = (e) => e.len + (e === puff ? TAIL : e === still ? 10 : 0); let spare = to - from - list.reduce((n, e) => n + long(e) + 3, 0), at = from;
+  for (const e of list) { const gap = spare * d() * .8; spare -= gap; at += gap; e.start = at; at += long(e) + 3; }
+  if (Object.keys(kept).length > 20) kept = {};
+  return (kept[slot] = { from, to, puff: list.includes(puff) ? puff : null, light: cloud ? light : null, still: cloud ? null : still });
+}
+/**
+ * ms: the moment; minute, rise, set as given to draw(). gust: true while a big gust blows. damp: 1, going to 0 within some seconds when rain comes (live.js moves it).
+ * The answer goes to room.draw({ ..., air }). every: milliseconds until the next picture is worth painting.
+ */
+export function airAt(ms, { minute, rise, set, gust = false, damp = 1, sun = 1 }) {
+  const s = (ms + 252e5) / 1000, slot = Math.floor(s / GUST.every), next = gustOf(slot + 1), here = gustOf(slot), last = gustOf(slot - 1);
+  let p = planOf(slot); if (here !== null && s < here) p = planOf(slot - 1);
+  const since = Math.min(...[here, last].filter((g) => g !== null && s >= g).map((g) => s - g - GUST.length), 99), till = Math.min(...[here, next].filter((g) => g !== null && g >= s).map((g) => g - s), 99);
+  const dark = Math.max(ease(set + 30, set + 90, minute), 1 - ease(rise - 60, rise - 10, minute)), q = p.still, still = q ? ease(q.start, q.start + 5, s) * (1 - ease(q.start + 5 + q.len, q.start + 10 + q.len, s)) : 0;
+  let sway = gust ? 0 : ease(0, 6, since) * ease(0, 5, till) * (1 - still) * (1 - .5 * dark) * damp; if (sway < .004) sway = 0;
+  let puff = null; if (p.puff && !gust && damp > 0) { const age = s - p.puff.start; if (age > 0 && age < p.puff.len + TAIL) puff = { age, len: p.puff.len, amp: p.puff.amp * damp }; }
+  let light = 0; if (p.light && sun === 1) { const sec = Math.floor(s * 2) / 2, a = (sec - p.light.start) / p.light.len; if (a > 0 && a < 1) light = p.light.amp * ease(0, .45, a) * (1 - ease(.55, 1, a)) * ease(rise + 40, rise + 50, minute) * (1 - ease(set - 14, set - 4, minute)) * damp; }
+  const TICK = damp ? 2.5 : 5; // the clouds move on, twice as fast as they did
+  return { s, sway, puff, light, sky: Math.floor(s / TICK) * TICK / 60 * 2 % 100000, every: puff ? 32 : sway ? 76 : light ? 500 - (s * 1000) % 500 : Math.min(TICK - s % TICK, 1) * 1000 };
+}

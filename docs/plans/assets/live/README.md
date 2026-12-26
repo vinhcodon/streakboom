@@ -4,4 +4,4 @@
 
 - `cloth/shot.html`: C5's accepted curtain: the layers and curves, and the still painting.
 - `day/`: the day's paintings and masks (C5, day-11).
-- `room.js`: C5's painter (day-14), copied as it is into `site/live-light.js`. Its first line still names the working folder it came from, `sketches-live/`, which is not in the repository; change the painter here.
+- `room.js`: C5's painter (day-15, with the air), copied as it is into `site/live-light.js`. Its first line still names the working folder it came from, `sketches-live/`, which is not in the repository; change the painter here.

@@ -4,7 +4,7 @@ Run only after Vinh orders publishing and the Pages workflow has finished. Write
 
 ## The files
 1. Note the commit that was deployed. Build the same commit on this machine (`node scripts/build-site.mjs`).
-2. Line endings differ between a Windows build and the Linux one: compare with CRLF turned into LF. Fetch `live.js`, `live-day.js`, `live-light.js`, `live-weather.js`, `style.css`, the three Live pages and every file under `/assets/live/`, and compare SHA-256 with `_site/`. Expected differences: the `?v=` marks and the download counter if the workflow fills it. Anything else is a failure.
+2. Line endings differ between a Windows build and the Linux one: compare with CRLF turned into LF. Fetch `live.js`, `live-day.js`, `live-light.js`, `live-air.js`, `live-weather.js`, `style.css`, the three Live pages and every file under `/assets/live/`, and compare SHA-256 with `_site/`. Expected differences: the `?v=` marks and the download counter if the workflow fills it. Anything else is a failure.
 3. `node scripts/site/livecheck.mjs` is clean, with no page "not checked".
 
 ## The three pages: `/live/`, `/vi/live/`, `/ja/live/`
@@ -27,6 +27,11 @@ Run only after Vinh orders publishing and the Pages workflow has finished. Write
 ## The loading and the old addresses
 15. A slow load shows the wall’s blue, then the running picture comes up softly; the still painting appears only after 10 seconds of waiting, or at once without script or WebGL.
 16. `/live/still/`, `/vi/live/still/` and `/ja/live/still/` answer 404.
+
+## The air between the gusts
+17. Watched for three minutes on a dry day: the hem sways a little, one gust comes, nothing blinks or jumps.
+18. In rain or drizzle the curtain hangs still within seconds, also when the record changes while the page is open.
+19. With reduced motion nothing moves; a hidden tab paints nothing (`data-paints` on `#live-canvas` stands still).
 
 ## Not covered here
 A phone and Safari in the hand, the long memory run, and Worker behaviour that has not happened yet (304, a failure, KV at night).
