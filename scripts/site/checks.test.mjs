@@ -504,3 +504,18 @@ test("the menu's Live has a still dot, by style alone, and nothing else has it (
   assert.ok(!/animation|transition/.test(rules[0]), "still");
   for (const path of ["/", "/vi/", "/ja/"]) assert.ok(page(clone(), path).html.match(/<nav aria-label="Main">[\s\S]*?<\/nav>/)[0].includes('href="' + path + 'live/"'), path);
 });
+
+test("the menu fades only under 320 px, and its focus ring stays inside the scrolling row", () => {
+  const css = readFileSync(new URL("../../site/style.css", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+  const faded = [...css.matchAll(/\.nav nav \{[^}]*mask-image/g)];
+  assert.equal(faded.length, 1);
+  assert.ok(css.slice(0, faded[0].index).trimEnd().endsWith("@media (max-width: 319px) {"));
+  assert.match(css, /\.nav nav a:focus-visible \{ outline-offset: -3px; \}/);
+  assert.match(css, /\.nav nav:has\(:focus-visible\) \{ flex-wrap: wrap;/);
+});
+
+test("Live's fallback painting is never started over, and reduced motion has no fades", () => {
+  const css = readFileSync(new URL("../../site/style.css", import.meta.url), "utf8");
+  assert.equal(css.match(/\.live-scene\.plain[^{]*\{([^}]*)\}/)[1].trim(), "animation-delay: 0s;", "a new animation name or opacity would hide a painting already shown");
+  assert.match(css, /prefers-reduced-motion: reduce\) \{[^\n]*\r?\n\s*\.live-stage > canvas \{ animation: none; \}\r?\n\s*\.live-scene \.live-stage > img \{ animation-duration: 0s; \}/);
+});

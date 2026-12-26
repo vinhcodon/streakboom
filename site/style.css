@@ -170,16 +170,15 @@ summary h3 { display: inline; font-size: inherit; font-weight: 600; margin: 0; }
 }
 
 /* The header: below 1000px the link row moves under the brand and the language links and scrolls sideways instead of
-   squeezing (the Japanese labels are long); the fade hints that there is more. */
+   squeezing (the Japanese labels are long). */
 .nav nav a { white-space: nowrap; }
+.nav nav a:focus-visible { outline-offset: -3px; } /* inside the link: the scrolling row would cut a ring around it */
 @media (max-width: 1000px) {
   .nav { flex-wrap: wrap; }
   .langs { margin-left: auto; }
   .nav nav {
     order: 3; flex-basis: 100%; margin-left: -10px; overflow-x: auto;
     scrollbar-width: none; -webkit-overflow-scrolling: touch;
-    -webkit-mask-image: linear-gradient(to right, #000 88%, transparent);
-    mask-image: linear-gradient(to right, #000 88%, transparent);
   }
   .nav nav::-webkit-scrollbar { display: none; }
 }
@@ -316,9 +315,9 @@ html[data-want="en"] a.lang[hreflang="en"], html[data-want="vi"] a.lang[hreflang
   .sticker-search-status { margin-top: 2px; }
   .sticker-recent, .sticker-popular { margin-bottom: 20px; }
 }
-/* the four menu links fit a phone from 360 px in the three languages, with no fade at the right edge (ADR-0053, amended); the fade and the swipe stay only for a window under 320 px (ADR-0209) */
+/* the four menu links fit a phone from 320 px in the three languages; only a window under that gets the fade at the right edge and the swipe (ADR-0053, ADR-0209) */
 @media (max-width: 760px) {
-  .nav nav { gap: 0; -webkit-mask-image: none; mask-image: none; }
+  .nav nav { gap: 0; }
 }
 @media (max-width: 319px) {
   .nav nav { -webkit-mask-image: linear-gradient(to right, #000 88%, transparent); mask-image: linear-gradient(to right, #000 88%, transparent); }
@@ -407,6 +406,11 @@ html[data-want="en"] a.lang[hreflang="en"], html[data-want="vi"] a.lang[hreflang
   .chapters-wide a[aria-current="page"] { color: var(--ink); }
 }
 
+/* a row too narrow for the four links: with the keyboard in it, it wraps, so the link in focus is never half hidden or faded */
+@media (max-width: 359px) {
+  .nav nav:has(:focus-visible) { flex-wrap: wrap; -webkit-mask-image: none; mask-image: none; }
+}
+
 /* the Live page is one wide picture (ADR-0209) */
 /* the dot at Live's upper corner (ADR-0209): a mark of place, still, not of broadcasting. It takes its own room, so the space to the next item is measured from its halo */
 .nav nav a[href$="/live/"]::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 3px; vertical-align: .62em; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 3px rgba(245, 184, 61, .32); }
@@ -421,12 +425,14 @@ body:has(.live-scene) { overflow-x: clip; }
 @keyframes live-up { from { opacity: 0; } }
 @media (scripting: enabled) {
   .live-scene .live-stage > img { opacity: 0; animation: live-in 1s 10s forwards; }
-  .live-scene.plain .live-stage > img { opacity: 1; animation: live-up 1s; }
+  .live-scene.plain .live-stage > img { animation-delay: 0s; } /* the same animation, not a new one: a painting already shown stays */
 }
 @keyframes live-in { to { opacity: 1; } }
 .live-stage > canvas { animation: live-up 1s; }
+@media (prefers-reduced-motion: reduce) { /* no fades; the ten seconds stay */
+  .live-stage > canvas { animation: none; }
+  .live-scene .live-stage > img { animation-duration: 0s; }
+}
 .live-foot { margin: 10px auto 18px; padding: 0 16px; max-width: 960px; text-align: center; font-size: 13px; color: var(--muted); }
 @media (max-width: 600px) { .live-scene { height: min(125vw, calc(100vh - 190px)); height: min(125vw, calc(100svh - 190px)); } }
 @media (min-width: 640px) { .grid.trio { grid-template-columns: repeat(3, 1fr); } }
-/* the still picture of Live: no script sizes it, so CSS frames it as live.js's size() does: cover, never less than 3/4 of the height,
-   the window at a third of the width, 0.62 of a height crop off the top. Change the two together */

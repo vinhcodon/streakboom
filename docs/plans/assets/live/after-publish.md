@@ -4,7 +4,7 @@ Run only after Vinh orders publishing and the Pages workflow has finished. Write
 
 ## The files
 1. Note the commit that was deployed. Build the same commit on this machine (`node scripts/build-site.mjs`).
-2. Line endings differ between a Windows build and the Linux one: compare with CRLF turned into LF. Fetch `live.js`, `live-day.js`, `live-light.js`, `live-weather.js`, `style.css`, the six Live pages and every file under `/assets/live/`, and compare SHA-256 with `_site/`. Expected differences: the `?v=` marks and the download counter if the workflow fills it. Anything else is a failure.
+2. Line endings differ between a Windows build and the Linux one: compare with CRLF turned into LF. Fetch `live.js`, `live-day.js`, `live-light.js`, `live-weather.js`, `style.css`, the three Live pages and every file under `/assets/live/`, and compare SHA-256 with `_site/`. Expected differences: the `?v=` marks and the download counter if the workflow fills it. Anything else is a failure.
 3. `node scripts/site/livecheck.mjs` is clean, with no page "not checked".
 
 ## The three pages: `/live/`, `/vi/live/`, `/ja/live/`
