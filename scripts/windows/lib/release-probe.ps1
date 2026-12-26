@@ -130,9 +130,13 @@ $script:WatchMainCs = @'
 namespace ReleaseProbe {
   // The watch as a process of its own (rcwatch-<hash>.exe, compiled by Start-ConnWatch into the run's folder): arguments dry file, every ms, stall ms,
   // the script's pid, and a dry fault; stdin "target <pid> <utc ticks>", then "stop"; stdout "ready" once warm, then the result lines and "end".
+  // stdin is read as UTF-8 with a byte-order mark skipped, whatever the console's code page: started from a console with input code page 65001, .NET
+  // Framework writes that mark into the pipe before the first command, and "target" was not recognised (T6 slot, 2026-12-26). A command that still cannot
+  // be read, or a target that never came, is an error of its own in the result, and no gap is given: there was no target to measure one from.
   // It always ends: on "stop", when its stdin closes (the script ended or was killed, so the pipe broke), and when the script's process is gone
   // (waited on by handle, so a reused pid cannot keep it alive).
   public static class WatchMain {
+    static string Ascii(string s) { var b = new System.Text.StringBuilder(); foreach (char c in s) { if (b.Length > 80) { b.Append("..."); break; } if (c >= ' ' && c <= '~') b.Append(c); else b.Append("\\u" + ((int)c).ToString("x4")); } return b.ToString(); }
     static string F(double v) { return v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture); }
     public static int Main(string[] a) {
       try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
@@ -142,11 +146,14 @@ namespace ReleaseProbe {
       var w = new Watch(a[0] == "-" ? "" : a[0], int.Parse(a[1]), int.Parse(a[2]));
       w.Begin(); w.Warm.WaitOne(10000);
       if (fault != "silent") { Console.WriteLine("ready"); Console.Out.Flush(); } // dry: "silent" never says ready
-      string line;
-      while ((line = Console.ReadLine()) != null) {
-        var p = line.Split(' ');
-        if (p[0] == "target") { w.Target(int.Parse(p[1]), long.Parse(p[2])); if (fault == "die") { Thread.Sleep(1000); Environment.Exit(4); } } // dry: "die" ends in the case
+      TextReader commands = Console.In;
+      commands = new StreamReader(Console.OpenStandardInput(), System.Text.Encoding.UTF8, true); // [check:watch-stdin]
+      string line, bad = ""; bool aimed = false;
+      while ((line = commands.ReadLine()) != null) {
+        var p = line.Split(' '); int pid; long ticks;
+        if (p[0] == "target" && p.Length == 3 && int.TryParse(p[1], out pid) && long.TryParse(p[2], out ticks) && pid > 0) { w.Target(pid, ticks); aimed = true; if (fault == "die") { Thread.Sleep(1000); Environment.Exit(4); } } // dry: "die" ends in the case
         else if (p[0] == "stop") break;
+        else if (bad.Length == 0) bad = "the watch could not read a command: '" + Ascii(line) + "'";
       }
       long stopAt = DateTime.UtcNow.Ticks;
       bool joined = w.Halt(5000);
@@ -154,11 +161,13 @@ namespace ReleaseProbe {
       lock (w) {
         end = (stopAt - w.LastTicks) / 10000.0; gap = w.MaxGap; at = w.MaxGapAt;
         why = "sleep " + F(w.GapSleepMs) + " ms, table read " + F(w.GapReadMs) + " ms, collections " + w.GapGc;
-        if (end > gap) { gap = end; at = (w.LastTicks - w.StartTicks) / 10000.0; why = "from the last sample to the stop"; }
+        if (!aimed) { gap = 0; at = 0; why = "no target"; if (bad.Length == 0) bad = "the watch was never given its target"; }
+        else if (end > gap) { gap = end; at = (w.LastTicks - w.StartTicks) / 10000.0; why = "from the last sample to the stop"; }
       }
       Console.WriteLine("result " + w.Samples + " " + F(gap) + " " + F(at) + " " + (joined && w.Finished ? "1" : "0"));
       Console.WriteLine("why " + why);
-      if (w.Error.Length > 0) Console.WriteLine("error " + w.Error.Replace("\r", " ").Replace("\n", " "));
+      string error = w.Error.Length > 0 && bad.Length > 0 ? w.Error + "; " + bad : w.Error + bad;
+      if (error.Length > 0) Console.WriteLine("error " + error.Replace("\r", " ").Replace("\n", " "));
       foreach (var c in w.ConnList()) Console.WriteLine("conn " + c);
       Console.WriteLine("end"); Console.Out.Flush();
       return 0;
@@ -269,6 +278,16 @@ function Get-BuildCommit([string]$Exe) { $p = "$Exe.build.json"; if (Test-Path -
 function Get-StartFolder([string[]]$Own, [string[]]$Other, [DateTime]$Since) {
   $newer = { param($fs) @(foreach ($f in $fs) { if (Test-Path -LiteralPath $f) { Get-ChildItem -LiteralPath $f -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -gt $Since -or $_.CreationTimeUtc -gt $Since } | ForEach-Object { $_.FullName } } }) }
   [pscustomobject]@{ own = (& $newer $Own); other = (& $newer $Other) }
+}
+# When the first of the given files was written, in seconds after $Since (its creation, or its last write if it was there before); $null if none can be read.
+function Get-FirstWriteSec([string[]]$Files, [DateTime]$Since) {
+  $first = $null
+  foreach ($p in $Files) {
+    $i = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; if (-not $i) { continue }
+    $t = if ($i.CreationTimeUtc -gt $Since) { $i.CreationTimeUtc } else { $i.LastWriteTimeUtc }
+    if ($null -eq $first -or $t -lt $first) { $first = $t }
+  }
+  if ($null -eq $first) { $null } else { ($first - $Since).TotalSeconds }
 }
 
 # The no-provider guarantee (the coordinator's choice, 2026-12-25): the build's commit contains the commit that makes the provider guard refuse the releasecheck

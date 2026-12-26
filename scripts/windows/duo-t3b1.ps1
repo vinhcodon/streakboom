@@ -697,6 +697,9 @@ try {
 
   if ($list -contains "hidden") {
     Note "CASE" "hidden: solo, Peak hidden by the tray, the shortcut shows it and opens the input"
+    # the input takes the keyboard from a developer command only when Windows allows it, as in dblclick: started 25 s after a real click, the bubble showed
+    # but did not come to the front (T6 slot, 2026-12-26; the cause is likely, not proven)
+    WaitIdle
     [void](Cmd "press:tray"); [void](WaitShown $PEAK $false 3000)
     $t = Cmd "press:shortcut"
     Check ((Route $t "shortcut") -eq "SoloInput { show_peak: true }") "hidden: routed to show Peak and open the input"
