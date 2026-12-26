@@ -1,60 +1,56 @@
 # The website
 
-The static website (streakboom.com) is owned by the website session; the app session does not edit `site/` or `scripts/site/` and tells it what changed through [`handoff/website-release-prompt.md`](handoff/website-release-prompt.md). **This file is the website session's: it is rewritten when the site changes (last checked 2026-11-13).**
+streakboom.com belongs to the website session: the app session does not edit `site/` or `scripts/site/` and tells it what changed through [`handoff/website-release-prompt.md`](handoff/website-release-prompt.md). This file is rewritten when the site changes (last checked 2026-12-27).
 
 ## What it is
-Static pages with no framework, no bundler, no npm dependency and no third-party script except the measurement tools the author has approved and listed in ADR-0096 (today the Cloudflare Web Analytics script, added by Cloudflare itself in `auto` mode; Microsoft Clarity is switched on by its project id in `scripts/site/catalog/measurement.json` (empty = off), ADR-0118), built by `node scripts/build-site.mjs` (Node 24) into `_site/` and served by **GitHub Pages** (ADR-0034). Every fact is in the HTML, so no script is needed to read it.
+Static pages with no framework, no bundler and no npm dependency, built by `node scripts/build-site.mjs` (Node 24) into `_site/`, served by **GitHub Pages** (ADR-0034) **behind Cloudflare's proxy** (a Transform Rule sets `cache-control: public, max-age=600, no-transform`, so Cloudflare adds no script of its own). Every fact is in the HTML. The only third-party scripts are the two approved measurement tools (ADR-0096, ADR-0118; switches in `scripts/site/catalog/measurement.json`):
 
-| Pages | Addresses |
+- **Cloudflare Web Analytics**, mode `manual`: the build puts the tag in the page; it runs for every visitor.
+- **Microsoft Clarity**: at once for visitors in Vietnam and Japan, for others after Accept, never with Do Not Track or Global Privacy Control, never on the Live pages. Known gap: no consent signal is sent for EEA, UK and Swiss visitors, so by [Microsoft's page](https://learn.microsoft.com/en-us/clarity/setup-and-installation/consent-mode) (updated 2025-12-05, enforced from 2025-10-31) Clarity sets no cookies for them; not tested by us.
+
+| Pages (EN at the root, `/vi/`, `/ja/`) | Address |
 |---|---|
-| Home (install, the promises, features, install steps, **Code signing policy**, FAQ, the newest update) | `/`, `/vi/`, `/ja/` |
-| How it works | `/how-it-works/`, `/vi/how-it-works/`, `/ja/how-it-works/` |
-| Privacy | `/privacy/`, `/vi/privacy/`, `/ja/privacy/` |
-| Story behind Peak (the author's text word for word, two voices; the Japanese is an AI translation; ADR-0110) | `/story/`, `/vi/story/`, `/ja/story/` |
-| Stickers (the set in the language of the page; tap to copy, a row of recent stickers) | `/stickers/`, `/vi/stickers/`, `/ja/stickers/` |
-| Changelog (English) and its Atom feed | `/changelog/`, `/changelog.xml` |
-| Crawler files | `404.html`, `sitemap.xml` (with the sticker images), `robots.txt`, `llms.txt`, `llms-full.txt`, `downloads.json` (the ledger of the download counter) |
+| Home (install, promises, features, code signing policy, FAQ, newest update) | `/` |
+| How it works | `/how-it-works/` |
+| Live: a painted room with Peak, moving by Hanoi's hour and weather (ADR-0209) | `/live/` |
+| Story of Peak in text, three chapters (ADR-0110; the Japanese is an AI translation) | `/story/`, `/story/chapter-2/`, `/story/chapter-3/` |
+| Story as a comic, **Vietnamese only**, with a full-screen reader; the pictures are AI-made (ADR-0198) | `/vi/story/comic/`, `/vi/story/chapter-2/comic/`, `/vi/story/chapter-3/comic/` |
+| Stickers: tap to copy, search, recent ones | `/stickers/` |
+| Privacy | `/privacy/` |
+| Changelog (English only) and its Atom feed | `/changelog/`, `/changelog.xml` |
+| For crawlers | `404.html`, `sitemap.xml`, `robots.txt`, `llms.txt`, `llms-full.txt`, `downloads.json` |
 
-The Vietnamese and Japanese texts were written by an AI and have no native reader (Japanese is marked beta). All texts are in `site/strings.mjs`.
+The header menu is Live, Story, Stickers, Privacy; How it works and Install are reached from the home page and the footer. The Vietnamese and Japanese texts were written by an AI and have no native reader.
 
-## How it is built and deployed
-- **Deploy:** `.github/workflows/pages.yml` runs on a push to `main` that touches the site sources, `scripts/build-site.mjs`, `scripts/site/`, the app's rig, `tauri.conf.json`, `CHANGELOG.md`, `updates/latest.json`, the sticker folder `docs/plans/assets/stickers/set-v2/` or the workflow itself, **once a day at 03:17 UTC** (the download counter), and by hand (`gh workflow run pages.yml --repo vinhcodon/streakboom`). It builds and checks first; **if one check fails nothing is deployed and the site stays as it was.**
-- **A release redeploys the site by itself** as long as `CHANGELOG.md` has its entry (`## x.y.z (date)` then `- ` lines, the first a short bold sentence). **The release must be published before the build runs:** the Download button is the installer file itself (`releases/download/v<version>/Streakboom_<version>_x64-setup.exe`, ADR-0065) and the Pages build asks GitHub that the release `v<version>` is published (not a draft) and has that file; if not it stops with "there is no published release". Publish the release first; if the push came first, run the workflow again afterwards.
-- **Download counter (ADR-0052, ADR-0053):** the number on the home page counts GitHub downloads of the installer (never installs or people); the build reads the releases from the GitHub API and the previous ledger from the live site, keeps a daily history, and publishes `downloads.json`.
-- **Stickers (ADR-0051, ADR-0053, ADR-0073, ADR-0075):** pages are built from one folder, `docs/plans/assets/stickers/set-v2/` (`vi/`, `en/`, `ja/` pictures and `manifest.json`, the single source of the words, titles, alt texts, `reviewed` flags, licence and font credits). A tap copies the original 360 px PNG; `?px=NN` copies at another size for tests. The saved and recent stickers are kept in the visitor's browser only, by slug, in one key (ADR-0060, ADR-0073, ADR-0079); Peak's lines after a copy and when nothing is found are in `site/strings.mjs` (`st_lines`, `st_night`, `st_search_none`). The row "Peak's picks" above the grid is Vinh's list in `scripts/site/catalog/popular.json` (ADR-0084; edit the list, nothing else). The sticker tags are given by rules (`scripts/site/catalog/`, ADR-0077) and feed the **search** of the sticker pages (`site/search.js`, `site/normalize.js`, two index files by script, `assets/stickers/search-latin.json` and `search-ja.json` (the search is by meaning in any language on any page, ADR-0082), built by `scripts/site/search-index.mjs`); the page Vinh skims is `docs/plans/sticker-tags-proposed.md`, generated by `node scripts/site/tags-report.mjs`.
-- **Language:** each language has its own address with reciprocal `hreflang` and an English `x-default`; a thin dismissible suggestion strip offers the page in the browser's first language the site has (ADR-0067); no redirect, no IP, no location.
-- **Code signing policy (ADR-0076):** the home page says honestly that nothing is signed yet; the SignPath attribution line is added only when the author says the project is approved.
-- **The build checks** (`scripts/site/checks.mjs`, more than a hundred tests in `scripts/site/*.test.mjs`): the version everywhere against `tauri.conf.json` and the newest `CHANGELOG.md` entry; the FAQ in the structured data against the visible FAQ; `hreflang`, canonical links, one `h1`, `alt` text, internal links, the sitemap; the facts in the static HTML; the numbers and phrases of the README (263 hand-written lines, the memory and processor ranges, "just under its feet", the five promise sentences); retired and outdated wording, unbacked claims, health claims, the word "lonely" and streaks, a code-signing promise, the SignPath attribution before approval; the size budget; the sticker set against its manifest; the sticker tags; the Code signing policy section; the Download link. **If you change a sentence of the README that the build checks, tell the website session.**
+## Build and deploy
+- `.github/workflows/pages.yml` runs on a push to `main` that touches the site's sources, **daily at 03:17 UTC** (the download counter) and by hand (`gh workflow run pages.yml --repo vinhcodon/streakboom`). It builds and checks first: **if one check fails nothing is deployed.** After the deploy a live check reads the pages as served.
+- **A release redeploys the site** if `CHANGELOG.md` has its entry. The GitHub release must be published first, with the installer: the Download button is that file (ADR-0065). If the push came first, run the workflow again.
+- **Download counter** (ADR-0052, ADR-0099): GitHub downloads of the installer, never installs or people; the previous ledger comes from the last run's artifact, else from the live site.
+- **The checks** (`scripts/site/checks.mjs` and the tests `scripts/site/*.test.mjs`) hold the version, links, structured data, the privacy words against the switches, banned claims, the size budgets and the numbers of the README (265 hand-written lines and others). **If you change a sentence of the README that the build checks, tell the website session.**
+
+## The two Workers
+| Worker | What it does | Set-up and undo |
+|---|---|---|
+| `streakboom-weather`, at `/weather.json` | MET Norway's forecast for Hanoi, reduced to a few states, for the Live page. Switch: `catalog/weather.json` | [`weather-worker/README.md`](../scripts/site/weather-worker/README.md) |
+| `streakboom-sticker-count`, on workers.dev | Counts sticker copies (ADR-0092), **on**. Switch: the address in `catalog/counting.json` | [`worker/README.md`](../scripts/site/worker/README.md) |
 
 ## Where to edit
-The text of the three languages in `site/strings.mjs` (the build fails if a language lacks a key or a placeholder, or a string is unused); the page layouts, structured data and crawler files in `scripts/site/` (`pages.mjs`, `files.mjs`, `checks.mjs`, `stickers.mjs`, `catalog.mjs`, `downloads.mjs`, `assetversion.mjs`: the hash in the addresses of the stylesheet and scripts, ADR-0087; `counting.mjs` and `worker/`: the counter of sticker copies, off until its address is in `catalog/counting.json`, ADR-0092); the style in `site/style.css`; the scripts in `site/app.js`, `site/peak.js`, `site/stickers.js`.
+- Words of the three languages: `site/strings.mjs` (the build fails on a missing or unused key); the comic's: `site/comic.mjs`; taglines: `scripts/site/taglines.mjs` (ADR-0104).
+- Pages, crawler files and checks: `scripts/site/`; style: `site/style.css`; scripts: `site/*.js`.
+- **Stickers** (ADR-0053, ADR-0073, ADR-0129): from `docs/plans/assets/stickers/set-v2/` and `docs/plans/assets/paws/set-duo-4/` with their manifests. Tags and search: `scripts/site/catalog/`; Peak's picks: `catalog/popular.json` (ADR-0084).
+- **Peak on the pages** is the app's rig, turned into JavaScript in `site/peak/` at each build: the rig files may only use TypeScript that can be erased (`app/src/lib/rig.test.ts` checks it). The Live page has its own painter.
 
-## Peak on the page is the app's own cat
-The build turns `app/src/lib/rig/*.ts` into browser JavaScript in `site/peak/` (generated, git-ignored), so the page cannot drift from the app. Needs Node 22.13 or newer. For that the three rig files may only use TypeScript syntax that can be erased (no `enum`, `namespace` or constructor parameter properties) and may import only each other (`import type` from `../sprites.ts` is fine); a test in `app/src/lib/rig.test.ts` checks it. The interactive Peak follows the pointer, plays a short tour and stops when you touch the page.
+## Preview
+- `node scripts/site-dev.mjs`, then `http://localhost:4173`: builds like the deploy, without the download counter or the release check.
+- Live page at any hour or weather: `node scripts/site/live-preview.mjs`.
+- Icons and share image: `http://localhost:4173/__gen`, Save all.
 
-## Preview and tools
-- **Preview:** `node scripts/site-dev.mjs`, then open `http://localhost:4173`. It builds like the deploy (without the download counter or the release check) and rebuilds on every page request; a failed check is shown as text.
-- **Live build on your machine:** `STREAKBOOM_DOWNLOADS=live node scripts/build-site.mjs` (with a `GITHUB_TOKEN` to lift the rate limit) reads GitHub like the workflow does.
-- **Icons and share image:** with the preview running, open `http://localhost:4173/__gen` and press Save all. It redraws `site/assets/` (favicon, touch icon, header logo, share image) and `assets/peak-icon-1024.png` from the rig. The sticker share picture `site/assets/sticker-preview.png` is a copy of a collage made by the sticker session.
+## Domain and search engines
+- `streakboom.com`, registered at name.com; the records point to GitHub Pages and are proxied by Cloudflare. `www`, `http` and the old `vinhcodon.github.io/streakboom` redirect to it.
+- After changing a share image or a title, Scrape Again in the Facebook Sharing Debugger.
+- **IndexNow** (ADR-0124): a public key in `catalog/indexnow.json`; the workflow sends the sitemap's addresses after a push; a failure never fails the deploy. Cloudflare Crawler Hints is also on.
+- The footer links the Facebook Page (ADR-0134); nothing of Facebook runs on the site.
 
-## Domain and previews
-- **Domain:** `streakboom.com` (registered at name.com). DNS: four `A` records (185.199.108.153, .109.153, .110.153, .111.153) and four `AAAA` records (2606:50c0:8000::153 to 8003::153) for the root, and a `CNAME` for `www` to `vinhcodon.github.io`. The custom domain and Enforce HTTPS are set in the repository's Settings, Pages. `www`, `http` and the old `vinhcodon.github.io/streakboom` address redirect to `https://streakboom.com/`.
-- **Share previews:** Facebook and Zalo cache the title and image of a link. After changing `site/assets/og-image.jpg`, `site/assets/sticker-preview.png` or a page title, press Scrape Again in the Facebook Sharing Debugger.
-
-## Plans
-[`../spec/13-sticker-page.md`](../spec/13-sticker-page.md) and [`plans/sticker-page-plan.md`](plans/sticker-page-plan.md) (the sticker page as a picker); [`plans/website-seo-geo.md`](plans/website-seo-geo.md) (search engines and AI answer engines); the unchecked items are the W- rows of [`plans/verification-debt.md`](plans/verification-debt.md).
-
-- **The slogan and the taglines** (ADR-0104): the fixed slogan is under the name in the header of every page; the home page has a small line above the title with one of twelve taglines (the default is in the HTML, a tiny script picks one at random at each load; no timer, nothing stored). The words are in `site/strings.mjs` (`brand_slogan`, `hero_sub`, `tg1` to `tg12`) and the list in `scripts/site/taglines.mjs`.
-
-## The project dashboard (ADR-0120)
-A private Claude page, "Streakboom Metrics", reads four CSV files made by `node scripts/site/metrics.mjs --out <folder>` from the public download ledger, the GitHub API and the hand-typed `docs/metrics/weekly.csv` (the five numbers the author reads weekly from Cloudflare, Clarity and Search Console). `docs/metrics/README.md` says how to type them and how to refresh. No token is involved.
-
-## IndexNow (ADR-0124)
-`scripts/site/catalog/indexnow.json` holds a public key and a switch. The build serves `<key>.txt` at the root of the site; after a push (not the daily run) the Pages workflow runs `scripts/site/indexnow.mjs`, which posts the sitemap's addresses to `api.indexnow.org`. A failure is a warning in the log, never a failed deploy. Only public addresses and the public key are sent.
-Cloudflare Crawler Hints (Cache, Configuration; a Cloudflare setting turned on by the author on 2026-11-15) also signals changes to the engines that take part; the site's own ping stays.
-
-## The duo stickers (ADR-0129, ADR-0130)
-`scripts/site/stickers.mjs` lists extra sticker sets (`EXTRA_SETS`); the four duo stickers of `docs/plans/assets/paws/set-duo-4/` follow set-v2 as normal stickers (numbers 35 to 38 in the address of the picture, slugs from their manifest) and are tagged by `scripts/site/catalog/overrides.json`. The Pages workflow also runs when that folder changes.
-
-## The Facebook Page (ADR-0134)
-`FACEBOOK_URL` in `scripts/site/facts.mjs` is `https://www.facebook.com/streakboom`. The footer of every page has one link "Facebook" and the `sameAs` of the home pages names it; nothing of Facebook runs, and the build refuses a script, pixel or like button.
+## Numbers and plans
+- A private dashboard (ADR-0120) reads CSV files from `node scripts/site/metrics.mjs`; how to fill them: [`metrics/README.md`](metrics/README.md).
+- [`plans/website-seo-geo.md`](plans/website-seo-geo.md), [`plans/sticker-page-plan.md`](plans/sticker-page-plan.md); what is unchecked: [`plans/verification-debt.md`](plans/verification-debt.md).

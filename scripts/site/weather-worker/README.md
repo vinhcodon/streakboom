@@ -6,7 +6,7 @@
 {"t":1798269300,"sky":"clear","wind":false}
 ```
 
-`t` is the hour the forecast entry is for (seconds since 1970, UTC), `sky` is `clear`, `cloudy`, `drizzle` or `rain`, `wind` is true or false. No key, no secret, no `npm` package, nothing about a visitor. Deploying it changes nothing a visitor sees: the page asks for this file only once `scripts/site/catalog/weather.json` says on, and that waits for the privacy words and the credit.
+`t` is the hour the forecast entry is for (seconds since 1970, UTC), `sky` is `clear`, `cloudy`, `drizzle` or `rain`, `wind` is true or false. No key, no secret, no `npm` package, nothing about a visitor. It is deployed and in use: the Live page asks for this file because `scripts/site/catalog/weather.json` says on, with the privacy words and the credit beside it. With the file off, the page asks for nothing.
 
 ## Who does what
 
