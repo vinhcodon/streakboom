@@ -10,7 +10,7 @@ import { GUST, gustAt, poseAt, roomTime, sunTimes } from "./live-day.js";
 import { Room } from "./live-light.js";
 
 const W = 1672, H = 941; // the painting
-const FROM = 2, TO = 18.4, FRAME_MS = 32; // seconds of C5's round in which anything moves; 30 pictures a second at most
+const FROM = 2, FRAME_MS = 32; // where in C5's round a gust begins (seconds); 30 pictures a second at most
 const STILL_MS = 10_000; // the pose and the weather move on in steps of this; with reduced motion it is also how often a picture is painted
 const DIE_MS = 8_000; // when rain comes the air dies down within this
 const FOCUS_X = 0.33, FOCUS_Y = 0.62; // what stays in view when the frame is narrower, and how much of a height crop comes off the top
@@ -135,7 +135,7 @@ async function start() {
     }, 2100);
   }
 
-  let raf = 0, timer = 0, soon = 0, began = 0, last = 0, shown = null;
+  let raf = 0, timer = 0, soon = 0, last = 0, shown = null;
   /** Weather comes and goes over two minutes, a step with each still picture (C5: over a few minutes, never at once). */
   const soak = () => { for (const k in sky) sky[k] = calm ? goal[k] : Math.min(1, Math.max(0, sky[k] + Math.max(-1 / 12, Math.min(1 / 12, goal[k] - sky[k])))); };
   /** Is anything falling, or about to? Then the pane is painted all the time. */
@@ -185,11 +185,12 @@ async function start() {
   /** A frame is asked of the screen only when the next picture is nearly due: asking every time costs as much as painting (C5). */
   const later = (step) => (soon = setTimeout(() => (raf = requestAnimationFrame(step)), 20));
   const frame = safe((time) => {
-    const t = FROM + (now() - began) / 1000;
-    if (t > TO) return wait();
+    // asked of the clock every time: a computer's clock can step back or forward, or sleep, in the middle of a gust
+    const { gust } = gustAt(now());
+    if (!gust) return wait();
     if (time - last < FRAME_MS) return (raf = requestAnimationFrame(frame));
     last = time;
-    draw(t);
+    draw(FROM + gust * GUST.length);
     shown = null;
     later(frame);
   });
@@ -222,10 +223,7 @@ async function start() {
       raf = requestAnimationFrame(pour);
       return;
     }
-    const state = gustAt(now()), dry = !sky.wet && !goal.wet;
-    const t = FROM + state.gust * GUST.length;
-    if (!calm && dry && state.gust > 0 && t < TO) {
-      began = now() - state.gust * GUST.length * 1000;
+    if (!calm && !sky.wet && !goal.wet && gustAt(now()).gust > 0) {
       raf = requestAnimationFrame(frame);
       return;
     }

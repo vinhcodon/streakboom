@@ -4,6 +4,8 @@
 import { GUST, gustOf, nightAt } from "./live-day.js";
 const clamp = (v) => Math.min(1, Math.max(0, v)), ease = (a, b, v) => (1 - Math.cos(Math.PI * clamp((v - a) / (b - a)))) / 2;
 const dice = (n, salt) => { let r = Math.imul(n ^ salt, 0x9e3779b1); r ^= r >>> 15; r = Math.imul(r, 0x85ebca6b); r ^= r >>> 13; let t = r >>> 0; return () => { t = (t + 0x6d2b79f5) >>> 0; let q = Math.imul(t ^ (t >>> 15), 1 | t); q ^= q + Math.imul(q ^ (q >>> 7), 61 | q); return ((q ^ (q >>> 14)) >>> 0) / 4294967296; }; };
+// The clouds go on for ever, each round its own road in the painter; counting from here keeps them where they were when the page was approved
+const SKY_FROM = 59_900_000;
 const TAIL = 2.5; // the hem answers a puff a little later than the rail
 
 /** What lies between the gust of a slot and the next one; seconds as gustOf() counts them. */
@@ -33,5 +35,5 @@ export function airAt(ms, { minute, rise, set, gust = false, damp = 1, sun = 1 }
   let puff = null; if (p.puff && !gust && damp > 0) { const age = s - p.puff.start; if (age > 0 && age < p.puff.len + TAIL) puff = { age, len: p.puff.len, amp: p.puff.amp * damp }; }
   let light = 0; if (p.light && sun === 1) { const sec = Math.floor(s * 2) / 2, a = (sec - p.light.start) / p.light.len; if (a > 0 && a < 1) light = p.light.amp * ease(0, .45, a) * (1 - ease(.55, 1, a)) * ease(rise + 40, rise + 50, minute) * (1 - ease(set - 14, set - 4, minute)) * damp; }
   const TICK = damp ? 2.5 : 5; // the clouds move on, twice as fast as they did
-  return { s, sway, puff, light, sky: Math.floor(s / TICK) * TICK / 60 * 2 % 100000, every: puff ? 32 : sway ? 76 : light ? 500 - (s * 1000) % 500 : Math.min(TICK - s % TICK, 1) * 1000 };
+  return { s, sway, puff, light, sky: Math.floor(s / TICK) * TICK / 60 * 2 - SKY_FROM, every: puff ? 32 : sway ? 76 : light ? 500 - (s * 1000) % 500 : Math.min(TICK - s % TICK, 1) * 1000 };
 }

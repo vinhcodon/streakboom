@@ -5,8 +5,9 @@ import { build } from "../build-site.mjs";
 import { loadWeather } from "./weather.mjs";
 import { check } from "./checks.mjs";
 import { ROOT, parseChangelog } from "./facts.mjs";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { FEATURE_IDS, STRINGS } from "../../site/strings.mjs";
 import { HOW_FAQ } from "./pages.mjs";
 import { BEACON_SRC } from "./counting.mjs";
@@ -189,6 +190,21 @@ test("the size budget passes on the real site and fails when exceeded", async ()
   assert.ok(tiny.some((m) => /scripts are/.test(m)), "scripts over budget");
   assert.equal(tiny.filter((m) => /of HTML/.test(m)).length, 3, "each home page over budget");
   assert.ok(BUDGET.scriptsGzip === 30 * 1024 && BUDGET.homeHtml === 60 * 1024);
+});
+
+test("the Live budget counts what Live's script reaches by imports, and only that", async (t) => {
+  const { sizeProblems, liveScripts } = await import("./checks.mjs");
+  const out = mkdtempSync(join(tmpdir(), "live-budget-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  cpSync(r.out, out, { recursive: true });
+  const names = () => liveScripts(out).map((f) => basename(f)).sort();
+  const without = ["live-air.js", "live-day.js", "live-light.js", "live.js"];
+  assert.deepEqual(names().filter((n) => n !== "live-weather.js"), without, "no cat rig: the painted page does not load it");
+  const limit = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024, liveGzip: 20 * 1024 };
+  assert.deepEqual(sizeProblems({ pages: r.pages, out }, limit), []);
+  appendFileSync(join(out, "live.js"), 'import "./peak/draw.js?v=1";\nimport { x } from "/peak/engine.js";\n');
+  assert.ok(names().includes("draw.js") && names().includes("engine.js") && names().includes("keys.js"), "an added import is counted, and what it imports");
+  assert.ok(sizeProblems({ pages: r.pages, out }, limit).some((m) => /Live page are/.test(m)), "and raises the sum");
 });
 
 test("a number of hand-written lines that differs from the README", () => fails((c) => {

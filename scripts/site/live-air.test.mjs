@@ -51,6 +51,16 @@ test("everyone sees the same: it comes from the time alone, in any order and any
   assert.deepEqual(JSON.parse(far.stdout), JSON.parse(JSON.stringify(here)));
 });
 
+test("the clouds go on: no moment at which they all jump", () => {
+  const sky = (iso) => look(Date.parse(iso)).air.sky;
+  // where the count once began again at nothing (every 34.7 days), it now goes on
+  const before = sky("2027-01-15T07:59:50+07:00"), after = sky("2027-01-15T08:00:10+07:00");
+  assert.ok(after > before && after - before < 1, before + " " + after);
+  // and on the day the page was approved they stand where they were seen
+  const ms = Date.parse("2026-12-26T12:00:00+07:00"), s = (ms + 252e5) / 1000;
+  assert.equal(sky("2026-12-26T12:00:00+07:00"), (Math.floor(s / 2.5) * 2.5) / 60 * 2 % 100000);
+});
+
 test("when rain has taken the air, nothing of it is left", () => {
   for (const { ms } of day.filter((_, i) => i % 50 === 0)) {
     const { air } = look(ms, { damp: 0 });

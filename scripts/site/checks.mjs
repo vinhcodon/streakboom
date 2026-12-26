@@ -2,7 +2,7 @@
 // deploy does not happen, so the site on the Pages host is always the last site that passed.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { FACEBOOK_URL, ORIGIN, RELEASES_URL, ROOT, fmtDate } from "./facts.mjs";
 import { HIDDEN_WORDS } from "./facts.mjs";
 import { DEFAULT_TAGLINE, FORBIDDEN_IN_SCRIPT, MAX_TAGLINE_LENGTH, TAGLINE_KEYS } from "./taglines.mjs";
@@ -21,8 +21,20 @@ import { COMIC, COMIC_KIND, hasComic } from "../../site/comic.mjs";
 
 /** The size budget (ADR-0040 N5): what the browser must download to show a page stays small. Limits are in bytes. */
 export const BUDGET = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024, liveGzip: 30 * 1024 };
-/** The scripts only the Live page loads: they have their own budget (ADR-0209). The painted page loads no cat rig. */
-const LIVE_ONLY = /[\\/]live(-day|-air|-light|-weather|-room|-peak)?\.js$/;
+/**
+ * The scripts the Live page loads have their own budget (ADR-0209): everything its one script reaches by imports, the weather's included. Cloudflare's
+ * visit script comes from Cloudflare and is in neither budget.
+ */
+export function liveScripts(out) {
+  const found = new Set();
+  const walk = (file) => {
+    if (found.has(file) || !existsSync(file)) return; // the weather's script is not built while its switch is off
+    found.add(file);
+    for (const [, spec] of readFileSync(file, "utf8").matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["']([./][^"'?]*)/g)) walk(spec.startsWith("/") ? join(out, spec) : join(dirname(file), spec));
+  };
+  walk(join(out, "live.js"));
+  return [...found];
+}
 
 /** All .js files under a directory (the scripts a page loads: the page script, the rig and the tour). */
 function jsFiles(dir) {
@@ -33,9 +45,10 @@ function jsFiles(dir) {
 export function sizeProblems({ pages, out }, limits = BUDGET) {
   const problems = [];
   const size = (files) => files.reduce((n, file) => n + gzipSync(readFileSync(file)).length, 0);
-  const all = jsFiles(out);
-  const scripts = size(all.filter((f) => !LIVE_ONLY.test(f)));
-  const live = size(all.filter((f) => LIVE_ONLY.test(f)));
+  const reached = liveScripts(out);
+  // a script Live shares with other pages counts in both
+  const scripts = size(jsFiles(out).filter((f) => !(reached.includes(f) && /[\\/]live[\w-]*\.js$/.test(f))));
+  const live = size(reached);
   if (live > limits.liveGzip) problems.push(`size: the scripts of the Live page are ${(live / 1024).toFixed(1)} KB gzipped, over the budget of ${(limits.liveGzip / 1024).toFixed(0)} KB`);
   if (scripts > limits.scriptsGzip) problems.push(`size: the scripts are ${(scripts / 1024).toFixed(1)} KB gzipped, over the budget of ${(limits.scriptsGzip / 1024).toFixed(0)} KB`);
   for (const p of pages) {
