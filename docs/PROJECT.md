@@ -37,7 +37,7 @@
 - **The pet** (spec 03, 06, 09): mood and closeness, tiers, hand-written line pools by trigger, band and tone, in three languages (the counts are checked); gestures; a spring-driven vector rig drawn on a canvas (`app/src/lib/rig/`, ADR-0012); reactions as events with an appraisal, beats and words (ADR-0041); three attention modes Work/Free/Play with "when unsure, Work" (ADR-0047).
 - **The desktop as terrain** (spec 07, 08, 10; ADR-0030, 0044, 0045, 0046): a coarse 16 by 9 grid of anonymous window ids kept in memory, from which it finds surfaces to hop onto or climb, walls, and the plane below to fall to. Nothing about titles or contents is read (ADR-0031: shapes and activity, never meaning).
 - **Brains** (ADR-0001, 0007, 0008, 0037): the person's own key, kept in the Windows Credential Manager, sent only to the provider chosen; one brain in use; daily caps (chat, unprompted lines, notes); a locked part of the prompt that no setting can change (not a human, no secrets, no medical advice, a clean goodbye, a crisis rule, glad for the person's friends) in `app/src-tauri/persona/`.
-- **Data:** `%APPDATA%\com.streakboom.app\` (`state.json`, `pet.json`, `memory.json`); telemetry opt-in, local, counts only ([`privacy.md`](privacy.md)).
+- **Data:** `%APPDATA%\com.streakboom.app\` (`state.json`, `pet.json`, `memory.json`, `duo.json` and a few small logs); usage stats opt-in, kept on the computer, never sent automatically ([`privacy.md`](privacy.md)).
 - **Updates and release** ([`releasing.md`](releasing.md)): signed with a private key that is not in the repository; `scripts/windows/release.ps1`; two manifest addresses (ADR-0025); GitHub keeps the two newest releases (ADR-0028).
 
 ## 6. Where everything is

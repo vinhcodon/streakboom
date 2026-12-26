@@ -72,7 +72,7 @@ Separate from the mood state, in `memory.json`, owned by the pet window.
 - Belly trap (EN): "It was a trap! You fell for the oldest trick in the book."
 
 ## Persistence and privacy
-- Local files only: `pet.json` (mood, closeness, settings, used-line history, AI usage, gesture and update bookkeeping, telemetry consent and queue), `memory.json` (the memory above), `state.json` (window position, Quiet mode, chosen provider and models). Chat history is in memory only.
+- Local files only: `pet.json` (mood, closeness, settings, used-line history, AI usage, gesture and update bookkeeping, telemetry consent and queue), `memory.json` (the memory above), `state.json` (window position, Quiet mode, chosen provider and models), `duo.json` (which pets are out), and a few small logs ([`../docs/privacy.md`](../docs/privacy.md)). Chat history is in memory only.
 - No chat content is stored in naive mode. With a brain, the short facts noted from chats are stored and listed in Settings (see ADR-0014). Telemetry is opt-in and carries funnel event names today (spec/05 proposes per-day counts under a new consent).
 
 ## Success metrics
