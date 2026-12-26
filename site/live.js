@@ -2,7 +2,8 @@
 // that of the hour in Hanoi, from that date's sunrise and sunset; the curtain hangs, a gust fills it, and it falls again. When a gust comes
 // is fixed by the date (live-day.js), and between gusts the hem, a small puff and a passing cloud (live-air.js), so everyone sees the same. Nothing to operate, and no word names a place or an hour. Peak sits by
 // day, naps after noon and sleeps at night; someone watching sees the picture sink into the wall's blue and come back with the new pose. Rain and drizzle hang the curtain still; under cloud it
-// still moves. Between gusts a picture is painted when the air says one is worth it. Nothing is fetched or painted while the page is hidden.
+// still moves. Between gusts a picture is painted when the air says one is worth it. While the page is hidden nothing is asked for and no canvas is
+// painted; a painting that was already asked for may be put on the page as it arrives.
 // Reduced motion, no WebGL, WebGL lost or a picture of the room that does not come: one still painting, that of the hour (live-still.js), and with
 // reduced motion or without WebGL only that one is fetched: the painter and its pictures are not.
 // Everything painted is C5's one module (live-light.js, from docs/plans/assets/live/room.js); this file keeps the time, the weather and the pose.
@@ -47,6 +48,7 @@ const wall = (ms) => WALLS[stillAt(ms)];
  * taken away, so there is no flash. One that does not come leaves what is there (the last painting, or the wall's blue) and is asked for again.
  */
 function still() {
+  if (document.hidden) return; // asked for when the page is seen
   const ms = Date.now() + offset, file = stillAt(ms);
   scene.style.background = wall(ms);
   if (coming && coming.dataset.still === file && performance.now() - askedAt < RETRY_MS) return;
@@ -92,7 +94,7 @@ function arrived() {
 /** Nothing will move here: the still painting of the hour, and follow it. */
 function plain() {
   scene.classList.add("plain");
-  following ||= setInterval(() => document.hidden || still(), FOLLOW_MS);
+  following ||= setInterval(still, FOLLOW_MS);
   still();
 }
 /** The running picture is up: the still one underneath is left as it is. */
@@ -105,65 +107,74 @@ function unfollow() {
 
 /* What is on the page: the running picture, or the still painting. Decided here, and only while somebody can see the page. */
 let motion = null; // the system's reduced motion
-let running = null; // the running picture: { resume, pause, retire, dispose }
-let leftover = null; // takes down a running picture that is kept until the painting that replaces it is there
-let starting = false, attempt = 0; // a running picture on its way; a later decision makes an earlier attempt stale
+/**
+ * The one try at the running picture that is under way or running. It has one way to end (end): aborting `life` stops all it has started and all
+ * it waits for, and `free`, set as soon as it holds anything on the page or in the engine, gives that back. `run` is there once it runs.
+ */
+let attempt = null;
+let leftover = null; // gives back a stopped picture that is kept on the page until the painting that replaces it is there
 let failed = false; // the engine would not run: the still painting stays until the page is loaded again
-let slow = 0; // the wait for a running picture
 let left = false; // the page was left for good
+let slow = 0, waited = 0, since = 0; // the wait for a running picture, and how much of it has passed with the page seen
 
 const clearAway = () => (leftover?.(), (leftover = null));
-const seenAgain = () => new Promise((ok) => {
-  const look = () => !document.hidden && (document.removeEventListener("visibilitychange", look), ok());
+/** Resolves when the page is seen again, or when the wait is given up. */
+const seenAgain = (signal) => new Promise((ok) => {
+  const done = () => (document.removeEventListener("visibilitychange", look), ok());
+  const look = () => document.hidden || done();
   document.addEventListener("visibilitychange", look);
+  signal.addEventListener("abort", done);
 });
 function disarm() {
+  if (slow) waited += performance.now() - since;
   clearTimeout(slow);
   slow = 0;
 }
 /** A running picture that takes too long has the still one stand in under it. The wait counts only while the page is seen. */
 function arm() {
-  disarm();
-  slow = setTimeout(plain, SLOW_MS);
+  if (slow || waited >= SLOW_MS) return;
+  since = performance.now();
+  slow = setTimeout(() => ((slow = 0), (waited = SLOW_MS), plain()), SLOW_MS - waited);
 }
-/** Stops whatever moves or is on its way. The last picture stays on the page until the painting of the hour is there to take its place. */
-function quieten() {
-  attempt++;
-  starting = false;
+/** The one way an attempt ends. With `keep`, a picture that runs stays on the page, still, until the painting of the hour is there. */
+function end(keep) {
+  const a = attempt;
+  attempt = null;
   disarm();
-  if (running) {
-    leftover = running.retire();
-    running = null;
-  }
+  if (!a) return;
+  a.life.abort();
+  if (keep && a.run) leftover = a.free;
+  else a.free?.();
+}
+/** Nothing will move for now: the still painting. */
+function quieten() {
+  end(true);
+  plain();
+}
+/** The engine would not run: the still painting, for good. */
+function fail() {
+  failed = true;
+  end(false);
+  clearAway();
   plain();
 }
 function choose() {
   if (left || document.hidden) return;
   if (motion.matches || failed) {
-    if (following && !running && !starting) still();
+    if (following && !attempt) still();
     else quieten();
-  } else if (running) running.resume();
-  else if (starting) {
-    arm();
-    if (following) still(); // a painting stands in already: that of the hour as it is now
-  } else run();
+    return;
+  }
+  if (!attempt) return run();
+  if (attempt.run) return attempt.run.resume();
+  arm();
+  if (following) still(); // a painting stands in already: that of the hour as it is now
 }
 function run() {
-  const mine = ++attempt, stale = () => mine !== attempt;
-  starting = true;
+  const a = (attempt = { life: new AbortController(), free: null, run: null });
+  waited = 0;
   arm();
-  start(stale).catch(() => stale() || fail());
-}
-/** The engine would not run: the still painting, for good. */
-function fail() {
-  failed = true;
-  attempt++;
-  starting = false;
-  disarm();
-  running?.dispose();
-  running = null;
-  clearAway();
-  plain();
+  start(a).catch(() => attempt === a && fail());
 }
 function visit() {
   scene.style.background = wall(Date.now() + offset);
@@ -177,17 +188,14 @@ function visit() {
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) return choose();
     disarm();
-    running?.pause();
+    attempt?.run?.pause();
   });
   addEventListener("pageshow", (e) => e.persisted && choose());
   // left but kept (persisted): pause. Left for good: take everything down, and fetch nothing more
   addEventListener("pagehide", (e) => {
-    disarm();
-    if (e.persisted) return running?.pause();
+    if (e.persisted) return disarm(), attempt?.run?.pause();
     left = true;
-    attempt++;
-    running?.dispose();
-    running = null;
+    end(false);
     clearAway();
     drop();
     clearInterval(following);
@@ -206,14 +214,18 @@ function size(stage) {
   stage.classList.toggle("banded", w < fw - 1);
 }
 
-async function start(stale) {
+async function start(a) {
+  const { signal } = a.life;
+  const over = () => signal.aborted;
+  /** Waits until the page is seen, so that nothing is asked for or painted unseen. False: the attempt has ended, before or while waiting. */
+  const seen = async () => (!over() && document.hidden && (await seenAgain(signal)), !over());
   const stage = scene.querySelector(".live-stage");
   // ask for WebGL before a single picture is fetched
   const probe = document.createElement("canvas").getContext("webgl");
   if (!probe) return fail(); // nothing will move: no need to wait
   probe.getExtension("WEBGL_lose_context")?.loseContext();
   const [{ Room }, { airAt }] = await Promise.all([import("./live-light.js"), import("./live-air.js")]);
-  if (stale()) return;
+  if (!(await seen())) return;
   const DIR = "/assets/live/";
   const load = (path) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = DIR + path; });
   // the pictures, by the names the painter knows them: each layer in late sun and, under flat/, in cloud light
@@ -230,8 +242,7 @@ async function start(stale) {
     fetch(DIR + "day/day.json").then((r) => r.json()),
     fetch(DIR + "curves.json").then((r) => r.json()),
   ]);
-  if (document.hidden) await seenAgain(); // nothing is built or painted unseen
-  if (stale()) return;
+  if (!(await seen())) return;
   const room = Room(pics, day, curves);
   if (!room) return fail(); // no WebGL: the still picture
 
@@ -257,8 +268,6 @@ async function start(stale) {
     drawn = null;
   }
   let veil = null, turning = 0;
-  let gone = false; // after the teardown, or once the picture has been stopped for the still one
-  const life = new AbortController(), { signal } = life; // every listener of the running picture
   /** Takes the wall's blue off the picture at once. */
   function lift() {
     clearTimeout(turning);
@@ -308,27 +317,24 @@ async function start(stale) {
     clearTimeout(soon);
     raf = soon = 0;
   }
-  /** Stops the picture where it is. What it returns takes it off the page and gives everything back. */
-  function retire() {
-    gone = true;
+  // from here the attempt holds a room: both ways of letting go are in place before anything else is awaited
+  signal.addEventListener("abort", () => {
     stop();
     lift();
     wake = () => {};
-    life.abort();
-    return () => {
-      for (const el of room.els) el.remove();
-      try {
-        room.dispose?.();
-      } catch {
-        // the context may be past giving anything back
-      }
-      for (const k in pics) delete pics[k];
-    };
-  }
-  const dispose = () => gone || retire()();
+  });
+  a.free = () => {
+    for (const el of room.els) el.remove();
+    try {
+      room.dispose?.();
+    } catch {
+      // the context may be past giving anything back
+    }
+    for (const k in pics) delete pics[k];
+  };
   /** A step of the loop: anything it throws ends the running picture instead of repeating. */
   const safe = (step) => (...args) => {
-    if (gone) return;
+    if (over()) return;
     try {
       step(...args);
     } catch (error) {
@@ -392,19 +398,18 @@ async function start(stale) {
     wait();
   };
   const pause = () => (lift(), stop());
-  // before anything is awaited: a context lost while the weather is on its way must find the teardown in place. One that comes back does not
-  // bring the picture back: the still painting stays until the page is loaded again
-  room.canvas.addEventListener("webglcontextlost", () => stale() || fail(), { signal });
-  const lost = () => gone || room.canvas.getContext("webgl").isContextLost(); // the event itself may still be on its way
-  const overtaken = () => stale() && (dispose(), true);
+  // a context that comes back does not bring the picture back: the still painting stays until the page is loaded again
+  room.canvas.addEventListener("webglcontextlost", () => over() || fail(), { signal });
+  const lost = () => room.canvas.getContext("webgl").isContextLost(); // the event itself may still be on its way
 
   if (scene.dataset.weather) { // off in the build until the weather is connected (ADR-0209)
+    if (!(await seen())) return;
     const { watch } = await import("./live-weather.js");
-    if (overtaken()) return;
-    if (lost()) return dispose(), fail();
+    if (!(await seen())) return;
+    if (lost()) return fail();
     let first = true;
     await watch(scene.dataset.weather, (claim) => {
-      if (asked || gone) return;
+      if (asked || over()) return;
       const drizzle = claim?.sky === "drizzle";
       Object.assign(goal, { wet: drizzle || claim?.sky === "rain" ? 1 : 0, streaks: drizzle ? 0 : 1, sun: claim?.sky === "cloudy" ? 0 : 1 });
       if (first) Object.assign(sky, goal); // the page opens in the weather there is
@@ -414,23 +419,21 @@ async function start(stale) {
       wake();
     }, signal);
   }
-  if (document.hidden) await seenAgain();
-  if (overtaken()) return;
-  if (lost()) return dispose(), fail();
-  // from here the picture runs: whatever throws, the one teardown leaves the still painting
-  running = { resume, pause, retire, dispose };
-  starting = false;
+  if (!(await seen())) return;
+  if (lost()) return fail();
+  // from here the picture runs: whatever throws, fail() leaves the still painting
   safe(() => {
     repose();
     atRest();
     for (const el of room.els) el.setAttribute("aria-hidden", "true");
     stage.append(...room.els); // over the still picture, if one had to stand in
+    a.run = { resume, pause };
     disarm();
     clearAway();
     unfollow();
     scene.classList.add("run");
-    room.fit(() => stale() || fail()); // painted at the size shown, on the screen's own pixels; it follows resizes itself and says if that fails
-    if (gone) return;
+    room.fit(() => over() || fail()); // painted at the size shown, on the screen's own pixels; it follows resizes itself and says if that fails
+    if (over()) return;
     wake = wait;
     wait();
   })();

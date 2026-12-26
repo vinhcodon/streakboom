@@ -28,12 +28,14 @@ let copies = 0;
  * site/live.js in a browser that does what the test says: `webgl` there or not, `broken` pictures that do not come, `held` pictures that wait for
  * `release`, the system's reduced motion, a hidden tab, and clocks it moves. `asked` is every request the script makes, pictures and data.
  */
-async function open(t, { at, webgl = false, broken = new Set(), held = new Set(), calm = false, hidden = false, late = 0 }) {
+async function open(t, { at, webgl = false, broken = new Set(), held = new Set(), calm = false, hidden = false, late = 0, painter, weather }) {
   const dir = mkdtempSync(join(tmpdir(), "live-still-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const f of ["live.js", "live-day.js", "live-air.js", "live-still.js"]) copyFileSync(fileURLToPath(new URL("../../site/" + f, import.meta.url)), join(dir, f));
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
-  writeFileSync(join(dir, "live-light.js"), "globalThis.__still.imported = true;\nexport const Room = () => globalThis.__still.room();\n");
+  writeFileSync(join(dir, "live-light.js"), "await globalThis.__still.painter;\nglobalThis.__still.imported = true;\nexport const Room = () => globalThis.__still.room();\n");
+
+  writeFileSync(join(dir, "live-weather.js"), "export const watch = (...a) => globalThis.__still.watch(...a);\n");
 
   const page = { at, shown: [], asked: [], timers: [], intervals: new Set(), broken, held, waiting: [], rooms: [], draws: 0, imported: false, perf: late };
   const quiet = () => {};
@@ -62,7 +64,7 @@ async function open(t, { at, webgl = false, broken = new Set(), held = new Set()
     remove() { take(this); }
   }
   const stage = { ...element(), prepend: (im) => put(im, 0), querySelector: () => null, append: quiet };
-  const scene = { ...element(), clientWidth: 1200, clientHeight: 600, querySelector: () => stage };
+  const scene = { ...element(), dataset: weather ? { weather: "/weather.json" } : {}, clientWidth: 1200, clientHeight: 600, querySelector: () => stage };
   /** The painter: each one built is noted, with whether its canvas is still on the page. */
   globalThis.__still = {
     room: () => {
@@ -72,6 +74,8 @@ async function open(t, { at, webgl = false, broken = new Set(), held = new Set()
       return room;
     },
     set imported(v) { page.imported = v; },
+    painter, // a promise the painter's module waits for
+    watch: (_address, _apply, signal) => ((page.weatherSignal = signal), weather),
   };
   const motion = { matches: calm, addEventListener: (_name, run) => on("motion", run) };
   Object.assign(globalThis, {
@@ -110,6 +114,8 @@ async function open(t, { at, webgl = false, broken = new Set(), held = new Set()
     for (const w of due) w.come();
     await page.settle();
   };
+  /** The lengths of the waits still to run. */
+  page.waits = () => page.timers.filter(Boolean).map((e) => e.ms);
   page.hide = async (value) => { document.hidden = value; page.fire("visibilitychange"); await page.settle(); };
   page.reduce = async (value) => { motion.matches = value; page.fire("motion"); await page.settle(); };
   page.files = () => page.shown.map((im) => im.file);
@@ -296,6 +302,77 @@ test("a page left for good takes the picture down and fetches no painting; one l
   await page.settle();
   assert.ok(page.rooms[0].disposed);
   assert.deepEqual(page.stills(), []);
+});
+
+const held = () => { let done, fail; const promise = new Promise((ok, no) => ((done = ok), (fail = no))); return { promise, done, fail }; };
+
+test("hidden while the painter's module is on its way: no picture and no data is asked for until the page is seen", async (t) => {
+  const painter = held();
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, painter: painter.promise });
+  await page.hide(true);
+  painter.done();
+  await page.settle();
+  assert.deepEqual(page.asked, []);
+  await page.hide(false);
+  assert.equal(page.rooms.length, 1);
+  assert.ok(page.asked.length > 0);
+});
+
+test("a picture of the room that fails while hidden: no painting is asked for until the page is seen", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["day/sun-room.webp"]), broken: new Set(["day/sun-room.webp"]) });
+  await page.hide(true);
+  await page.release("day/sun-room.webp");
+  assert.deepEqual(page.stills(), []);
+  await page.hide(false);
+  assert.deepEqual(page.stills(), ["still-day.webp"]);
+});
+
+test("the ten seconds count the time the page was seen, across hiding", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["day/sun-room.webp"]) });
+  assert.deepEqual(page.waits(), [10000]);
+  page.perf += 6000;
+  await page.hide(true);
+  assert.deepEqual(page.waits(), []);
+  page.perf += 60_000;
+  await page.hide(false);
+  assert.deepEqual(page.waits(), [4000]);
+});
+
+/** A picture that is built and waits for the weather, then `end`ed some way: it is taken down and the weather is no longer watched. */
+async function waiting(t, end) {
+  const weather = held();
+  weather.promise.catch(() => {});
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, weather: weather.promise });
+  assert.equal(page.rooms.length, 1);
+  assert.equal(page.rooms[0].disposed, false);
+  await end(page, weather);
+  await page.settle();
+  assert.ok(page.rooms[0].disposed, "the room is given back");
+  assert.ok(page.weatherSignal.aborted, "the weather is no longer watched");
+  return page;
+}
+test("waiting for the weather, the page is left for good: all is given back and no painting is fetched", async (t) => {
+  const page = await waiting(t, (p) => p.fire("pagehide", { persisted: false }));
+  assert.deepEqual(page.stills(), []);
+});
+test("waiting for the weather, which is rejected: all is given back and the painting stands in", async (t) => {
+  const page = await waiting(t, (_p, weather) => weather.fail(new Error("no")));
+  assert.deepEqual(page.files(), ["still-day.webp"]);
+});
+test("waiting for the weather, the context is lost: all is given back and the painting stands in", async (t) => {
+  const page = await waiting(t, (p) => p.rooms[0].events.webglcontextlost());
+  assert.deepEqual(page.files(), ["still-day.webp"]);
+});
+test("waiting for the weather, reduced motion is switched on: all is given back and the painting stands in", async (t) => {
+  const page = await waiting(t, (p) => p.reduce(true));
+  assert.deepEqual(page.files(), ["still-day.webp"]);
+});
+
+test("the painter does not paint on a resize while the page is hidden", () => {
+  const src = readFileSync(new URL("../../site/live-light.js", import.meta.url), "utf8");
+  assert.match(src, /const again = \(\) => \{ if \(over \|\| gone\(\) \|\| document\.hidden\) return;/);
+  assert.match(src, /document\.addEventListener\("visibilitychange", again\)/);
+  assert.match(src, /document\.removeEventListener\("visibilitychange", again\)/);
 });
 
 test("with reduced motion the style's net does not fade", () => {
