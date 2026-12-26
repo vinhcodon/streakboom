@@ -327,7 +327,7 @@ export function check({ ctx, pages, files, out }) {
   if (ctx.measurement) {
     for (const p of [...measurementProblems(ctx.measurement), ...clarityProblems(ctx.measurement)]) bad(p);
     // Microsoft Clarity (ADR-0118): one loader per page when it is on, with the id of measurement.json and no other address; nothing of it when it is off
-    const livePaths = new Set(LANGS.flatMap((l) => [PATHS[l].live, PATHS[l].liveStill]));
+    const livePaths = new Set(LANGS.map((l) => PATHS[l].live));
     for (const p of pages) {
       const loaders = [...p.html.matchAll(/<script id="clarity-loader">([\s\S]*?)<\/script>/g)];
       // the Live pages carry the count of visits alone, whatever the switch says (the author, ADR-0209)

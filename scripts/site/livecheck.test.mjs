@@ -47,16 +47,16 @@ test("a page turned away is reported as not checked, not as clean; another error
   const fake = (status) => async () => new Response("x", { status, headers: { server: "cloudflare", "cf-ray": "abc" } });
   const r = await checkLive({ origin: "https://x.example", fetchFn: fake(403), ctx: off });
   assert.equal(r.problems.length, 0);
-  assert.equal(r.skipped.length, 13); // seven pages and the six of Live
+  assert.equal(r.skipped.length, 10); // seven pages and the three of Live
   assert.match(r.skipped[0], /answered 403 \(cloudflare\), not checked/);
   const r2 = await checkLive({ origin: "https://x.example", fetchFn: fake(500), ctx: off });
-  assert.equal(r2.problems.length, 13);
+  assert.equal(r2.problems.length, 10);
   const viaCf = async () => new Response(page(), { status: 200, headers: { "cf-ray": "abc" } });
   assert.deepEqual(await checkLive({ origin: "https://x.example", fetchFn: viaCf, ctx: off }), { problems: [], skipped: [] });
   // a page that came straight from GitHub (the resolver bypassed Cloudflare) is not checked, never a pass
   const direct = await checkLive({ origin: "https://x.example", fetchFn: async () => new Response(page(), { status: 200, headers: { server: "GitHub.com" } }), ctx: off });
   assert.equal(direct.problems.length, 0);
-  assert.equal(direct.skipped.length, 13);
+  assert.equal(direct.skipped.length, 10);
   assert.match(direct.skipped[0], /not answered through Cloudflare \(server GitHub\.com\)/);
   // unless the site is meant to be served without the proxy
   assert.deepEqual(await checkLive({ origin: "https://x.example", fetchFn: async () => new Response(page(), { status: 200, headers: { server: "GitHub.com" } }), ctx: { measurement: { webAnalytics: "off", behindCloudflare: false } } }), { problems: [], skipped: [] });
@@ -64,7 +64,7 @@ test("a page turned away is reported as not checked, not as clean; another error
 
 test("a Live page with Microsoft Clarity is a problem, whatever the switch says", () => {
   const on = { measurement: { webAnalytics: "off", clarity: { projectId: "abcd1234ef" } } };
-  for (const path of ["/live/", "/vi/live/", "/ja/live/still/"]) {
+  for (const path of ["/live/", "/vi/live/", "/ja/live/"]) {
     assert.match(liveProblems(path, '<script id="clarity-loader">x</script>', H(), on).join(), /a Live page carries Microsoft Clarity/, path);
     assert.deepEqual(liveProblems(path, "<html></html>", H(), on), [], path + ": and its absence is right");
   }

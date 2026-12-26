@@ -422,7 +422,7 @@ test("the story of Peak (ADR-0110): three pages, five voices each, the dialogue 
     assert.match(h, /<blockquote>/, path + ": the dialogue");
     for (const l of labels) assert.ok(h.includes(`<strong>${l}</strong>`), path + ": label " + l);
     assert.equal((h.match(/<nav aria-label="Main">[\s\S]*?<\/nav>/)[0].match(/<a /g) || []).length, 4, path + ": four menu items");
-    // ADR-0209 (proposed): Live first, then Story, Stickers, then Privacy a little apart; How it works is in the footer    assert.match(h, /<nav aria-label="Main">\s*<a href="[^"]*live\/">[^<]*<\/a>\s*<a href="[^"]*story\/">[^<]*<\/a>\s*<a href="[^"]*stickers\/">[^<]*<\/a>\s*<a class="apart" href="[^"]*privacy\/">/, path + ": the order of the menu");    assert.ok(/<footer[\s\S]*how-it-works\/[\s\S]*<\/footer>/.test(h), path + ": How it works is in the footer");
+    // ADR-0209 (proposed): Live first, then Story, Stickers, then Privacy, evenly spaced; How it works is in the footer    assert.match(h, /<nav aria-label="Main">\s*<a href="[^"]*live\/">[^<]*<\/a>\s*<a href="[^"]*story\/">[^<]*<\/a>\s*<a href="[^"]*stickers\/">[^<]*<\/a>\s*<a href="[^"]*privacy\/">/, path + ": the order of the menu");    assert.ok(/<footer[\s\S]*how-it-works\/[\s\S]*<\/footer>/.test(h), path + ": How it works is in the footer");
     assert.ok(!/<nav aria-label="Main">[\s\S]*#install[\s\S]*<\/nav>/.test(h), path + ": Install is not in the menu");
     assert.ok(/<footer[\s\S]*#install[\s\S]*<\/footer>/.test(h), path + ": Install is in the footer");
     assert.ok(!h.includes("/app.js"), path + ": no page script of the site");
@@ -460,16 +460,15 @@ test("the home page has one section for Peak's world, right after the top: Live,
   }
 });
 
-test("the still pictures of Live run no script but the count of visits", () => {
-  for (const path of ["/live/still/", "/vi/live/still/", "/ja/live/still/"]) {
-    const { html } = page(clone(), path);
-    for (const [, attrs] of html.matchAll(/<script\b([^>]*)>/g)) assert.ok(/type="application\/(ld\+)?json"/.test(attrs) || attrs.includes(BEACON_SRC), `${path}: <script${attrs}>`);
-    assert.ok(!/localStorage|lang-suggest|lang-strip/.test(html), path);
-    assert.match(html, /<a class="lang" href="[^"]*\/live\/still\/"/, path + ": the language links stay");
+test("Live has one page a language, and under the picture only the credit and the download (ADR-0209)", () => {
+  for (const path of ["/live/", "/vi/live/", "/ja/live/"]) {
+    const foot = page(clone(), path).html.match(/<p class="live-foot">([\s\S]*?)<\/p>/)[1];
+    assert.match(foot, /^(<a [^>]*>[^<]*<\/a>( · )?){1,2}$/, path);
+    assert.ok(!clone().pages.some((p) => p.path === path + "still/"), path);
   }
 });
 
-test("the weather on: credit link on each Live page and not on the still ones, the privacy words with both links; off: none of it", () => {
+test("the weather on: credit link on each Live page, the privacy words with both links; off: none of it", () => {
   try {
     const off = build({ weather: false });
     assert.ok(!page(off, "/vi/live/").html.includes("#live"));
@@ -477,7 +476,6 @@ test("the weather on: credit link on each Live page and not on the still ones, t
     const on = build({ weather: true }); // build() runs the checks
     for (const [lang, base, word] of [["en", "/", "Credits"], ["vi", "/vi/", "Nguồn"], ["ja", "/ja/", "出典"]]) {
       assert.ok(page(on, base + "live/").html.includes(`<a href="${base}privacy/#live">${word}</a>`), lang);
-      assert.ok(!page(on, base + "live/still/").html.includes("#live"), lang + ": the still picture uses no weather");
       assert.ok(page(on, base + "privacy/").html.includes('<section id="live">'), lang);
     }
     assert.throws(() => check({ ...on, pages: on.pages.map((p) => (p.path === "/vi/live/" ? { ...p, html: p.html.replace("</main>", "<p>Hà Nội</p></main>") } : p)) }), /says "Hà Nội"/);

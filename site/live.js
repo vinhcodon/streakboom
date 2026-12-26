@@ -27,7 +27,16 @@ scene?.addEventListener("live:control", ({ detail }) => {
   moved = true; // another moment altogether: the pose is chosen again
   wake();
 });
-if (scene) start().catch(() => {}); // the still picture is already there
+/** Nothing will move here: the still painting, at once. */
+const plain = () => (scene.classList.add("plain"), (scene.style.background = ""));
+if (scene) start().catch(plain);
+
+/** The wall's blue as it is painted at about this hour: what the frame holds until the picture comes (measured on the painting, ADR-0209). */
+function wall(ms) {
+  const minute = roomTime(ms).second / 60, { rise, set } = sunTimes(ms);
+  if (minute < rise - 20 || minute > set + 40) return "#0d213c";
+  return minute > rise + 60 && minute < set - 120 ? "#324e60" : "#21364a";
+}
 
 /** Cover the frame with the painting, keeping the window and the sun on the floor in view. */
 function size(stage) {
@@ -39,12 +48,13 @@ function size(stage) {
 }
 
 async function start() {
+  scene.style.background = wall(Date.now() + offset);
   const stage = scene.querySelector(".live-stage");
   size(stage);
   addEventListener("resize", () => size(stage));
   // ask for WebGL before a single picture is fetched
   const probe = document.createElement("canvas").getContext("webgl");
-  if (!probe) return;
+  if (!probe) return plain();
   probe.getExtension("WEBGL_lose_context")?.loseContext();
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   let calm = motion.matches;
@@ -66,7 +76,7 @@ async function start() {
     fetch(DIR + "curves.json").then((r) => r.json()),
   ]);
   const room = Room(pics, day, curves);
-  if (!room) return; // no WebGL: the still picture stays
+  if (!room) return plain(); // no WebGL: the still picture
 
   const now = () => Date.now() + offset;
   const pose = { sleeping: false, nap: false };
@@ -142,6 +152,7 @@ async function start() {
   function end() {
     if (gone) return;
     gone = true;
+    plain();
     stop();
     lift();
     wake = () => {};
