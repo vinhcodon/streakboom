@@ -23,11 +23,21 @@ import { COMIC, COMIC_KIND, hasComic } from "../../site/comic.mjs";
 export const BUDGET = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024, liveGzip: 30 * 1024 };
 /**
  * A script with its comments, strings and regular expressions taken out, so that a word in one of them is not read as an import: a comment
- * leaves "¤", a string "§n" (its quote and text are kept in the list). Not a parser: what the check below cannot read, it refuses.
+ * leaves "¤", a string "§n" (its quote and text are kept in the list). Not a parser: what the check below cannot read, it refuses, and so it
+ * does with what does not end where it should (`unsure`): a string, comment, template or regular expression.
  */
 function codeOnly(src) {
-  const strings = [], holes = []; // holes: the braces open inside each ${ } of a template
-  let code = "", i = 0;
+  const strings = [], unsure = [], holes = []; // holes: the braces open inside each ${ } of a template
+  const odd = (at) => unsure.push(src.slice(at, at + 40).split(/[\r\n]/)[0]);
+  let code = "", i = 0, control = false; // control: the last ")" closed the head of an if, while, for or with
+  const parens = [];
+  // does a "/" here open a regular expression? Only where no value stands before it
+  const regexHere = () => {
+    const before = code.slice(-40).replace(/[\s¤]+$/, "");
+    if (before.endsWith(")")) return control;
+    if (before.endsWith("++") || before.endsWith("--")) return false;
+    return before === "" || /[(,=:[!&|?{};+\-*%<>^~}]$/.test(before) || /(?<![.\w$])(return|typeof|case|of|in|instanceof|delete|void|throw|new|else|do|yield|await)$/.test(before);
+  };
   const until = (end, from) => {
     let j = from;
     while (j < src.length && !src.startsWith(end, j) && !(end === "`" && src.startsWith("${", j))) j += src[j] === "\\" ? 2 : 1;
@@ -39,46 +49,53 @@ function codeOnly(src) {
     if (c === "/" && (src[i + 1] === "/" || src[i + 1] === "*")) {
       // a line ends at CR too: a build on Windows leaves lines ending in CR alone
       const line = src[i + 1] === "/", found = line ? src.slice(i + 2).search(/[\r\n]/) : src.indexOf("*/", i + 2);
+      if (found < 0 && !line) odd(i);
       i = found < 0 ? src.length : line ? i + 2 + found : found + 2;
       code += "¤";
     } else if (c === '"' || c === "'") {
       const j = until(c, i + 1);
+      if (src[j] !== c || /(?<!\\)[\r\n]/.test(src.slice(i + 1, j))) odd(i);
       keep(c, i + 1, j);
       i = j + 1;
     } else if (c === "`" || (c === "}" && holes.length && holes.at(-1) === 0)) {
       if (c === "}") holes.pop();
       const j = until("`", i + 1);
+      if (j >= src.length) odd(i);
       if (src[j] === "$") (holes.push(0), (code += " {"), (i = j + 2));
       else (keep("`", i + 1, j), (i = j + 1));
-    } else if (c === "/" && /(^|[(,=:[!&|?{};+\-*%<>^~}]|\b(return|typeof|case|of|in|delete|void|throw|new|else|do))\s*¤*\s*$/.test(code.slice(-12))) {
+    } else if (c === "/" && regexHere()) {
       let j = i + 1, set = false;
       for (; j < src.length && !/[\r\n]/.test(src[j]) && (set || src[j] !== "/"); j++) {
         if (src[j] === "\\") j++;
         else if (src[j] === "[") set = true;
         else if (src[j] === "]") set = false;
       }
+      if (src[j] !== "/") odd(i);
       code += " 0 ";
       i = j + 1;
     } else {
+      if (c === "(") parens.push(/(?<![.\w$])(if|while|with|for(\s+await)?)[\s¤]*$/.test(code.slice(-40)));
+      if (c === ")") control = parens.pop() === true;
       if (holes.length && c === "{") holes[holes.length - 1]++;
       if (holes.length && c === "}") holes[holes.length - 1]--;
       code += c;
       i++;
     }
   }
-  return { code, strings };
+  return { code, strings, unsure };
 }
 
 /** The paths a script of the Live page imports, and what in it cannot be followed. Only a plain quoted relative path counts. */
 function importsOf(src) {
-  const { code, strings } = codeOnly(src), paths = [], refused = [];
+  const { code, strings, unsure } = codeOnly(src), paths = [], refused = [...unsure];
+  if (/[\u2028\u2029]/.test(src)) refused.push("a U+2028 or U+2029 character, which ends a line unseen");
   const take = (n, what) => {
     const s = n === undefined ? null : strings[Number(n)];
     const m = s && s.q !== "`" && /^(\.{1,2}\/[^?#\\]+)(\?v=[0-9a-f]{10})?$/.exec(s.text); // the query is the build's own version mark
-    if (m) paths.push(m[1]);
+    if (m) paths.push([m[1], m[2] ?? ""]);
     else refused.push(what);
   };
-  for (const m of code.matchAll(/(?<![.\w$])(import|export)(?![\w$])/g)) {
+  for (const m of code.matchAll(/(?<![\w$]|(?<!\.\.)\.)(import|export)(?![\w$])/g)) {
     const rest = code.slice(m.index, m.index + 400), what = rest.split(/[;\r\n]/)[0].replace(/§(\d+) ?/g, (_, n) => strings[n].q + strings[n].text + strings[n].q).slice(0, 80);
     if (m[1] === "import") {
       if (/^import\s*\./.test(rest)) continue; // import.meta
@@ -95,14 +112,17 @@ function importsOf(src) {
 
 /**
  * The scripts the Live page loads have their own budget (ADR-0209): everything its one script reaches by imports, the weather's included. An
- * import that cannot be followed, or a file that is not there, is a problem and not a smaller sum; only the weather's script may be missing,
- * while its switch is off. Cloudflare's visit script comes from Cloudflare and is in neither budget.
+ * import that cannot be followed, a file that is not there, or one file asked for under two addresses (two fetches) is a problem and not a
+ * smaller sum; only the weather's script may be missing, while its switch is off. Cloudflare's visit script comes from Cloudflare and is in neither budget.
  */
 export function liveScripts(out, { weather = true } = {}) {
-  const files = [], problems = [], seen = new Set();
-  const walk = (file) => {
-    if (seen.has(file)) return;
-    seen.add(file);
+  const files = [], problems = [], seen = new Map(); // file: the query it was first asked with
+  const walk = (file, query) => {
+    if (seen.has(file)) {
+      if (seen.get(file) !== query) problems.push(`size: ${file.slice(out.length + 1)} is imported under two addresses, so it is fetched twice`);
+      return;
+    }
+    seen.set(file, query);
     if (!existsSync(file)) {
       if (weather || file !== join(out, "live-weather.js")) problems.push(`size: the Live page imports a script that is not built: ${file.slice(out.length + 1)}`);
       return;
@@ -110,9 +130,9 @@ export function liveScripts(out, { weather = true } = {}) {
     files.push(file);
     const { paths, refused } = importsOf(readFileSync(file, "utf8"));
     for (const what of refused) problems.push(`size: ${file.slice(out.length + 1)} has an import the budget cannot follow: ${what}`);
-    for (const path of paths) walk(join(dirname(file), path));
+    for (const [path, asked] of paths) walk(join(dirname(file), path), asked);
   };
-  walk(join(out, "live.js"));
+  walk(join(out, "live.js"), null); // the page names the entry: a script that imports it back is reported too
   return { files, problems };
 }
 

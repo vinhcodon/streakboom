@@ -227,6 +227,14 @@ test("an import the Live budget cannot follow fails the build, and so does a scr
   ];
   for (const body of quiet) assert.deepEqual(of(body).problems, [], body);
   for (const end of ["\n", "\r\n", "\r"]) assert.match(of(['const a = 1; // note', "import(path)", ""].join(end)).problems.join(), /cannot follow/, "what follows a comment is still read, with " + JSON.stringify(end));
+  for (const end of ["\u2028", "\u2029"]) assert.match(of(`const a = 1; // note${end}import("./x.js");`).problems.join(), /U\+2028 or U\+2029/, "a line that ends with " + end.codePointAt(0).toString(16));
+  const two = of('import "./x.js?v=0123456789";\nimport "./x.js?v=1123456789";');
+  assert.match(two.problems.join(), /x\.js is imported under two addresses/);
+  assert.match(of('import "./x.js";\nawait import("./x.js?v=0123456789");').problems.join(), /two addresses/);
+  assert.deepEqual(of('import "./x.js?v=0123456789";\nawait import("./x.js?v=0123456789");').problems, []);
+  assert.match(of('import "./live.js";').problems.join(), /two addresses/);
+  // what was skipped without a word before, or could be read wrongly, is reported
+  for (const body of ['const all = [...import(path)];', 'const s = "open\nimport(path);', "if (a) /[/*]/.test(s); import(path);", 'if (a) /"/.test(s), x / 2; import(path);', "x++ / 2; import(path) / 3;", "const n = a.of / 2; import(path) / 3;", "/* never closed"]) assert.ok(of(body).problems.length, body);
   assert.match(of('import "./gone.js";').problems.join(), /not built: gone\.js/);
   assert.match(of('await import("./live-weather.js");', { weather: true }).problems.join(), /not built: live-weather\.js/);
   assert.deepEqual(of('await import("./live-weather.js");', { weather: false }).problems, []);
