@@ -2,7 +2,7 @@
 // switch it off. Each is looked up in every language, in what is seen at once or, where marked "folded", anywhere on the page.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
@@ -37,6 +37,10 @@ const SAID = [
   ["update checks can be refused", true, "choose not to check", "chọn không kiểm tra", "「確認しない」"],
   ["the data folder goes with a tick at uninstall", true, "Delete the application data", "Delete the application data", "Delete the application data"],
   ["Clarity: when it does not run", true, "Never with Do Not Track or Global Privacy Control", "Không bao giờ khi có Do Not Track hay Global Privacy Control", "Do Not TrackやGlobal Privacy Controlがあるとき"],
+  ["remembering things from chats is on: in what is seen, because it sends something (ADR-0210)", true, "memory switch is on (it is by default)", "công tắc ghi nhớ đang bật (bật sẵn)", "記憶のスイッチがオン（初期設定でオン）"],
+  ["uninstall: the box is not ticked", true, "not ticked by default", "không được đánh dấu sẵn", "初期状態ではチェックなし"],
+  ["uninstall: the second data folder", true, "%LOCALAPPDATA%\\com.streakboom.app", "%LOCALAPPDATA%\\com.streakboom.app", "%LOCALAPPDATA%\\com.streakboom.app"],
+  ["uninstall: the keys stay, one per brain", true, "for each brain you gave a key", "cho từng bộ não bạn đã nhập khóa", "キーを入れた脳みそごとに"],
   ["remembering things from chats is on", false, "is on by default", "bật sẵn", "初期設定でオンです"],
   ["the update check asks first", false, "Ask me", "Hỏi tôi", "先に聞く"],
   ["the line after a fall: where it is switched off", false, "Settings, Brain", "Cài đặt, Bộ não", "設定の「脳みそ」"],
@@ -55,4 +59,9 @@ test("the fold is real, the anchors are on the sections, and the page has no scr
     assert.doesNotMatch(page, /<details[^>]*id=|<script/, lang);
     assert.doesNotMatch(all(lang), /Groq|paws-api-key|\*\*|\*\(/, lang);
   }
+});
+
+// The site's own words only: the released notes of 0.12.0 in CHANGELOG.md, shown on the home and changelog pages, are history and stay.
+test("Paws is named as a dog who visits Peak, never as Peak's (ADR-0130, its addendum)", () => {
+  for (const file of ["../../site/strings.mjs", "../../site/comic.mjs", "./files.mjs"]) assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /Peak['’]s dog|chó của Peak|Peakの犬/, file);
 });

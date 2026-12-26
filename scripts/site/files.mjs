@@ -72,7 +72,7 @@ export const BRAINS = [["Gemini", true], ["Claude", false], ["OpenAI", false]];
 const FACTS = `## Languages and AI brains
 - Languages of the app and Peak's built-in lines: English, Vietnamese and Japanese (Japanese is a beta, not yet read by a native speaker).
 - AI brains are optional and use your own API key, offered in this order: ${BRAINS.map(([n]) => n).join(", ")}. Free tiers with limits: ${BRAINS.filter(([, f]) => f).map(([n]) => n).join(" and ")}. Paid: ${BRAINS.filter(([, f]) => !f).map(([n]) => n).join(" and ")}. Only Gemini has been tried with a real key so far (the author's own try, on one machine); Claude and OpenAI have not.
-- Peak's dog, Paws, can visit the chat when you invite it (from 0.12.0).`;
+- Paws, a dog who visits Peak, can come to the chat when you invite it (from 0.12.0).`;
 
 const en = (key, ctx) => fill(STRINGS.en[key], ctx, "en");
 const bullets = (list, ctx) => list.map((t) => `- ${fill(t, ctx, "en")}`).join("\n");
@@ -81,7 +81,7 @@ const bullets = (list, ctx) => list.map((t) => `- ${fill(t, ctx, "en")}`).join("
 function stickerSection(ctx) {
   const set = ctx.stickers;
   const titles = set.stickers.map((st) => st.title.en).join(", ");
-  return `Peak stickers (${ORIGIN}/stickers/, also in Vietnamese and Japanese): ${set.stickers.length} free stickers of Peak (a few with Paws, Peak's dog) as PNG pictures, with the text on the image in the language of the page. Licence ${set.license}: free to use and share, also commercially, as long as you credit ${set.creator}. On the page you tap a sticker to copy it and paste it into a chat box (on a phone that supports it, Share sends it to a chat app). They are sent as pictures, not as sticker packs, and the set is not offered as a pack in any store. Nothing is recorded when a sticker is copied or shared. The stickers: ${titles}.`;
+  return `Peak stickers (${ORIGIN}/stickers/, also in Vietnamese and Japanese): ${set.stickers.length} free stickers of Peak (a few with Paws, a dog who visits Peak) as PNG pictures, with the text on the image in the language of the page. Licence ${set.license}: free to use and share, also commercially, as long as you credit ${set.creator}. On the page you tap a sticker to copy it and paste it into a chat box (on a phone that supports it, Share sends it to a chat app). They are sent as pictures, not as sticker packs, and the set is not offered as a pack in any store. Nothing is recorded when a sticker is copied or shared. The stickers: ${titles}.`;
 }
 
 export function llms(ctx) {
@@ -99,7 +99,7 @@ ${FACTS}
 - [Peak stickers](${ORIGIN}/stickers/): free stickers of Peak as pictures to copy into a chat, CC BY 4.0 (also /vi/stickers/ and /ja/stickers/)
 - [Privacy](${ORIGIN}/privacy/): what Streakboom keeps, what it sends and to whom, what Peak notices around it
 - [The story behind Peak](${ORIGIN}/story/): why Peak exists, told by its author Vinh Codon and by Peak (also /vi/story/ and /ja/story/)
-- [Paws drops by](${ORIGIN}/story/chapter-2/): chapter 2 of the story, a scene about an experiment with Paws, Peak's dog; a story, not a feature of the app (also /vi/story/chapter-2/ and /ja/story/chapter-2/)
+- [Paws drops by](${ORIGIN}/story/chapter-2/): chapter 2 of the story, a scene about an experiment with Paws, a dog who visits Peak; a story, not a feature of the app (also /vi/story/chapter-2/ and /ja/story/chapter-2/)
 - [Peak, scoot over](${ORIGIN}/story/chapter-3/): chapter 3 of the story, a small window, a name field and a cat in the way (also /vi/story/chapter-3/ and /ja/story/chapter-3/)
 - Comic versions of the three chapters, drawn by AI to the author's words (Vietnamese so far): [chapter 1](${ORIGIN}/vi/story/comic/), [chapter 2](${ORIGIN}/vi/story/chapter-2/comic/), [chapter 3](${ORIGIN}/vi/story/chapter-3/comic/); the text chapters are the full equivalent
 - [Changelog](${ORIGIN}/changelog/): release notes of every version
