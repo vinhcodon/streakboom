@@ -2,7 +2,7 @@
 
 The reference for what Peak reads, keeps and sends. The principles behind it are the charter's article 4 and [ADR-0031](decisions/0031-the-sensory-contract-and-senses.md). The website's [privacy page](https://streakboom.com/privacy/) says the same in plain words; the README's promises are the short version. If you change what Peak reads or sends, change this file, the README promise, the app's Settings text and the website in the same release.
 
-Streakboom has no account and no server of its own. Without an API key, the app contacts only GitHub, to check for updates. With a key, it also contacts the AI provider you chose, as listed below.
+Streakboom has no account and no server of its own. With no API key entered or stored, the app contacts only GitHub, to check for updates (and the installer fetches Microsoft's WebView2 runtime if Windows lacks it). Once you type a key in Settings, Brain, or store one, the app also contacts the AI provider you chose, as listed below.
 
 ## API keys
 
@@ -12,12 +12,14 @@ Streakboom has no account and no server of its own. Without an API key, the app 
 
 ## What the AI provider receives
 
-Without a key nothing is sent to any provider, and Peak (and Paws, if invited) says only scripted lines. With a key:
+With no key entered or stored, nothing is sent to any provider, and Peak (and Paws, if invited) says only scripted lines. With a key:
 
-- **Each message you send to Peak** carries Peak's character text, the name you asked to be called (if you set one), the recent lines of the chat, and your computer's local time, the date with the weekday and the part of the day (for example `10:05, Saturday 14 November 2026, morning`), so the model does not guess them and can turn "today" into a day to keep. No time zone and no place are sent. If the memory switch is on (below), it also carries the facts Peak noted about you and the days you asked it to keep.
-- **Noting facts.** While **Remember things I tell it in chats** (Settings, Memory) is on, which it is by default, every 4 messages the app sends a separate request to the same provider, with up to 8 recent chat lines and the facts already noted, to pick out a few new ones. Turned off, no such request is made, and neither the facts nor the kept days are sent.
+- **While you connect.** Once you have ticked the age box and typed a key that looks complete, the app asks the provider which models that key can use, before the key is saved. **Connect** then sends one request with Peak's character text and a short hello, and stores the key only if the provider answers. With a stored key, Settings, Brain lists the models again, and if a model is missing or overloaded the app asks the provider for its list of models and tries another one.
+
+- **Each message you send to Peak** (an ordinary reply) carries Peak's character text, the name you asked to be called (if you set one in Settings, General, "Call me"; it is sent even with the memory switch off, and you remove it by emptying that field), the recent lines of the chat, and your computer's local time, the date with the weekday and the part of the day (for example `10:05, Saturday 14 November 2026, morning`), so the model does not guess them and can turn "today" into a day to keep. No time zone and no place are sent. If the memory switch is on (below), it also carries the facts Peak noted about you and the list of days you asked it to keep (not while Paws visits). While Peak has just asked you whether to keep a day and waits for your answer, that one date and its words go along too, whatever the switch.
+- **Noting facts.** While **Remember things I tell it in chats** (Settings, Memory) is on, which it is by default, the app sends a separate request to the same provider every 4 chat messages, with the recent chat lines and the facts already noted, to pick out a few new ones. It also sends one right after you let Peak keep a day, if the habits switch (**Remember my habits**) is on too. These requests count toward a daily limit of their own. With the memory switch off, no such request is made, and neither the facts nor the list of kept days is sent.
 - **Unprompted lines.** Now and then, when Peak would say something on its own, a connected brain may write the line instead of a scripted one. The request carries Peak's character text, the hour and the part of the day (no date), Peak's mood, and the name of the moment (for example `night`, or `long` when Streakboom has run for 90 minutes or more). At most 6 such lines a day. They have no switch of their own: Quiet mode, or having no key, stops them.
-- **A short remark after a fall** (Settings, Brain, on by default): after Peak falls, a connected brain may write one sentence for it. What is sent is only the name of the event (for example `ground_lost`) and five numbers about how Peak feels, never anything about your windows or screen. It counts toward the same 6 unprompted lines a day.
+- **A short remark after a fall** (Settings, Brain, on by default): after Peak falls, a connected brain may write one sentence for it. What is sent is Peak's character text, the name of the event (for example `ground_lost`) with a short description of it, and five numbers about how Peak feels, never anything about your windows or screen. It counts toward the same 6 unprompted lines a day.
 - **Paws, only when you invite it.** Paws comes into the chat box when you choose Invite Paws in from the tray menu or type call Paws. It uses the same brain. Each pet's reply in the chat box is its own request.
   - Paws's request holds its character text, your local time and date (as for Peak), a short note on who is in the room, the name you asked to be called (if you set one), and up to 8 recent lines Paws heard: your messages to it or to both, its own lines, and Peak's lines said to it.
   - The app never attaches to Paws's request the facts Peak noted, the days you asked Peak to keep, or anything Peak notices around it. If your own words or Peak's lines among those recent lines mention them, Paws receives those words.
@@ -25,19 +27,19 @@ Without a key nothing is sent to any provider, and Peak (and Paws, if invited) s
   - Paws reads nothing on your computer: it has no senses of its own.
 - **The chat itself** is kept in memory only: one shared chat of the last 40 lines since Streakboom started. Ending a visit or closing the chat box does not empty it, so recent lines can come from an earlier visit. `/clear` in the chat box empties it, and it is gone when Streakboom closes.
 - **The daily limit.** Peak and Paws share one count of chat messages a day: 60, or 120 on a day Paws has joined.
-- **The providers' rules.** With Google's free tier, what you send may be used and read by Google, and API users must be 18 or older (clients in the EEA, Switzerland and the UK must use paid services). For Claude and OpenAI, what you send goes to Anthropic or OpenAI to be answered; see their terms. The app says so before you connect.
+- **The providers' rules.** Each provider's own terms apply to what you send. Google's [Gemini API terms](https://aistudio.google.com/docs/terms) say that on its unpaid services Google uses what you submit and the answers to improve its products, that human reviewers may read them, and that API users must be 18 or older; they also set rules for the European Economic Area, Switzerland and the UK and say the API is for professional or business purposes. Read them before you use a free key. For Claude and OpenAI, what you send goes to Anthropic or OpenAI to be answered; see [Anthropic's terms](https://www.anthropic.com/legal) and [OpenAI's terms](https://openai.com/policies). The app shows a note on this before you connect.
 
 ## What Peak remembers
 
-Stored on your computer in `memory.json`. You can see, edit, delete or switch off all of it in Settings, Memory.
+Stored on your computer in `memory.json`. Settings, Memory shows it and has two switches (habits, and things told in chats). There you can edit or delete each noted fact, delete each kept day or all of them, send Peak's usual place back to the default, forget the habits, or **Forget everything**. The names are set in Settings, General.
 
 - The names you gave.
 - Coarse habit counts: how many sessions began in each hour of the day and on each weekday.
 - Touch counts and milestones.
 - Up to 20 short facts noted from your chats (see Noting facts above).
 - **Days you ask Peak to keep.** If you tell Peak in the chat to remember a day (a birthday, an anniversary) and answer yes to its question, the date and a few of your own words are kept: at most 24 days, 40 characters each. They are sent as described above, under the same switch as the facts. The cheer on the day is a scripted line that needs no key.
-- **Peak's usual place.** If you tell Peak "sit here" (or "this is your spot"), one number is kept: how far along the floor of the screen Peak stood (0 to 100%). Settings, Memory shows it and has a button back to the default; "forget everything" removes it.
-- Whether Peak has already introduced Paws (yes or no).
+- **Peak's usual place.** If you tell Peak "sit here" (or "this is your spot"), one number is kept: how far along the floor of the screen Peak stood (0 to 100%). Settings, Memory shows it and has a button back to the default; **Forget everything** removes it too.
+- Whether Peak has already introduced Paws (yes or no). **Forget everything** keeps this one flag, and the two switches, so that Peak does not introduce Paws again.
 
 ## Usage stats (off by default)
 
@@ -56,14 +58,14 @@ All of these readings are kept only in memory, never written to a file or sent a
 
 ## Files on your computer
 
-Everything is in `%APPDATA%\com.streakboom.app\`:
+The app's own files are in `%APPDATA%\com.streakboom.app\` (the WebView2 data that Windows keeps for the app is in `%LOCALAPPDATA%\com.streakboom.app`):
 
 - `state.json`: window position, Quiet mode, the brain in use and the chosen models.
 - `pet.json`: everything else about the pet, including the date of the day Paws last joined (for the daily limit).
 - `memory.json`: what Peak remembers (above).
 - `duo.json`: which pets are out.
 - Small logs, never sent, with no words of yours, no titles and no pictures:
-  - `update-trace.log`: one line when an update cannot be downloaded (see Updates).
+  - `update-trace.log`: one line when an update starts to install, and one when it fails (see Updates).
   - `perch-trace.log`: one line each time Peak tries to climb or hop onto a window edge (which rule stopped it, and numbers such as how many ledges the grid showed).
   - `leave-trace.log`: names and numbers about how Peak leaves a place.
 
@@ -71,8 +73,8 @@ When you uninstall, tick **Delete the application data** (the uninstaller is in 
 
 ## Updates
 
-- Unless you choose "Don't check" in Settings, General, the app reads a small manifest from GitHub and downloads the installer from GitHub's release assets. The default is "Ask me". Only an update with a valid signature is installed. GitHub sees the address of the connection, like any server.
-- If a download fails, the app asks `api.github.com/rate_limit` once (a page that does not use up the quota), with the fixed program name `Streakboom-updater` and nothing about you, and writes one line to `update-trace.log`: the server's answer as a number (such as 403) and how many unsigned calls GitHub says are left for your network. Capped at 64 KB.
+- The app reads a small manifest from GitHub to see whether there is a new version. Settings, General has three choices: **Install automatically**, **Ask me** (the default: it checks in the background and downloads only when you say yes) and **Don't check** (no background checks; **Check for updates** in Settings, About still asks GitHub when you click it). The installer is downloaded from GitHub's release assets, and only an update with a valid signature is installed. GitHub sees the address of the connection, like any server.
+- When an install starts, the app writes one line to `update-trace.log` (the version it comes from and the one it goes to). If the download or the install fails, it asks `api.github.com/rate_limit` once (a page that does not use up the quota), with the fixed program name `Streakboom-updater` and nothing about you, and writes one more line: the server's answer as a number (such as 403) and how many unsigned calls GitHub says are left for your network. Capped at 64 KB.
 
 ## The website
 
@@ -89,4 +91,4 @@ A Stable build has none of the following, and takes no picture even if the check
   - The picture is small, but it can still contain readable text, especially large or zoomed text. Peak does not recognise text; it only asks which cells are empty and where the brightness changes sharply. It uses that to walk or hop to a clear place when its body covers a good part of what you see, when you ask it to step aside, and before it dozes off.
   - For the instant of the capture Peak asks Windows to leave its own small windows out (the pet, its bubble, the layer), but not the chat box: when the box is open it can be in the picture. If Windows refuses, that picture is thrown away. While the layer is open, a first picture is also taken before Peak's windows are left out, to count how much of it they cover; it is dropped in the same way.
   - The picture is kept in memory for an instant and is never saved, logged or sent. It is not taken while you are in a full-screen program, presenting or away (the session locked), and a black capture is dropped.
-- **Notes of the experiment.** `loop-trace.log` and `chat-trace.log` in the data folder: one line for an action Peak made (a name such as `act poke`), for a look at the picture (a number) and for a chat message that reached the daily gate (the gate's answer, the number of characters and the count of the day; never the words). Cut to the newest half past 64 KB, never sent.
+- **Notes of the experiment.** `bubble-trace.log` records when Peak's speech bubble window is made, fitted, hidden or destroyed (words such as `made` and `hide`, and numbers). `loop-trace.log` and `chat-trace.log` in the data folder: one line for an action Peak made (a name such as `act poke`), for a look at the picture (a number) and for a chat message that reached the daily gate (the gate's answer, the number of characters and the count of the day; never the words). Cut to the newest half past 64 KB, never sent.

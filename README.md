@@ -48,7 +48,7 @@ No account and no server of ours. Usage stats are off by default and stay on you
 - **Bring your own brain.** Gemini has a free tier (with limits); Claude and OpenAI are paid. Daily caps keep it frugal; it answers in the language you write in.
 - **It remembers a little, and you control it.** Settings, Memory shows everything and can forget any part.
 - **Light on your computer.** About 100 to 120 MB of memory across its processes with Peak alone (about 180 MB while Paws visits). Processor use, measured on one machine so far: about 4 to 6% of one core while it stands still and a median of about 9 to 11% in normal use.
-- **Free and open source.** MIT licensed. Updates are signed; you choose to install automatically, to be asked (the default), or not to check.
+- **Free and open source.** The app and its source code are MIT licensed. Updates are signed; you choose to install automatically, to be asked (the default), or not to check.
 
 Everything in detail, with the gestures table: [`docs/features.md`](docs/features.md).
 
@@ -91,4 +91,4 @@ Peak is an original character made for this project. The author chose the "mochi
 
 ## License
 
-[MIT](LICENSE). Copyright (c) 2026 Vinh Codon.
+The app, its source code and the images generated from it: [MIT](LICENSE). Copyright (c) 2026 Vinh Codon.
