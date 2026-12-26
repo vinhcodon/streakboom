@@ -31,7 +31,7 @@ const SAID = [
   ["receiver: GitHub, before any key", "lead", "seen", "contacts only GitHub", "chỉ liên lạc với GitHub", "GitHubだけ"],
   ["receiver: GitHub, the updates", "updates", "seen", "from GitHub", "từ GitHub", "GitHubの"],
   ["receiver: the AI provider, the key", "keys", "seen", "sent only to the provider you chose", "chỉ được gửi tới nhà cung cấp bạn chọn", "選んだ提供元にだけ送られます"],
-  ["receiver: a typed key reaches the provider before Connect", "keys", "seen", "even before you click Connect", "trước cả khi bấm Kết nối", "「つなぐ」を押す前でも"],
+  ["receiver: a typed key reaches the provider before Connect", "keys", "seen", "Once you confirm your age and the key looks complete, it is checked with that provider, even before Connect.", "Khi bạn đã xác nhận tuổi và khóa trông đầy đủ, khóa được kiểm với nhà cung cấp đó, trước cả khi bấm Kết nối.", "年齢を確認し、キーが完全に見えたら、「つなぐ」を押す前でも、その提供元で確かめられます。"],
   ["receiver: Google, on the unpaid tier", "ai", "seen", "Google may read what you send", "Google có thể đọc những gì bạn gửi", "Googleが読むことがあります"],
   ["receiver: Cloudflare", "website", "seen", "Cloudflare", "Cloudflare", "Cloudflare"],
   ["receiver: Microsoft", "website", "seen", "Microsoft (Clarity)", "Microsoft (Clarity)", "Microsoft（Clarity）"],
@@ -41,7 +41,7 @@ const SAID = [
   ["on by default: the memory switch", "ai", "seen", "That switch is on by default", "Công tắc này bật sẵn", "このスイッチは初期設定でオン"],
   ["the separate request that finds things to remember", "ai", "seen", "sends chat lines separately", "gửi riêng các câu chat", "発言を別に送ります"],
   ["on by default: the line after a fall", "ai", "seen", "including after a fall (on by default)", "kể cả sau một cú ngã (bật sẵn)", "落ちたあとのひとことも含みます（初期設定でオン）"],
-  ["off: Quiet mode stops unprompted lines", "ai", "seen", "Quiet mode stops this", "chế độ Yên tĩnh dừng việc này", "おやすみモードで止まります"],
+  ["off: Quiet mode stops unprompted lines", "ai", "seen", "Quiet mode stops this", "chế độ yên lặng dừng việc này", "静かモードで止まります"],
   ["off: the line after a fall", "ai", "fold", "switched off in Settings, Brain", "tắt được trong Cài đặt, Bộ não", "設定の「脳みそ」でオフ"],
   ["off: the name, by emptying its field", "ai", "fold", "empty that field to stop it", "xóa ô đó thì không gửi nữa", "欄を空にすれば送られません"],
   ["off: the chat is emptied by /clear, not by ending a visit", "ai", "fold", "does not empty it", "không xóa chúng", "閉じても消えません"],
@@ -51,6 +51,8 @@ const SAID = [
   ["off: the data folders, a tick at uninstall", "files", "seen", "not ticked by default", "không được đánh dấu sẵn", "初期状態ではチェックなし"],
   ["the second data folder", "files", "seen", "%LOCALAPPDATA%\\com.streakboom.app", "%LOCALAPPDATA%\\com.streakboom.app", "%LOCALAPPDATA%\\com.streakboom.app"],
   ["off: what Peak remembers", "memory", "seen", "Settings, Memory", "Cài đặt, Bộ nhớ", "設定の「記憶」"],
+  ["what Forget everything keeps", "memory", "fold", "whether the one-time note about noted facts was shown", "đã hiện hay chưa", "一度だけの案内を見せたかどうか"],
+  ["a separate Paws key stays after Remove key and uninstalling", "files", "fold", "neither Remove key nor uninstalling removes it", "cả Xóa key lẫn việc gỡ app đều không xóa nó", "「キーを削除」でもアンインストールでも消えません"],
   ["off by default: usage stats", "stats", "seen", "(off by default)", "(mặc định tắt)", "（初期設定はオフ）"],
   ["on by default: the picture of windows", "senses", "seen", "on by default", "bật sẵn", "初期設定でオン"],
   ["off: the picture of windows", "senses", "seen", "Settings, Privacy", "Cài đặt, Riêng tư", "設定の「プライバシー」でオフ"],
@@ -92,6 +94,26 @@ test("negative fixtures: a bullet taken out, a default moved to the fold, a sent
     const elsewhere = page.replace(/<section id="memory">[\s\S]*?<\/section>/, (s) => s.split(call).join("")).replace('<section id="senses">', `<section id="senses">\n<p>${call}</p>`);
     assert.ok(missing(elsewhere, lang).includes("off: what Peak remembers"), lang + ": the section");
   }
+});
+
+test("negative fixture: the typed key sentence without its conditions is found", () => {
+  const cut = { en: "Once you confirm your age and the key looks complete, ", vi: "Khi bạn đã xác nhận tuổi và khóa trông đầy đủ, ", ja: "年齢を確認し、キーが完全に見えたら、" };
+  for (const lang of LANGS) {
+    const page = html(lang);
+    assert.ok(page.includes(cut[lang]), lang);
+    assert.ok(missing(page.replace(cut[lang], ""), lang).includes("receiver: a typed key reaches the provider before Connect"), lang);
+  }
+});
+
+test("Quiet mode is called what the app's tray calls it", () => {
+  const ui = readFileSync(new URL("../../app/src/lib/ui.ts", import.meta.url), "utf8");
+  const names = [...ui.matchAll(/^\s*trayQuiet: "([^"]+)",/gm)].map((m) => m[1]);
+  assert.equal(names.length, 3, "en, vi, ja");
+  LANGS.forEach((lang, i) => {
+    const said = layer(html(lang), "ai", "seen").toLowerCase();
+    assert.ok(said.includes(names[i].toLowerCase()), `${lang}: ${names[i]}`);
+  });
+  for (const [file, src] of SOURCES) assert.doesNotMatch(src, /(chế độ|bật) yên tĩnh|おやすみモード/i, file); // "yên tĩnh" alone is the ordinary word
 });
 
 test("where EU visitors are not counted, the Cloudflare row says only what every request reaches, and the fold says who is counted", () => {
