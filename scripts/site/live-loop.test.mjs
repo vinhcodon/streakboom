@@ -69,7 +69,7 @@ function sound(from) {
 test("a clock that steps, sleeps or runs into rain never leaves the gust drawing elsewhere", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "live-loop-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const f of ["live.js", "live-day.js", "live-air.js"]) copyFileSync(fileURLToPath(new URL("../../site/" + f, import.meta.url)), join(dir, f));
+  for (const f of ["live.js", "live-day.js", "live-air.js", "live-still.js"]) copyFileSync(fileURLToPath(new URL("../../site/" + f, import.meta.url)), join(dir, f));
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(join(dir, "live-light.js"), "export const Room = () => globalThis.__live.room();\n");
   writeFileSync(join(dir, "live-weather.js"), "export const watch = (...a) => globalThis.__live.watch(...a);\n");

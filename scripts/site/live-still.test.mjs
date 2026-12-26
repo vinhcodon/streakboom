@@ -1,31 +1,26 @@
 // The still painting of the Live page (site/live.js as it is): where nothing can move it is that of the hour in Hanoi, it follows the hour, and it
-// is never started over (ADR-0209). The browser is a stand-in; C5's pictures are told apart by giving each light its own name in the copy.
+// is never started over (ADR-0209). The browser is a stand-in.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { lightAt, sunTimes } from "../../site/live-day.js";
+import { sunTimes } from "../../site/live-day.js";
+import { stillAt } from "../../site/live-still.js";
 
 const hanoi = (text) => Date.parse(text + "+07:00");
 
-test("the light of a moment follows that date's sunrise and sunset, in December and in June", () => {
+test("the painting of a moment follows that date's sunrise and sunset and the pose, in December and in June", () => {
   for (const date of ["2026-12-21", "2027-06-21"]) {
     const { rise, set } = sunTimes(hanoi(date + "T12:00"));
-    const at = (minute) => lightAt(hanoi(date + "T00:00") + minute * 60_000);
-    assert.equal(at(0), "night", date);
-    assert.equal(at(rise - 21), "night", date);
-    assert.equal(at(rise - 19), "low", date);
-    assert.equal(at(rise), "low", date);
-    assert.equal(at(rise + 61), "day", date);
-    assert.equal(at((rise + set) / 2), "day", date);
-    assert.equal(at(set - 121), "day", date);
-    assert.equal(at(set - 119), "low", date);
-    assert.equal(at(set), "low", date);
-    assert.equal(at(set + 41), "night", date);
+    const at = (minute) => stillAt(hanoi(date + "T00:00") + Math.round(minute * 60) * 1000);
+    for (const [minute, file] of [
+      [0, "still-night"], [rise - 41, "still-night"], [rise - 39, "still-dark"], [rise - 19, "still-twilight"], [rise + 59, "still-twilight"], [rise + 61, "still-day"],
+      [12 * 60 + 46, "still-nap"], [14 * 60 + 16, "still-day"], [set - 73, "still-day"], [set - 71, "still"], [set - 2, "still-twilight"],
+      [set + 28, "still-dark"], [22 * 60 + 29, "still-dark"], [22 * 60 + 31, "still-night"],
+    ]) assert.equal(at(minute), file + ".webp", date + " at minute " + Math.round(minute));
   }
-  assert.ok(sunTimes(hanoi("2027-06-21T12:00")).rise < sunTimes(hanoi("2026-12-21T12:00")).rise - 30, "the two days differ");
 });
 
 let copies = 0;
@@ -33,11 +28,7 @@ let copies = 0;
 async function open(t, { at, webgl = false, broken = new Set() }) {
   const dir = mkdtempSync(join(tmpdir(), "live-still-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const f of ["live-day.js", "live-air.js"]) copyFileSync(fileURLToPath(new URL("../../site/" + f, import.meta.url)), join(dir, f));
-  const source = readFileSync(new URL("../../site/live.js", import.meta.url), "utf8");
-  const named = source.replace(/const STILLS = \{[^}]*\};/, 'const STILLS = { night: "night.webp", low: "low.webp", day: "day.webp" };');
-  assert.notEqual(named, source, "the table of pictures is where the test expects it");
-  writeFileSync(join(dir, "live.js"), named);
+  for (const f of ["live.js", "live-day.js", "live-air.js", "live-still.js"]) copyFileSync(fileURLToPath(new URL("../../site/" + f, import.meta.url)), join(dir, f));
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(join(dir, "live-light.js"), "export const Room = () => globalThis.__still.room;\n");
 
@@ -94,57 +85,57 @@ async function open(t, { at, webgl = false, broken = new Set() }) {
 
 test("without WebGL only the painting of the hour is fetched, and it follows the hour without being started over", async (t) => {
   const page = await open(t, { at: hanoi("2026-12-26T23:01") });
-  assert.deepEqual(page.asked, ["night.webp"]);
-  assert.deepEqual(page.files(), ["night.webp"]);
-  assert.equal(page.scene.style.background, "#0d213c");
+  assert.deepEqual(page.asked, ["still-night.webp"]);
+  assert.deepEqual(page.files(), ["still-night.webp"]);
+  assert.equal(page.scene.style.background, "#0e233e");
   const first = page.shown[0];
   await page.tick(hanoi("2026-12-26T23:30"));
   assert.equal(page.shown[0], first, "the same hour of light: the same element");
   await page.tick(hanoi("2026-12-27T06:30"));
   await page.tick(hanoi("2026-12-27T10:00"));
-  assert.deepEqual(page.files(), ["day.webp"], "the last one is taken away");
-  assert.deepEqual(page.asked, ["night.webp", "low.webp", "day.webp"]);
+  assert.deepEqual(page.files(), ["still-day.webp"], "the last one is taken away");
+  assert.deepEqual(page.asked, ["still-night.webp", "still-twilight.webp", "still-day.webp"]);
 });
 
 test("back from a hidden tab, the painting is that of the new hour", async (t) => {
   const page = await open(t, { at: hanoi("2027-06-21T16:00") });
-  assert.deepEqual(page.files(), ["day.webp"]);
+  assert.deepEqual(page.files(), ["still-day.webp"]);
   page.at = hanoi("2027-06-21T21:00");
   page.listeners.visibilitychange();
   await page.settle();
-  assert.equal(page.files().at(-1), "night.webp");
+  assert.equal(page.files().at(-1), "still-dark.webp");
 });
 
 test("a painting that does not come leaves what is there and is asked for again", async (t) => {
-  const page = await open(t, { at: hanoi("2026-12-26T23:01"), broken: new Set(["night.webp"]) });
+  const page = await open(t, { at: hanoi("2026-12-26T23:01"), broken: new Set(["still-night.webp"]) });
   assert.deepEqual(page.files(), [], "the wall's blue");
-  assert.equal(page.scene.style.background, "#0d213c");
+  assert.equal(page.scene.style.background, "#0e233e");
   page.broken.clear();
   await page.tick(hanoi("2026-12-26T23:02"));
-  assert.deepEqual(page.files(), ["night.webp"]);
-  page.broken.add("low.webp");
+  assert.deepEqual(page.files(), ["still-night.webp"]);
+  page.broken.add("still-twilight.webp");
   await page.tick(hanoi("2026-12-27T06:30"));
-  assert.deepEqual(page.files(), ["night.webp"], "the last painting stays");
+  assert.deepEqual(page.files(), ["still-night.webp"], "the last painting stays");
   page.broken.clear();
   await page.tick(hanoi("2026-12-27T06:31"));
-  assert.deepEqual(page.files(), ["low.webp"]);
+  assert.deepEqual(page.files(), ["still-twilight.webp"]);
 });
 
 test("with WebGL no painting is fetched, and a context lost at night brings the night painting", async (t) => {
   const page = await open(t, { at: hanoi("2026-12-26T16:00"), webgl: true });
   for (let i = 0; i < 2000 && !page.timers.some((e) => e === null); i++) await new Promise((ok) => setImmediate(ok));
   await page.settle();
-  assert.ok(!page.asked.includes("low.webp") && !page.classes.has("plain"), "no still painting while the picture runs");
+  assert.ok(!page.asked.includes("still-twilight.webp") && !page.classes.has("plain"), "no still painting while the picture runs");
   assert.equal(page.intervals.size, 0);
   page.at = hanoi("2026-12-26T23:01");
   page.lost();
   await page.settle();
-  assert.equal(page.files().at(-1), "night.webp");
+  assert.equal(page.files().at(-1), "still-night.webp");
   assert.ok(page.classes.has("plain"));
 });
 
 test("without script the page has one painting; with script the browser does not fetch it", () => {
   const pages = readFileSync(new URL("pages.mjs", import.meta.url), "utf8");
   const stage = pages.match(/<div class="live-stage">\s*([\s\S]*?)\s*<\/div>/)[1];
-  assert.match(stage, /^<noscript><img data-layer="room" src="\/assets\/live\/still\.webp" alt="" width="1672" height="941"><\/noscript>$/);
+  assert.match(stage, /^<noscript><img data-layer="room" src="\/assets\/live\/still-day\.webp" alt="" width="1672" height="941"><\/noscript>$/);
 });

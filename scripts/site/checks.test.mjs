@@ -198,7 +198,7 @@ test("the Live budget counts what Live's script reaches by imports, and only tha
   t.after(() => rmSync(out, { recursive: true, force: true }));
   cpSync(r.out, out, { recursive: true });
   const names = () => liveScripts(out).files.map((f) => basename(f)).sort();
-  const without = ["live-air.js", "live-day.js", "live-light.js", "live.js"];
+  const without = ["live-air.js", "live-day.js", "live-light.js", "live-still.js", "live.js"];
   assert.deepEqual(names().filter((n) => n !== "live-weather.js"), without, "no cat rig: the painted page does not load it");
   const limit = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024, liveGzip: 20 * 1024 };
   assert.deepEqual(sizeProblems({ pages: r.pages, out }, limit), []);

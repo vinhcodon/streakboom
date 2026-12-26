@@ -6,8 +6,9 @@
 // lost or a picture of the room that does not come: one still painting, that of the hour. Without WebGL only that one is fetched.
 // Everything painted is C5's one module (live-light.js, from docs/plans/assets/live/room.js); this file keeps the time, the weather and the pose.
 import { airAt } from "./live-air.js";
-import { GUST, gustAt, lightAt, poseAt, roomTime, sunTimes } from "./live-day.js";
+import { GUST, gustAt, poseAt, roomTime, sunTimes } from "./live-day.js";
 import { Room } from "./live-light.js";
+import { stillAt } from "./live-still.js";
 
 const W = 1672, H = 941; // the painting
 const FROM = 2, FRAME_MS = 32; // where in C5's round a gust begins (seconds); 30 pictures a second at most
@@ -31,20 +32,20 @@ scene?.addEventListener("live:control", ({ detail }) => {
   wake();
 });
 /* Where nothing can move, the painting of the hour in Hanoi stands in, and changes with the hour while the page stays open. */
-const STILLS = { night: "still.webp", low: "still.webp", day: "still.webp" }; // by lightAt(); C5's pictures go here
-const WALLS = { night: "#0d213c", low: "#21364a", day: "#324e60" }; // the wall as each is painted (measured on the painting, ADR-0209)
+// the wall as each painting of live-still.js has it (measured on the paintings, ADR-0209)
+const WALLS = { "still-night.webp": "#0e233e", "still-dark.webp": "#0e233e", "still-twilight.webp": "#253c54", "still.webp": "#243a4c", "still-day.webp": "#324f60", "still-nap.webp": "#385363" };
 const FOLLOW_MS = 60_000, SLOW_MS = 10_000; // how often the hour is looked at; how long the running picture may take before a still one stands in
 let painting = null, following = 0; // the still picture shown or on its way; the timer that follows the hour
 
 /** The wall's blue at about this hour: what the frame holds until a picture comes. */
-const wall = (ms) => WALLS[lightAt(ms)];
+const wall = (ms) => WALLS[stillAt(ms)];
 
 /**
  * Puts up the painting of this hour. The same picture is never started over. The next one comes in over the last and only then is the last
  * taken away, so there is no flash. One that does not come leaves what is there (the last painting, or the wall's blue) and is asked for again.
  */
 function still() {
-  const ms = Date.now() + offset, file = STILLS[lightAt(ms)];
+  const ms = Date.now() + offset, file = stillAt(ms);
   scene.style.background = wall(ms);
   if (painting?.dataset.still === file) return;
   const stage = scene.querySelector(".live-stage"), before = painting, next = new Image();
@@ -94,6 +95,8 @@ async function start() {
   const stage = scene.querySelector(".live-stage");
   size(stage);
   addEventListener("resize", () => size(stage));
+  // the style's net is for a script that never comes; one that is already up (this script came very late) is left, under what follows
+  if (performance.now() < SLOW_MS) scene.classList.add("run");
   const slow = setTimeout(plain, SLOW_MS);
   // ask for WebGL before a single picture is fetched
   const probe = document.createElement("canvas").getContext("webgl");
