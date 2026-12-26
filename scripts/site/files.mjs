@@ -122,7 +122,11 @@ ${bullets(STRINGS.en.not_items, ctx)}
 }
 
 export function llmsFull(ctx) {
-  const sections = privacySections("en", ctx).map((s) => `### ${s.h}\n\n${s.p.join("\n\n")}`).join("\n\n");
+  // both layers: what is folded on the page is part of the text here
+  const list = (items) => (items?.length ? "\n\n" + items.map((i) => `- ${i}`).join("\n") : "");
+  const sections = privacySections("en", ctx)
+    .map((s) => `### ${s.h}\n\n${s.web ? [s.web.lead, ...s.web.rows.map((r) => `- ${r.join(": ")}`), ...s.web.more.map((i) => `- ${i}`)].join("\n") : s.p.join("\n\n") + list(s.more)}`)
+    .join("\n\n");
   const faq = faqPairs("en", ctx).map((p) => `### ${p.q}\n\n${p.a}`).join("\n\n");
   const recent = ctx.entries.slice(0, 1).map((e) => `### Streakboom ${e.version} (${e.date})${e.title ? ", " + e.title : ""}\n\n${e.items.map((i) => `- ${i}`).join("\n")}`).join("\n\n");
   return `# Streakboom: facts for assistants
