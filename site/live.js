@@ -214,6 +214,31 @@ function size(stage) {
   stage.classList.toggle("banded", w < fw - 1);
 }
 
+/* The pictures and data of the running picture: asked for once in the page's life, however many tries need them; dropped if one does not come. */
+let gathered = null;
+const pictures = () => (gathered ||= gather().catch((error) => {
+  gathered = null;
+  throw error;
+}));
+function gather() {
+  const DIR = "/assets/live/";
+  const load = (path) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = DIR + path; });
+  // the pictures, by the names the painter knows them: each layer in late sun and, under flat/, in cloud light
+  const layers = ["side", "front", "inside", "spool", "tail", "leaf"];
+  const files = [
+    ...layers.map((n) => [n, n + ".webp"]),
+    ...["room", ...layers].map((n) => ["flat/" + n, "day/flat/" + n + ".webp"]),
+    ["room", "day/sun-room.webp"], ["shade", "shade.webp"],
+    ...["asleep-sun", "asleep-flat", "nap-flat", "rain-window"].map((n) => [n, "day/" + n + ".webp"]),
+    ...["disc", "masks", "masks2", "asleep-masks", "asleep-masks2", "lights", "clouds"].map((n) => [n, "day/" + n + ".png"]),
+  ];
+  return Promise.all([
+    Promise.all(files.map(async ([n, path]) => [n, await load(path)])).then(Object.fromEntries),
+    fetch(DIR + "day/day.json").then((r) => r.json()),
+    fetch(DIR + "curves.json").then((r) => r.json()),
+  ]);
+}
+
 async function start(a) {
   const { signal } = a.life;
   const over = () => signal.aborted;
@@ -226,22 +251,8 @@ async function start(a) {
   probe.getExtension("WEBGL_lose_context")?.loseContext();
   const [{ Room }, { airAt }] = await Promise.all([import("./live-light.js"), import("./live-air.js")]);
   if (!(await seen())) return;
-  const DIR = "/assets/live/";
-  const load = (path) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = DIR + path; });
-  // the pictures, by the names the painter knows them: each layer in late sun and, under flat/, in cloud light
-  const layers = ["side", "front", "inside", "spool", "tail", "leaf"];
-  const files = [
-    ...layers.map((n) => [n, n + ".webp"]),
-    ...["room", ...layers].map((n) => ["flat/" + n, "day/flat/" + n + ".webp"]),
-    ["room", "day/sun-room.webp"], ["shade", "shade.webp"],
-    ...["asleep-sun", "asleep-flat", "nap-flat", "rain-window"].map((n) => [n, "day/" + n + ".webp"]),
-    ...["disc", "masks", "masks2", "asleep-masks", "asleep-masks2", "lights", "clouds"].map((n) => [n, "day/" + n + ".png"]),
-  ];
-  const [pics, day, curves] = await Promise.all([
-    Promise.all(files.map(async ([n, path]) => [n, await load(path)])).then(Object.fromEntries),
-    fetch(DIR + "day/day.json").then((r) => r.json()),
-    fetch(DIR + "curves.json").then((r) => r.json()),
-  ]);
+  const [shared, day, curves] = await pictures();
+  const pics = { ...shared }; // this try's own list: it empties it when it gives the room back
   if (!(await seen())) return;
   const room = Room(pics, day, curves);
   if (!room) return fail(); // no WebGL: the still picture
@@ -322,6 +333,7 @@ async function start(a) {
     stop();
     lift();
     wake = () => {};
+    room.unwatch?.(); // the picture may stay a while, still; nothing fits or paints it again
   });
   a.free = () => {
     for (const el of room.els) el.remove();

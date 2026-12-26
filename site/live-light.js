@@ -223,10 +223,11 @@ function build(pics, day, CURVES, bin, dispose, gone) {
     const key = live || "none"; if (last.key !== key) { if (live) put(canvas, live); canvas.style.visibility = live ? "visible" : "hidden"; }
     last = { air, sky: breath?.sky, light: breath?.light || 0, beat: air && Math.floor(air.s * 4), m, wet, streaks, sun, pose, set, rise, t, g, live, key, open: last.open };
   }
-  return { els: [under, canvas], canvas, draw, fit(onError) { // with onError nothing is ever thrown from here, neither now nor at a later resize: it is told once, and the watching has stopped. Without it the first call throws
+  let watching = null; // stops fit() from following the window, keeping what is painted
+  return { els: [under, canvas], canvas, draw, unwatch() { watching?.(); }, fit(onError) { // with onError nothing is ever thrown from here, neither now nor at a later resize: it is told once, and the watching has stopped. Without it the first call throws
     if (gone()) return; let eye = null; const stop = () => { eye?.disconnect(); eye = null; removeEventListener("resize", again); document.removeEventListener("visibilitychange", again); }, fail = (e) => { stop(); if (!onError) throw e; onError(e); };
     let over = false; const again = () => { if (over || gone() || document.hidden) return; try { fit(); } catch (e) { over = true; fail(e); } };
-    bin.push(stop); again(); if (over || gone()) return; try { eye = new ResizeObserver(again); eye.observe(under.parentElement); addEventListener("resize", again); document.addEventListener("visibilitychange", again); } catch (e) { over = true; fail(e); }
+    bin.push(stop); watching = stop; again(); if (over || gone()) return; try { eye = new ResizeObserver(again); eye.observe(under.parentElement); addEventListener("resize", again); document.addEventListener("visibilitychange", again); } catch (e) { over = true; fail(e); }
   }, dispose, snapshot() { if (gone() || gl.isContextLost()) return null; const r = area, v = view; view = area = null; cover(WHOLE); paint(last.g); const k = document.createElement("canvas"); k.width = W; k.height = H; k.getContext("2d").drawImage(canvas, 0, 0); view = v; area = null; cover(r); paint(last.g); return k; } };
 }
 export { asleep, nap };

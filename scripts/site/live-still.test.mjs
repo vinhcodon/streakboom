@@ -35,9 +35,11 @@ async function open(t, { at, webgl = false, broken = new Set(), held = new Set()
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(join(dir, "live-light.js"), "await globalThis.__still.painter;\nglobalThis.__still.imported = true;\nexport const Room = () => globalThis.__still.room();\n");
 
-  writeFileSync(join(dir, "live-weather.js"), "export const watch = (...a) => globalThis.__still.watch(...a);\n");
+  // "real": the site's own watcher, asking a weather.json that never answers
+  if (weather === "real") copyFileSync(fileURLToPath(new URL("../../site/live-weather.js", import.meta.url)), join(dir, "live-weather.js"));
+  else writeFileSync(join(dir, "live-weather.js"), "export const watch = (...a) => globalThis.__still.watch(...a);\n");
 
-  const page = { at, shown: [], asked: [], timers: [], intervals: new Set(), broken, held, waiting: [], rooms: [], draws: 0, imported: false, perf: late };
+  const page = { at, shown: [], asked: [], timers: [], intervals: new Set(), broken, held, waiting: [], rooms: [], draws: 0, fits: 0, imported: false, perf: late };
   const quiet = () => {};
   const classes = new Set();
   const listeners = new Map();
@@ -69,7 +71,7 @@ async function open(t, { at, webgl = false, broken = new Set(), held = new Set()
   globalThis.__still = {
     room: () => {
       const canvas = { removed: false, setAttribute: quiet, addEventListener: (name, run) => (room.events[name] = run), getContext: () => context, remove() { this.removed = true; } };
-      const room = { events: {}, canvas, els: [canvas], disposed: false, fit: quiet, snapshot: element, dispose: () => (room.disposed = true), draw: () => page.draws++ };
+      const room = { events: {}, canvas, els: [canvas], disposed: false, fit: () => listen("resize", room.refit), refit: () => page.fits++, unwatch: () => off("resize", room.refit), snapshot: element, dispose: () => (room.disposed = true), draw: () => page.draws++ };
       page.rooms.push(room);
       return room;
     },
@@ -83,7 +85,10 @@ async function open(t, { at, webgl = false, broken = new Set(), held = new Set()
     matchMedia: () => motion,
     addEventListener: listen,
     Image: Picture,
-    fetch: async (path) => (page.asked.push(path.split("/assets/live/")[1]), { json: async () => ({}) }),
+    fetch: async (path, options) => {
+      if (path === "/weather.json") return new Promise((_ok, no) => (page.weatherSignal = options.signal).addEventListener("abort", () => no(new Error("aborted"))));
+      return page.asked.push(path.split("/assets/live/")[1]), { json: async () => ({}) };
+    },
     setTimeout: (run, ms = 0) => page.timers.push({ run, ms }),
     clearTimeout: (id) => id && (page.timers[id - 1] = null),
     setInterval: (run) => (page.intervals.add(run), run),
@@ -366,6 +371,50 @@ test("waiting for the weather, the context is lost: all is given back and the pa
 test("waiting for the weather, reduced motion is switched on: all is given back and the painting stands in", async (t) => {
   const page = await waiting(t, (p) => p.reduce(true));
   assert.deepEqual(page.files(), ["still-day.webp"]);
+});
+
+test("reduced motion takes over while its painting is slow: the picture stays, but nothing fits or paints it any more", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["still-day.webp"]) });
+  page.fire("resize");
+  const before = page.fits;
+  assert.ok(before > 0);
+  await page.reduce(true);
+  assert.equal(page.rooms[0].canvas.removed, false);
+  page.fire("resize");
+  assert.equal(page.fits, before);
+  const src = readFileSync(new URL("../../site/live-light.js", import.meta.url), "utf8");
+  assert.match(src, /unwatch\(\) \{ watching\?\.\(\); \}/);
+  assert.match(src, /bin\.push\(stop\); watching = stop;/);
+});
+
+test("reduced motion off and on again while a picture of the room never comes: the pictures are asked for once", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["day/sun-room.webp"]) });
+  for (let i = 0; i < 3; i++) (await page.reduce(true), await page.reduce(false));
+  const rooms = () => page.asked.filter((f) => f === "day/sun-room.webp" || f === "day/day.json");
+  assert.deepEqual(rooms().sort(), ["day/day.json", "day/sun-room.webp"]);
+  await page.release("day/sun-room.webp");
+  assert.equal(page.rooms.length, 1, "the one batch serves the try that is under way");
+  assert.ok(!page.classes.has("plain"));
+});
+
+test("pictures that did not come are asked for again by the next page load only", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, broken: new Set(["day/sun-room.webp"]) });
+  assert.deepEqual(page.files(), ["still-day.webp"]);
+  await page.reduce(true);
+  await page.reduce(false);
+  assert.equal(page.asked.filter((f) => f === "day/sun-room.webp").length, 1);
+});
+
+test("with the site's own weather watcher, a try that ends stops the question on its way; unanswered it is given up after two seconds", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, weather: "real" });
+  assert.equal(page.weatherSignal.aborted, false);
+  await page.reduce(true);
+  assert.equal(page.weatherSignal.aborted, true);
+  await page.reduce(false);
+  assert.equal(page.weatherSignal.aborted, false);
+  await page.after(2000);
+  assert.equal(page.weatherSignal.aborted, true);
+  assert.equal(page.classes.has("plain"), false, "no news is the plain day, and the picture runs");
 });
 
 test("the painter does not paint on a resize while the page is hidden", () => {
