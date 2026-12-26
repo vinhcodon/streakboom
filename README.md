@@ -45,7 +45,7 @@ No account and no server of ours. Usage stats are off by default and stay on you
 - **Alive without any AI.** A mood and closeness model, 265 hand-written lines per language, a sleepy night (23:00 to 07:00 it dozes and says nothing on its own), and a gentle tone for those who prefer no sarcasm.
 - **Gestures, not buttons.** Stroke its head or belly, click to poke, drag to carry it, right-click to ask it to step aside, double-click to chat.
 - **It lives on your desktop.** It wanders, hops onto and climbs the edges of your windows, falls to the window below if its seat goes away, and gets out from under the Start menu.
-- **Bring your own brain.** Gemini has a free tier (with limits); Claude and OpenAI are paid. Daily caps keep it frugal; it answers in the language you write in.
+- **Bring your own brain.** Gemini, Claude or OpenAI, billed by the provider under its own terms; read Google's [Gemini API terms](https://aistudio.google.com/docs/terms) before you use a Gemini key ([why](docs/privacy.md#what-the-ai-provider-receives)). Daily caps keep it frugal; it answers in the language you write in.
 - **It remembers a little, and you control it.** Settings, Memory shows what it keeps and can forget it.
 - **Light on your computer.** About 100 to 120 MB of memory across its processes with Peak alone (about 180 MB while Paws visits). Processor use, measured on one machine so far: about 4 to 6% of one core while it stands still and a median of about 9 to 11% in normal use.
 - **Free and open source.** The app and its source code are MIT licensed. Updates are signed; you choose to install automatically, to be asked (the default), or not to check.
