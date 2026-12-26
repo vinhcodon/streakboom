@@ -673,7 +673,7 @@ export function privacyPage(lang, ctx) {
     .map((sec) => {
       const body = sec.web
         ? `        ${paragraph(sec.web.lead)}\n${table(sec.web)}${fold(sec.web.more, sec.web.links)}`
-        : `${sec.p.map((p) => `        ${paragraph(p, sec.links)}\n`).join("")}${fold(sec.more)}`;
+        : `${sec.p.map((p) => `        ${paragraph(p, sec.links)}\n`).join("")}${fold(sec.more, sec.moreLinks)}`;
       return `      <section id="${sec.id}">\n        <h2>${esc(sec.h)}</h2>\n${body}      </section>`;
     }).join("\n");
   // two layers on one page (ADR-0210): the first promise stays in sight, the four about character are on the home page and in the charter
