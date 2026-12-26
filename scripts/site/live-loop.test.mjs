@@ -30,7 +30,7 @@ const draws = [];
 let weather = () => {};
 const quiet = () => {};
 const context = { getExtension: () => null, drawImage: quiet, getImageData: () => ({ data: [0, 0, 0, 0] }) };
-const element = () => ({ style: {}, classList: { add: quiet, toggle: quiet }, setAttribute: quiet, addEventListener: quiet, append: quiet, remove: quiet, getContext: () => context });
+const element = () => ({ style: {}, classList: { add: quiet, remove: quiet, toggle: quiet }, setAttribute: quiet, addEventListener: quiet, append: quiet, remove: quiet, getContext: () => context });
 const stage = element(), scene = { ...element(), dataset: { weather: "/weather.json" }, clientWidth: 1200, clientHeight: 600, querySelector: () => stage };
 globalThis.__live = {
   room: () => ({ els: [], canvas: { addEventListener: quiet, getContext: () => ({ isContextLost: () => false }) }, fit: quiet, snapshot: element, dispose: quiet,

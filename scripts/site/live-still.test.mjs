@@ -24,40 +24,62 @@ test("the painting of a moment follows that date's sunrise and sunset and the po
 });
 
 let copies = 0;
-/** site/live.js in a browser that does what the test says: `webgl` there or not, `broken` pictures that do not come, a clock it moves. */
-async function open(t, { at, webgl = false, broken = new Set() }) {
+/**
+ * site/live.js in a browser that does what the test says: `webgl` there or not, `broken` pictures that do not come, `held` pictures that wait for
+ * `release`, the system's reduced motion, a hidden tab, and clocks it moves. `asked` is every request the script makes, pictures and data.
+ */
+async function open(t, { at, webgl = false, broken = new Set(), held = new Set(), calm = false, hidden = false, late = 0 }) {
   const dir = mkdtempSync(join(tmpdir(), "live-still-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const f of ["live.js", "live-day.js", "live-air.js", "live-still.js"]) copyFileSync(fileURLToPath(new URL("../../site/" + f, import.meta.url)), join(dir, f));
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
-  writeFileSync(join(dir, "live-light.js"), "export const Room = () => globalThis.__still.room;\n");
+  writeFileSync(join(dir, "live-light.js"), "globalThis.__still.imported = true;\nexport const Room = () => globalThis.__still.room();\n");
 
-  const page = { at, shown: [], asked: [], timers: [], intervals: new Set(), listeners: {}, lost: () => {}, broken };
+  const page = { at, shown: [], asked: [], timers: [], intervals: new Set(), broken, held, waiting: [], rooms: [], draws: 0, imported: false, perf: late };
   const quiet = () => {};
   const classes = new Set();
+  const listeners = new Map();
+  const on = (name, run) => (listeners.get(name) ?? listeners.set(name, new Set()).get(name)).add(run);
+  const off = (name, run) => listeners.get(name)?.delete(run);
+  page.fire = (name, event = {}) => [...(listeners.get(name) ?? [])].forEach((run) => run(event));
+  const listen = (name, run, options) => (on(name, run), options?.signal?.addEventListener("abort", () => off(name, run)));
   const context = { getExtension: () => null, drawImage: quiet, getImageData: () => ({ data: [0, 0, 0, 0] }), isContextLost: () => false };
-  const element = () => ({ style: {}, dataset: {}, classList: { add: (c) => classes.add(c), toggle: quiet }, setAttribute: quiet, addEventListener: quiet, append: quiet, remove: quiet, getContext: () => (webgl ? context : null) });
+  const element = () => ({ style: {}, dataset: {}, classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), toggle: quiet }, setAttribute: quiet, addEventListener: quiet, append: quiet, remove: quiet, getContext: () => (webgl ? context : null) });
   const take = (im) => ((im.isConnected = false), (page.shown = page.shown.filter((x) => x !== im)));
   const put = (im, i) => (take(im), (im.isConnected = true), page.shown.splice(i, 0, im));
   class Picture {
     dataset = {};
     set src(path) {
-      this.file = path.split("/assets/live/")[1];
+      this.cancelled = !path;
+      if (!path) return;
+      this.file = path.split("/assets/live/")[1].split("?")[0];
       page.asked.push(this.file);
-      queueMicrotask(() => (page.broken.has(this.file) ? this.onerror?.() : this.onload?.()));
+      const come = () => !this.cancelled && (page.broken.has(this.file) ? this.onerror?.() : this.onload?.());
+      if (page.held.has(this.file)) page.waiting.push({ file: this.file, come });
+      else queueMicrotask(come);
     }
     after(next) { put(next, page.shown.indexOf(this) + 1); }
     remove() { take(this); }
   }
-  const stage = { ...element(), prepend: (im) => put(im, 0), querySelector: () => null };
+  const stage = { ...element(), prepend: (im) => put(im, 0), querySelector: () => null, append: quiet };
   const scene = { ...element(), clientWidth: 1200, clientHeight: 600, querySelector: () => stage };
-  globalThis.__still = { room: { els: [], canvas: { addEventListener: (_name, on) => (page.lost = on), getContext: () => context }, fit: quiet, snapshot: element, dispose: quiet, draw: quiet } };
+  /** The painter: each one built is noted, with whether its canvas is still on the page. */
+  globalThis.__still = {
+    room: () => {
+      const canvas = { removed: false, setAttribute: quiet, addEventListener: (name, run) => (room.events[name] = run), getContext: () => context, remove() { this.removed = true; } };
+      const room = { events: {}, canvas, els: [canvas], disposed: false, fit: quiet, snapshot: element, dispose: () => (room.disposed = true), draw: () => page.draws++ };
+      page.rooms.push(room);
+      return room;
+    },
+    set imported(v) { page.imported = v; },
+  };
+  const motion = { matches: calm, addEventListener: (_name, run) => on("motion", run) };
   Object.assign(globalThis, {
-    document: { getElementById: () => scene, createElement: element, addEventListener: (name, on) => (page.listeners[name] = on), hidden: false },
-    matchMedia: () => ({ matches: false, addEventListener: quiet }),
-    addEventListener: quiet,
+    document: { getElementById: () => scene, createElement: element, addEventListener: listen, removeEventListener: off, hidden },
+    matchMedia: () => motion,
+    addEventListener: listen,
     Image: Picture,
-    fetch: async () => ({ json: async () => ({}) }),
+    fetch: async (path) => (page.asked.push(path.split("/assets/live/")[1]), { json: async () => ({}) }),
     setTimeout: (run, ms = 0) => page.timers.push({ run, ms }),
     clearTimeout: (id) => id && (page.timers[id - 1] = null),
     setInterval: (run) => (page.intervals.add(run), run),
@@ -66,16 +88,32 @@ async function open(t, { at, webgl = false, broken = new Set() }) {
     cancelAnimationFrame: quiet,
   });
   Date.now = () => page.at;
-  if (!globalThis.performance?.now) globalThis.performance = { now: () => 0 };
-  page.settle = async () => { for (let i = 0; i < 50; i++) await new Promise((ok) => setImmediate(ok)); };
+  Object.defineProperty(globalThis, "performance", { value: { now: () => page.perf }, configurable: true });
+  page.settle = async () => { for (let i = 0; i < 100; i++) await new Promise((ok) => setImmediate(ok)); };
+  /** The timers of this length run: 10000 is the wait for a slow picture, 1100 the end of a fade. */
+  page.after = async (ms) => {
+    for (const [i, e] of page.timers.entries()) if (e?.ms === ms) (page.timers[i] = null), e.run();
+    await page.settle();
+  };
   /** The hour is looked at again, and the fades finish. */
   page.tick = async (to) => {
+    page.perf += Math.max(0, to - page.at);
     page.at = to;
     for (const run of page.intervals) run();
     await page.settle();
-    for (const [i, e] of page.timers.entries()) if (e?.ms === 1100) (page.timers[i] = null), e.run();
+    await page.after(1100);
   };
+  page.release = async (file) => {
+    const due = page.waiting.filter((w) => w.file === file);
+    page.waiting = page.waiting.filter((w) => w.file !== file);
+    page.held.delete(file);
+    for (const w of due) w.come();
+    await page.settle();
+  };
+  page.hide = async (value) => { document.hidden = value; page.fire("visibilitychange"); await page.settle(); };
+  page.reduce = async (value) => { motion.matches = value; page.fire("motion"); await page.settle(); };
   page.files = () => page.shown.map((im) => im.file);
+  page.stills = () => page.asked.filter((f) => /^still/.test(f));
   page.classes = classes;
   page.scene = scene;
   await import(pathToFileURL(join(dir, "live.js")).href + "?" + ++copies);
@@ -100,9 +138,9 @@ test("without WebGL only the painting of the hour is fetched, and it follows the
 test("back from a hidden tab, the painting is that of the new hour", async (t) => {
   const page = await open(t, { at: hanoi("2027-06-21T16:00") });
   assert.deepEqual(page.files(), ["still-day.webp"]);
+  await page.hide(true);
   page.at = hanoi("2027-06-21T21:00");
-  page.listeners.visibilitychange();
-  await page.settle();
+  await page.hide(false);
   assert.equal(page.files().at(-1), "still-dark.webp");
 });
 
@@ -121,17 +159,148 @@ test("a painting that does not come leaves what is there and is asked for again"
   assert.deepEqual(page.files(), ["still-twilight.webp"]);
 });
 
-test("with WebGL no painting is fetched, and a context lost at night brings the night painting", async (t) => {
+test("with WebGL no painting is fetched, and a context lost at night brings the night painting, which stays", async (t) => {
   const page = await open(t, { at: hanoi("2026-12-26T16:00"), webgl: true });
-  for (let i = 0; i < 2000 && !page.timers.some((e) => e === null); i++) await new Promise((ok) => setImmediate(ok));
-  await page.settle();
-  assert.ok(!page.asked.includes("still-twilight.webp") && !page.classes.has("plain"), "no still painting while the picture runs");
+  assert.equal(page.rooms.length, 1);
+  assert.deepEqual(page.stills(), [], "no still painting while the picture runs");
   assert.equal(page.intervals.size, 0);
   page.at = hanoi("2026-12-26T23:01");
-  page.lost();
+  page.rooms[0].events.webglcontextlost();
   await page.settle();
-  assert.equal(page.files().at(-1), "still-night.webp");
-  assert.ok(page.classes.has("plain"));
+  assert.deepEqual(page.files(), ["still-night.webp"]);
+  assert.ok(page.classes.has("plain") && page.rooms[0].canvas.removed);
+  // the context coming back does not bring the picture back: the still stays until the page is loaded again (ADR-0209 point 30)
+  page.rooms[0].events.webglcontextrestored?.();
+  await page.reduce(true);
+  await page.reduce(false);
+  await page.hide(true);
+  await page.hide(false);
+  assert.equal(page.rooms.length, 1);
+});
+
+test("reduced motion from the start: one painting and nothing else, no painter, no picture of the room, no data", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T23:01"), webgl: true, calm: true });
+  assert.deepEqual(page.asked, ["still-night.webp"]);
+  assert.equal(page.imported, false);
+  assert.equal(page.rooms.length, 0);
+  await page.tick(hanoi("2026-12-27T06:30"));
+  assert.deepEqual(page.asked, ["still-night.webp", "still-twilight.webp"], "it still follows the hour");
+});
+
+test("reduced motion switched on and off while the page is open: the picture gives way to the painting and comes back", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["still-day.webp"]) });
+  await page.reduce(true);
+  assert.equal(page.rooms[0].canvas.removed, false, "the last picture stays, still, until the painting is there");
+  const drawn = page.draws;
+  await page.release("still-day.webp");
+  await page.after(1100);
+  assert.ok(page.rooms[0].canvas.removed && page.rooms[0].disposed);
+  assert.deepEqual(page.files(), ["still-day.webp"]);
+  assert.equal(page.draws, drawn, "nothing more is painted");
+  await page.reduce(false);
+  assert.equal(page.rooms.length, 2);
+  assert.ok(page.draws > drawn);
+  assert.equal(page.intervals.size, 0);
+  assert.ok(!page.classes.has("plain"));
+});
+
+test("reduced motion switched on while the pictures of the room are loading: no painter is built", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["day/sun-room.webp"]) });
+  await page.reduce(true);
+  await page.release("day/sun-room.webp");
+  assert.equal(page.rooms.length, 0);
+  assert.deepEqual(page.files(), ["still-day.webp"]);
+});
+
+test("a page opened in a hidden tab asks for nothing until it is seen", async (t) => {
+  for (const webgl of [true, false]) {
+    const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl, hidden: true });
+    await page.after(10000);
+    assert.deepEqual(page.asked, []);
+    assert.equal(page.draws, 0);
+    await page.hide(false);
+    assert.ok(page.asked.length > 0);
+    assert.equal(page.rooms.length, webgl ? 1 : 0);
+  }
+});
+
+test("hidden while loading: no painting stands in, nothing is painted; seen again, it goes on", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["day/sun-room.webp"]) });
+  await page.hide(true);
+  await page.after(10000);
+  await page.release("day/sun-room.webp");
+  assert.deepEqual(page.stills(), []);
+  assert.equal(page.rooms.length, 0);
+  assert.equal(page.draws, 0);
+  await page.hide(false);
+  assert.equal(page.rooms.length, 1);
+  assert.ok(page.draws > 0);
+});
+
+test("a hidden tab fetches no painting of a new hour", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T23:01") });
+  await page.hide(true);
+  await page.tick(hanoi("2026-12-27T06:30"));
+  assert.deepEqual(page.asked, ["still-night.webp"]);
+  await page.hide(false);
+  assert.deepEqual(page.asked, ["still-night.webp", "still-twilight.webp"]);
+});
+
+test("latest wanted wins: a painting that comes late never covers a newer one", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T23:01") }); // A, night
+  page.held.add("still-twilight.webp");
+  await page.tick(hanoi("2026-12-27T06:30")); // B, held
+  await page.tick(hanoi("2026-12-27T10:00")); // C, comes first
+  await page.release("still-twilight.webp");
+  await page.after(1100);
+  assert.deepEqual(page.files(), ["still-day.webp"]);
+});
+
+test("back to the painting on screen: it stays, and what was on its way is dropped", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-27T10:00") });
+  const first = page.shown[0];
+  page.held.add("still-nap.webp");
+  await page.tick(hanoi("2026-12-27T13:00"));
+  await page.tick(hanoi("2026-12-27T15:00"));
+  await page.release("still-nap.webp");
+  await page.after(1100);
+  assert.equal(page.shown.length, 1);
+  assert.equal(page.shown[0], first);
+});
+
+test("a request that never ends does not stop the painting being asked for again", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T23:01"), held: new Set(["still-night.webp"]) });
+  assert.equal(page.stills().length, 1);
+  page.held.clear(); // the next request is answered; the first stays silent
+  await page.tick(hanoi("2026-12-26T23:02"));
+  assert.equal(page.stills().length, 2);
+  assert.deepEqual(page.files(), ["still-night.webp"]);
+});
+
+test("a script that comes after the style's net leaves the net up until its own painting is there", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T23:01"), late: 12_000, held: new Set(["still-night.webp"]) });
+  assert.ok(!page.classes.has("run"));
+  await page.release("still-night.webp");
+  assert.ok(!page.classes.has("run"), "the painting is still fading in");
+  await page.after(1100);
+  assert.ok(page.classes.has("run"));
+});
+
+test("a page left for good takes the picture down and fetches no painting; one left but kept only pauses", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true });
+  page.fire("pagehide", { persisted: true });
+  await page.settle();
+  assert.equal(page.rooms[0].disposed, false);
+  page.fire("pageshow", { persisted: true });
+  page.fire("pagehide", { persisted: false });
+  await page.settle();
+  assert.ok(page.rooms[0].disposed);
+  assert.deepEqual(page.stills(), []);
+});
+
+test("with reduced motion the style's net does not fade", () => {
+  const css = readFileSync(new URL("../../site/style.css", import.meta.url), "utf8");
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \.live-scene:not\(\.run\) \.live-stage::before \{ animation-duration: 0s; \} \}/);
 });
 
 test("without script the page has one painting; with script the browser does not fetch it", () => {

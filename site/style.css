@@ -434,6 +434,7 @@ body:has(.live-scene) { overflow-x: clip; }
    picture is named only inside the animation, so it is fetched only when it is shown, and it lies under anything the script puts up */
 @media (scripting: enabled) { .live-scene:not(.run) .live-stage::before { content: ""; position: absolute; inset: 0; background-size: 100% 100%; animation: live-net 1s 10s forwards; } }
 @keyframes live-net { from { opacity: 0; background-image: url(/assets/live/still-day.webp); } to { opacity: 1; background-image: url(/assets/live/still-day.webp); } }
+@media (prefers-reduced-motion: reduce) { .live-scene:not(.run) .live-stage::before { animation-duration: 0s; } }
 .live-stage > canvas, .live-stage > img { animation: live-up 1s; }
 @media (prefers-reduced-motion: reduce) { .live-stage > canvas, .live-stage > img { animation: none; } }
 .live-foot { margin: 10px auto 18px; padding: 0 16px; max-width: 960px; text-align: center; font-size: 13px; color: var(--muted); }
