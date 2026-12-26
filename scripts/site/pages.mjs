@@ -14,9 +14,9 @@ import { DEFAULT_TAGLINE, TAGLINE_KEYS, taglineScript } from "./taglines.mjs";
 import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 
 export const PATHS = {
-  en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/", story2: "/story/chapter-2/", story3: "/story/chapter-3/", live: "/live/", liveStill: "/live/still/" },
-  vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/", story2: "/vi/story/chapter-2/", story3: "/vi/story/chapter-3/", comic: "/vi/story/comic/", comic2: "/vi/story/chapter-2/comic/", comic3: "/vi/story/chapter-3/comic/", live: "/vi/live/", liveStill: "/vi/live/still/" },
-  ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/", story2: "/ja/story/chapter-2/", story3: "/ja/story/chapter-3/", live: "/ja/live/", liveStill: "/ja/live/still/" },
+  en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/", story2: "/story/chapter-2/", story3: "/story/chapter-3/", live: "/live/" },
+  vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/", story2: "/vi/story/chapter-2/", story3: "/vi/story/chapter-3/", comic: "/vi/story/comic/", comic2: "/vi/story/chapter-2/comic/", comic3: "/vi/story/chapter-3/comic/", live: "/vi/live/" },
+  ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/", story2: "/ja/story/chapter-2/", story3: "/ja/story/chapter-3/", live: "/ja/live/" },
   changelog: "/changelog/",
   feed: "/changelog.xml",
 };
@@ -53,7 +53,7 @@ const json = (o) => JSON.stringify(o).replace(/</g, "\\u003c");
 /** The picture that chat apps and social sites show for a link: the site's own, unless a page brings another (the sticker pages do). */
 const SHARE_IMAGE = { url: `${ORIGIN}/assets/og-image.jpg`, width: 1200, height: 630, alt: "Peak, a golden chibi cat, next to the text Streakboom", card: "summary_large_image" };
 
-function head({ lang, ctx, path, title, description, alternates, jsonld = [], noindex = false, feed = false, uiExtra = [], image = SHARE_IMAGE, detect = true }) {
+function head({ lang, ctx, path, title, description, alternates, jsonld = [], noindex = false, feed = false, uiExtra = [], image = SHARE_IMAGE }) {
   const url = ORIGIN + path;
   const locale = LANG_INFO[lang].locale;
   const alt = (alternates || []).map((a) => `  <link rel="alternate" hreflang="${a.hreflang}" href="${ORIGIN}${a.path}">`).join("\n");
@@ -85,7 +85,8 @@ ${ogAlt ? ogAlt + "\n" : ""}  <meta property="og:image" content="${image.url}">
   <meta name="twitter:description" content="${esc(description)}">
   <meta name="twitter:image" content="${image.url}">
   <link rel="stylesheet" href="${withVersion("/style.css", ctx)}">
-${detect ? `  <script>document.documentElement.classList.toggle("not-windows", !(/windows/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.userAgent) && !/phone|mobile/i.test(navigator.userAgent)));</script>\n` : ""}${jsonld.map((o) => `  <script type="application/ld+json">${json(o)}</script>`).join("\n")}
+  <script>document.documentElement.classList.toggle("not-windows", !(/windows/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.userAgent) && !/phone|mobile/i.test(navigator.userAgent)));</script>
+${jsonld.map((o) => `  <script type="application/ld+json">${json(o)}</script>`).join("\n")}
   <script type="application/json" id="ui-strings">${json(ui)}</script>
 </head>`;
 }
@@ -116,7 +117,7 @@ function header({ lang, ctx, switchTo }) {
       <a href="${PATHS[lang].live}">${s("nav_live")}</a>
       <a href="${PATHS[lang].story}">${s("nav_story")}</a>
       <a href="${PATHS[lang].stickers}">${s("nav_stickers")}</a>
-      <a class="apart" href="${PATHS[lang].privacy}">${s("nav_privacy")}</a>
+      <a href="${PATHS[lang].privacy}">${s("nav_privacy")}</a>
     </nav>
   </header>`;
 }
@@ -741,33 +742,12 @@ export function livePage(lang, ctx) {
           <img data-layer="room" src="/assets/live/still.webp" alt="" width="1672" height="941">
         </div>
       </div>
-      <p class="live-foot">${s("live_note")} <a href="${PATHS[lang].liveStill}">${s("live_still")}</a> · ${ctx.weather?.on ? `<a href="${PATHS[lang].privacy}#live">${s("live_credit")}</a> · ` : ""}<a href="${ctx.installerUrl}">${s("download")}</a></p>
+      <p class="live-foot">${ctx.weather?.on ? `<a href="${PATHS[lang].privacy}#live">${s("live_credit")}</a> · ` : ""}<a href="${ctx.installerUrl}">${s("download")}</a></p>
     </section>
 `;
   return htmlDoc({
     lang, ctx, switchTo: Object.fromEntries(LANGS.map((l) => [l, PATHS[l].live])), script: "/live.js", clarity: false, // of the measuring, only the count of visits (Vinh, ADR-0209)
     headArgs: { path: PATHS[lang].live, title: raw(lang, "live_title", ctx), description: raw(lang, "live_desc", ctx), alternates: alternatesFor("live") },
-    main,
-  });
-}
-
-/** The still picture of the Live page (ADR-0209): no script of the site, nothing that moves or changes by itself. Kept out of search results. */
-export function liveStillPage(lang, ctx) {
-  const s = (k) => tx(lang, k, ctx);
-  const main = `
-    <section class="live">
-      <h1 class="visually-hidden">${s("nav_live")}</h1>
-      <div class="live-scene still jump">
-        <div class="live-stage">
-          <img src="/assets/live/still.webp" alt="${s("live_alt")}" width="1672" height="941">
-        </div>
-      </div>
-      <p class="live-foot">${s("live_note")} <a href="${PATHS[lang].live}">${s("live_back")}</a> · <a href="${ctx.installerUrl}">${s("download")}</a></p>
-    </section>
-`;
-  return htmlDoc({
-    lang, ctx, switchTo: Object.fromEntries(LANGS.map((l) => [l, PATHS[l].liveStill])), script: false, clarity: false, suggest: false, // no script runs here but the count of visits
-    headArgs: { detect: false, path: PATHS[lang].liveStill, title: raw(lang, "live_still_title", ctx), description: raw(lang, "live_still_desc", ctx), noindex: true },
     main,
   });
 }

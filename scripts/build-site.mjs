@@ -11,7 +11,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ROOT, context } from "./site/facts.mjs";
-import { PATHS, changelogPage, homePage, howPage, notFoundPage, privacyPage, stickersPage, storyChapter2Page, storyChapter3Page, storyPage, comicPage, livePage, liveStillPage } from "./site/pages.mjs";
+import { PATHS, changelogPage, homePage, howPage, notFoundPage, privacyPage, stickersPage, storyChapter2Page, storyChapter3Page, storyPage, comicPage, livePage } from "./site/pages.mjs";
 import { loadStickers } from "./site/stickers.mjs";
 import { LANGS } from "../site/strings.mjs";
 import { COMIC_KIND } from "../site/comic.mjs";
@@ -94,7 +94,6 @@ export function build({ out = OUT, downloads = null, stickerDir, extraStickerDir
     ...["en", "vi", "ja"].map((l) => ({ path: PATHS[l].story2, file: fileOf(PATHS[l].story2), lang: l, html: storyChapter2Page(l, ctx) })), // Chapter 2: only the languages that have it
     ...["vi"].flatMap((l) => ["story", "story2", "story3"].map((kind) => ({ path: PATHS[l][COMIC_KIND[kind]], file: fileOf(PATHS[l][COMIC_KIND[kind]]), lang: l, html: comicPage(l, kind, ctx) }))), // the comic of each chapter: only the languages whose pictures exist
     ...LANGS.map((l) => ({ path: PATHS[l].live, file: fileOf(PATHS[l].live), lang: l, html: livePage(l, ctx) })),
-    ...LANGS.map((l) => ({ path: PATHS[l].liveStill, file: fileOf(PATHS[l].liveStill), lang: l, html: liveStillPage(l, ctx) })),
     { path: PATHS.changelog, file: "changelog/index.html", lang: "en", html: changelogPage(ctx) },
     { path: "/404.html", file: "404.html", lang: "en", html: notFoundPage(ctx) },
   ];

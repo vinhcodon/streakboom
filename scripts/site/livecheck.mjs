@@ -10,7 +10,7 @@ import { loadWeather } from "./weather.mjs";
 import { BEACON_SRC, allowsBotScript, behindCloudflare, clarityOn, loadMeasurement, webAnalyticsManual, webAnalyticsMode } from "./counting.mjs";
 
 // the Live pages carry the count of visits and never Microsoft Clarity (the author, ADR-0209)
-const LIVE_PAGES = ["", "/vi", "/ja"].flatMap((l) => [l + "/live/", l + "/live/still/"]);
+const LIVE_PAGES = ["/live/", "/vi/live/", "/ja/live/"];
 const PAGES = ["/", "/vi/", "/ja/", "/stickers/", "/vi/stickers/", "/ja/stickers/", "/privacy/", ...LIVE_PAGES];
 
 /** What is wrong with one live page: `html` is its text, `headers` a Headers object (or anything with get()), `ctx` has `measurement`. */
