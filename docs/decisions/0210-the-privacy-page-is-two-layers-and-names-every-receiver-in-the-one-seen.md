@@ -30,3 +30,11 @@ Vinh found the privacy page long and wordy. It was also wrong or silent in place
 - No native reader for the Japanese. Not looked at on a phone, in Safari or in Firefox; find-in-page inside a closed fold differs between browsers.
 - Microsoft's cookie list is theirs; which of those cookies are set on this site was not observed.
 - Clarity's "Strict" masking is a setting of the author's dashboard; the code cannot show it.
+
+## Addendum (2026-12-27): after Codex's review of the pair
+
+- **Seen at once** now says what goes with a reply (the name too), that the memory switch is on by default and makes a separate request, that the line after a fall is on by default, that a typed key reaches the provider before Connect, and that updates ask first. To keep the visible layer short, C4 cut as much as it added (about 2,000 Vietnamese characters).
+- **Only in [`privacy.md`](../privacy.md):** a separate Paws key from an earlier test build. The page no longer says Paws uses the "same key"; it says the same brain. The warning that ending a visit does not empty the shared chat is back, in the fold.
+- **Google's terms** are said as Google's, in its words and with their date (23 March 2026), with no legal conclusion (ADR-0212, C4's branch). The site no longer offers a free Gemini as a reason to choose it. The question-and-answer list carries only the price fact, because its answers are kept short (ADR-0048).
+- **The uninstall statement** on the page and in `privacy.md` was checked by reading Tauri's NSIS template at tauri-cli 2.12.4, the version locked for 0.12.0 (C3, 2026-12-26): the box "Delete the application data", unticked, English only; the two folders; nothing removed on update; Credential Manager untouched. No real uninstall has been run (V-274). This replaces the condition above that the sentence be confirmed.
+- **The tests** look for each receiver, default and off-switch in its own section and layer, with negative fixtures. Where EU visitors are not counted (not the deployed setting), the Cloudflare row speaks of requests only and the fold says who is counted.

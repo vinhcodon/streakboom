@@ -69,9 +69,11 @@ export function robots() {
 
 /** Languages and AI brains, stated the same way in both llms files (the order of the brains is the app's). */
 export const BRAINS = [["Gemini", true], ["Claude", false], ["OpenAI", false]];
+// Google's terms in Google's own words, wherever the site says what a brain costs (ADR-0212)
+export const GEMINI_TERMS = "Google's Gemini API terms (effective 23 March 2026) say the API is for developers building \"for professional or business purposes, not for consumer use\", that users must be 18 or older, and that only paid services may be used when an app is made available to users in the EEA, Switzerland or the UK. They do not say how this applies when each person brings their own key: read them before you use a Gemini key. https://aistudio.google.com/docs/terms";
 const FACTS = `## Languages and AI brains
 - Languages of the app and Peak's built-in lines: English, Vietnamese and Japanese (Japanese is a beta, not yet read by a native speaker).
-- AI brains are optional and use your own API key, offered in this order: ${BRAINS.map(([n]) => n).join(", ")}. Free tiers with limits: ${BRAINS.filter(([, f]) => f).map(([n]) => n).join(" and ")}. Paid: ${BRAINS.filter(([, f]) => !f).map(([n]) => n).join(" and ")}. Only Gemini has been tried with a real key so far (the author's own try, on one machine); Claude and OpenAI have not.
+- AI brains are optional and use your own API key, offered in this order: ${BRAINS.map(([n]) => n).join(", ")}. ${BRAINS.filter(([, f]) => f).map(([n]) => n).join(" and ")} has an unpaid tier (with limits); ${BRAINS.filter(([, f]) => !f).map(([n]) => n).join(" and ")} are paid. ${GEMINI_TERMS} Only Gemini has been tried with a real key so far (the author's own try, on one machine); Claude and OpenAI have not.
 - Paws, a dog who visits Peak, can come to the chat when you invite it (from 0.12.0).`;
 
 const en = (key, ctx) => fill(STRINGS.en[key], ctx, "en");

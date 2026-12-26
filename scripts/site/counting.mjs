@@ -65,7 +65,8 @@ export function siteBlock(lang, ctx) {
   const clarity = clarityOn(ctx), wa = webAnalyticsOn(ctx), counted = countingOn(ctx);
   const lead = [clarity ? S.pv_web_own : S.pv_site_nocookie, allowsBotScript(ctx) && S.pv_site_bot, S.pv_web_who].filter(Boolean).join(sep);
   const [who, what, when] = S.pv_web_cf;
-  const rows = [[who, wa ? what : S.pv_web_cf_plain, when], S.pv_web_gh, clarity && S.pv_web_ms, counted && S.pv_web_cnt].filter(Boolean);
+  // where EU visitors are not counted, the row is about the requests alone, which every visitor makes; the fold says who is counted
+  const rows = [[who, wa && !excludesEu(ctx) ? what : S.pv_web_cf_plain, when], S.pv_web_gh, clarity && S.pv_web_ms, counted && S.pv_web_cnt].filter(Boolean);
   const more = [];
   if (excludesEu(ctx)) more.push([S.pv_site_wa, S.pv_site_wa_eu].join(sep));
   else if (wa) more.push(S.pv_web_wa);

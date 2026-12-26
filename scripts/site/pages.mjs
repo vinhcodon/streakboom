@@ -375,7 +375,7 @@ export function howPage(lang, ctx) {
   const sections = STRINGS[lang].hw_sections
     .map((sec) => `      <section>
         <h2>${esc(sec.h)}</h2>
-${sec.p.map((p) => `        <p>${esc(p)}</p>`).join("\n")}
+${sec.p.map((p) => `        <p>${linked(esc(p), sec.links)}</p>`).join("\n")}
       </section>`).join("\n");
   const main = `
     <article class="section prose">

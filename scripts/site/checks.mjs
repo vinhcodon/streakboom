@@ -615,7 +615,7 @@ export function check({ ctx, pages, files, out }) {
   if (!files["llms.txt"].includes(PATHS.feed)) bad("llms.txt does not mention the changelog feed");
 
   for (const f of ["llms.txt", "llms-full.txt"]) {
-    for (const word of ["Japanese", "Gemini, Claude, OpenAI", "Free tiers with limits: Gemini. Paid"]) {
+    for (const word of ["Japanese", "Gemini, Claude, OpenAI", "Gemini has an unpaid tier (with limits); Claude and OpenAI are paid"]) {
       if (!files[f].includes(word)) bad(`${f}: does not state "${word}"`);
     }
   }
