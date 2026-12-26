@@ -746,7 +746,7 @@ export function livePage(lang, ctx) {
       <h1 class="visually-hidden">${s("nav_live")}</h1>
       <div id="live-canvas" class="live-scene jump"${ctx.weather?.on ? ` data-weather="${ctx.weather.address}"` : ""} role="img" aria-label="${s("live_alt")}">
         <div class="live-stage">
-          <img data-layer="room" src="/assets/live/still.webp" alt="" width="1672" height="941">
+          <noscript><img data-layer="room" src="/assets/live/still.webp" alt="" width="1672" height="941"></noscript>
         </div>
       </div>
       <p class="live-foot">${ctx.weather?.on ? `<a href="${PATHS[lang].privacy}#live">${s("live_credit")}</a> · ` : ""}<a href="${ctx.installerUrl}">${s("download")}</a></p>

@@ -72,3 +72,10 @@ export function sunTimes(ms) {
   const noon = 720 - 4 * 105.85 - eq + ROOM_OFFSET_MS / 60000;
   return { rise: noon - 4 * half, set: noon + 4 * half };
 }
+
+/** Which light the room is in at a moment: "night", "day", or "low" (the sun is low, at dawn and in the late afternoon). */
+export function lightAt(ms) {
+  const minute = roomTime(ms).second / 60, { rise, set } = sunTimes(ms);
+  if (minute < rise - 20 || minute > set + 40) return "night";
+  return minute > rise + 60 && minute < set - 120 ? "day" : "low";
+}

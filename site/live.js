@@ -3,10 +3,10 @@
 // is fixed by the date (live-day.js), and between gusts the hem, a small puff and a passing cloud (live-air.js), so everyone sees the same. Nothing to operate, and no word names a place or an hour. Peak sits by
 // day, naps after noon and sleeps at night; someone watching sees the picture sink into the wall's blue and come back with the new pose. Rain and drizzle hang the curtain still; under cloud it
 // still moves. Between gusts a picture is painted when the air says one is worth it; nothing while the page is hidden. Reduced motion: the hour, still. No WebGL, WebGL
-// lost, no script or a picture that does not come: the still painting. Without WebGL none of the pictures is fetched.
+// lost or a picture of the room that does not come: one still painting, that of the hour. Without WebGL only that one is fetched.
 // Everything painted is C5's one module (live-light.js, from docs/plans/assets/live/room.js); this file keeps the time, the weather and the pose.
 import { airAt } from "./live-air.js";
-import { GUST, gustAt, poseAt, roomTime, sunTimes } from "./live-day.js";
+import { GUST, gustAt, lightAt, poseAt, roomTime, sunTimes } from "./live-day.js";
 import { Room } from "./live-light.js";
 
 const W = 1672, H = 941; // the painting
@@ -27,17 +27,57 @@ scene?.addEventListener("live:control", ({ detail }) => {
   if (detail.at !== undefined) offset = detail.at - Date.now();
   for (const k of Object.keys(sky)) if (detail[k] !== undefined) (sky[k] = goal[k] = detail[k]), (asked = true);
   moved = true; // another moment altogether: the pose is chosen again
+  if (following) still();
   wake();
 });
-/** Nothing will move here: the still painting, at once. */
-const plain = () => (scene.classList.add("plain"), (scene.style.background = ""));
-if (scene) start().catch(plain);
+/* Where nothing can move, the painting of the hour in Hanoi stands in, and changes with the hour while the page stays open. */
+const STILLS = { night: "still.webp", low: "still.webp", day: "still.webp" }; // by lightAt(); C5's pictures go here
+const WALLS = { night: "#0d213c", low: "#21364a", day: "#324e60" }; // the wall as each is painted (measured on the painting, ADR-0209)
+const FOLLOW_MS = 60_000, SLOW_MS = 10_000; // how often the hour is looked at; how long the running picture may take before a still one stands in
+let painting = null, following = 0; // the still picture shown or on its way; the timer that follows the hour
 
-/** The wall's blue as it is painted at about this hour: what the frame holds until the picture comes (measured on the painting, ADR-0209). */
-function wall(ms) {
-  const minute = roomTime(ms).second / 60, { rise, set } = sunTimes(ms);
-  if (minute < rise - 20 || minute > set + 40) return "#0d213c";
-  return minute > rise + 60 && minute < set - 120 ? "#324e60" : "#21364a";
+/** The wall's blue at about this hour: what the frame holds until a picture comes. */
+const wall = (ms) => WALLS[lightAt(ms)];
+
+/**
+ * Puts up the painting of this hour. The same picture is never started over. The next one comes in over the last and only then is the last
+ * taken away, so there is no flash. One that does not come leaves what is there (the last painting, or the wall's blue) and is asked for again.
+ */
+function still() {
+  const ms = Date.now() + offset, file = STILLS[lightAt(ms)];
+  scene.style.background = wall(ms);
+  if (painting?.dataset.still === file) return;
+  const stage = scene.querySelector(".live-stage"), before = painting, next = new Image();
+  next.alt = "";
+  next.dataset.layer = "room";
+  next.dataset.still = file;
+  next.onload = () => {
+    if (painting !== next) return; // the hour has moved on
+    if (before?.isConnected) {
+      before.after(next);
+      setTimeout(() => before.remove(), 1100); // the fade of the new one is done
+    } else stage.prepend(next); // under the running picture, if that has come meanwhile
+  };
+  next.onerror = () => painting === next && (painting = before);
+  painting = next;
+  next.src = "/assets/live/" + file;
+}
+/** Nothing will move here: the still painting of the hour, and follow it. */
+function plain() {
+  scene.classList.add("plain");
+  still();
+  following ||= setInterval(still, FOLLOW_MS);
+}
+/** The running picture is up: the still one underneath is left as it is. */
+function unfollow() {
+  clearInterval(following);
+  following = 0;
+}
+if (scene) {
+  const back = () => following && !document.hidden && still();
+  document.addEventListener("visibilitychange", back);
+  addEventListener("pageshow", back);
+  start().catch(plain);
 }
 
 /** Cover the frame with the painting, keeping the window and the sun on the floor in view. */
@@ -54,9 +94,11 @@ async function start() {
   const stage = scene.querySelector(".live-stage");
   size(stage);
   addEventListener("resize", () => size(stage));
+  const slow = setTimeout(plain, SLOW_MS);
   // ask for WebGL before a single picture is fetched
   const probe = document.createElement("canvas").getContext("webgl");
-  if (!probe) return plain();
+  const flat = () => (clearTimeout(slow), plain()); // nothing will move: no need to wait
+  if (!probe) return flat();
   probe.getExtension("WEBGL_lose_context")?.loseContext();
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   let calm = motion.matches;
@@ -78,7 +120,7 @@ async function start() {
     fetch(DIR + "curves.json").then((r) => r.json()),
   ]);
   const room = Room(pics, day, curves);
-  if (!room) return plain(); // no WebGL: the still picture
+  if (!room) return flat(); // no WebGL: the still picture
 
   const now = () => Date.now() + offset;
   const pose = { sleeping: false, nap: false };
@@ -155,10 +197,11 @@ async function start() {
     clearTimeout(soon);
     raf = timer = soon = 0;
   }
-  /** The one way out: on a lost context, on an error and when the page is left for good. The still picture is what remains. */
+  /** The one way out: on a lost context, on an error and when the page is left for good. The still picture of the hour is what remains. */
   function end() {
     if (gone) return;
     gone = true;
+    clearTimeout(slow);
     plain();
     stop();
     lift();
@@ -257,7 +300,9 @@ async function start() {
   repose();
   atRest();
   for (const el of room.els) el.setAttribute("aria-hidden", "true");
-  stage.append(...room.els); // over the still picture, which stays underneath
+  stage.append(...room.els); // over the still picture, if one had to stand in
+  clearTimeout(slow);
+  unfollow();
   room.fit(end); // painted at the size shown, on the screen's own pixels; it follows resizes itself and says if that fails
   // back from hidden, or out of the browser's back and forward cache: the hour as it is now, and one loop (wait stops whatever ran)
   const seen = () => {
