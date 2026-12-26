@@ -497,3 +497,12 @@ test("the switch of the site is the file alone: no variable of the environment t
     delete process.env.STREAKBOOM_WEATHER;
   }
 });
+
+test("the menu's Live has a still dot, by style alone, and nothing else has it (ADR-0209)", () => {
+  const css = readFileSync(new URL("../../site/style.css", import.meta.url), "utf8");
+  const rules = css.match(/^[^\n{]*\/live\/"\]::after[^\n]*$/gm);
+  assert.equal(rules.length, 1);
+  assert.ok(rules[0].startsWith('.nav nav a[href$="/live/"]::after { content: "";'), "the header menu only, no text");
+  assert.ok(!/animation|transition/.test(rules[0]), "still");
+  for (const path of ["/", "/vi/", "/ja/"]) assert.ok(page(clone(), path).html.match(/<nav aria-label="Main">[\s\S]*?<\/nav>/)[0].includes('href="' + path + 'live/"'), path);
+});

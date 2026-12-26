@@ -409,6 +409,8 @@ html[data-want="en"] a.lang[hreflang="en"], html[data-want="vi"] a.lang[hreflang
 
 /* Privacy stands a little apart in the menu; the Live page is a wide, still picture (ADR-0209, proposed) */
 .nav nav a.apart { margin-left: 18px; }
+/* the dot at Live's upper corner (ADR-0209): a mark of place, still, not of broadcasting */
+.nav nav a[href$="/live/"]::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 -9px 0 3px; vertical-align: .62em; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 3px rgba(245, 184, 61, .32); }
 @media (max-width: 1000px) { .nav nav a.apart { margin-left: 10px; } }
 /* The Live page: the painting fills the first screen under the header; the line and the link are small and quiet below it. */
 body:has(.live-scene) { overflow-x: clip; }
