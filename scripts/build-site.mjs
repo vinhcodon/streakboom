@@ -11,7 +11,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ROOT, context } from "./site/facts.mjs";
-import { PATHS, changelogPage, homePage, howPage, notFoundPage, privacyPage, stickersPage, storyChapter2Page, storyChapter3Page, storyPage, comicPage } from "./site/pages.mjs";
+import { PATHS, changelogPage, homePage, howPage, notFoundPage, privacyPage, stickersPage, storyChapter2Page, storyChapter3Page, storyPage, comicPage, livePage, liveStillPage } from "./site/pages.mjs";
 import { loadStickers } from "./site/stickers.mjs";
 import { LANGS } from "../site/strings.mjs";
 import { COMIC_KIND } from "../site/comic.mjs";
@@ -20,12 +20,16 @@ import { indexNowOn, loadIndexNow } from "./site/indexnow.mjs";
 import { check } from "./site/checks.mjs";
 import { versionOf, versionScripts } from "./site/assetversion.mjs";
 import { loadCounting, loadMeasurement } from "./site/counting.mjs";
+import { loadWeather } from "./site/weather.mjs";
 import { assertInstaller, liveData } from "./site/downloads.mjs";
 import { buildCatalog, loadVocabulary } from "./site/catalog.mjs";
 import { KINDS, buildSearchIndex, indexPath } from "./site/search-index.mjs";
 
 export const OUT = join(ROOT, "_site");
 const SITE = join(ROOT, "site");
+
+/** A script without the lines that are only a comment (and without blank lines). Comments after code stay. */
+export const withoutCommentLines = (js) => js.replace(/^[ \t]*\/\*[\s\S]*?\*\/[ \t]*\r?\n/gm, "").replace(/^[ \t]*(\/\/.*)?\r?\n/gm, "");
 
 /** The cat rig as browser JavaScript, in site/peak/. */
 export function buildRig() {
@@ -47,12 +51,14 @@ const write = (out, rel, text) => {
 };
 
 /** `downloads` is the ledger of the download counter (ADR-0052) or null: no number on the pages, no downloads.json. */
-export function build({ out = OUT, downloads = null, stickerDir, extraStickerDirs } = {}) {
+export function build({ out = OUT, downloads = null, stickerDir, extraStickerDirs, weather } = {}) {
   buildRig();
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   // what the browser loads
   for (const f of ["style.css", "app.js", "peak.js", "ui.js", "scenes.js", "tour.js", "stickers.js", "normalize.js", "search.js", "comic-reader.js"]) cpSync(join(SITE, f), join(out, f));
+  // the Live page's scripts go out without their comment lines: they have their own budget (ADR-0209)
+  for (const f of ["live.js", "live-day.js", "live-light.js"]) writeFileSync(join(out, f), withoutCommentLines(readFileSync(join(SITE, f), "utf8")));
   cpSync(join(SITE, "assets"), join(out, "assets"), { recursive: true });
   cpSync(join(SITE, "peak"), join(out, "peak"), { recursive: true });
 
@@ -60,6 +66,9 @@ export function build({ out = OUT, downloads = null, stickerDir, extraStickerDir
   ctx.downloads = downloads;
   ctx.measurement = loadMeasurement(); // the visit count of Cloudflare Web Analytics: off while its token is empty (ADR-0096)
   ctx.indexnow = loadIndexNow(); // IndexNow (ADR-0124): the key file served at the root, and the ping of the workflow
+  ctx.weather = loadWeather(); // the Live page's weather (ADR-0209): off
+  if (weather !== undefined) ctx.weather.on = weather; // the tests and the local preview alone ask; the command line that Pages runs follows the file
+  if (ctx.weather.on) writeFileSync(join(out, "live-weather.js"), withoutCommentLines(readFileSync(join(SITE, "live-weather.js"), "utf8")));
   ctx.counting = loadCounting(); // the anonymous counting of sticker copies: off while its endpoint is empty (ADR-0092)
   // the Peak stickers: one folder of the repository, read at build time (ADR-0053); the manifest decides the count and the order
   ctx.stickers = loadStickers(stickerDir, extraStickerDirs);
@@ -84,6 +93,8 @@ export function build({ out = OUT, downloads = null, stickerDir, extraStickerDir
     ...["en", "vi", "ja"].map((l) => ({ path: PATHS[l].story3, file: fileOf(PATHS[l].story3), lang: l, html: storyChapter3Page(l, ctx) })), // Chapter 3: only the languages that have it
     ...["en", "vi", "ja"].map((l) => ({ path: PATHS[l].story2, file: fileOf(PATHS[l].story2), lang: l, html: storyChapter2Page(l, ctx) })), // Chapter 2: only the languages that have it
     ...["vi"].flatMap((l) => ["story", "story2", "story3"].map((kind) => ({ path: PATHS[l][COMIC_KIND[kind]], file: fileOf(PATHS[l][COMIC_KIND[kind]]), lang: l, html: comicPage(l, kind, ctx) }))), // the comic of each chapter: only the languages whose pictures exist
+    ...LANGS.map((l) => ({ path: PATHS[l].live, file: fileOf(PATHS[l].live), lang: l, html: livePage(l, ctx) })),
+    ...LANGS.map((l) => ({ path: PATHS[l].liveStill, file: fileOf(PATHS[l].liveStill), lang: l, html: liveStillPage(l, ctx) })),
     { path: PATHS.changelog, file: "changelog/index.html", lang: "en", html: changelogPage(ctx) },
     { path: "/404.html", file: "404.html", lang: "en", html: notFoundPage(ctx) },
   ];

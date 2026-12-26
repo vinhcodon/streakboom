@@ -2,12 +2,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { build } from "../build-site.mjs";
+import { loadWeather } from "./weather.mjs";
 import { check } from "./checks.mjs";
 import { ROOT, parseChangelog } from "./facts.mjs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FEATURE_IDS, STRINGS } from "../../site/strings.mjs";
 import { HOW_FAQ } from "./pages.mjs";
+import { BEACON_SRC } from "./counting.mjs";
 
 const PATHS_HOME = { en: "/", vi: "/vi/", ja: "/ja/" };
 const r = build();
@@ -227,9 +229,10 @@ test("a memory number on the Japanese How it works page that differs from the RE
 // ADR-0048: the short home page, the promises, the split FAQ
 test("the home page is short: four feature lines, five questions, one update, no long blocks", () => {
   const c = clone();
-  for (const [path, words] of [["/", 920], ["/vi/", 1080]]) { // was 2,862 and 3,198 words before ADR-0048; English 800 to 920 and Vietnamese 950 to 1,080 for the Code signing policy (ADR-0076); Vietnamese 900 to 950 in 0.4.0 (ADR-0062: the mission lead, the adults line, the longer first sentence of the newest update)
+  for (const [path, words] of [["/", 960], ["/vi/", 1120]]) { // +40 each for the Peak's world section (ADR-0209, proposed); before that: was 2,862 and 3,198 words before ADR-0048; English 800 to 920 and Vietnamese 950 to 1,080 for the Code signing policy (ADR-0076); Vietnamese 900 to 950 in 0.4.0 (ADR-0062: the mission lead, the adults line, the longer first sentence of the newest update)
     const h = page(c, path).html;
-    assert.equal((h.match(/<article class="card">/g) || []).length, 4, `${path}: four feature lines`);
+    assert.equal((h.match(/<section id="features"[\s\S]*?<\/section>/)[0].match(/<article class="card">/g) || []).length, 4, `${path}: four feature lines`);
+    assert.equal((h.match(/<article class="card">/g) || []).length, 7, `${path}: and the three of Peak's world (ADR-0209), no other cards`);
     assert.equal((h.match(/<details>/g) || []).length, 5, `${path}: five questions`);
     assert.equal((h.match(/<li><h3>Streakboom /g) || []).length, 1, `${path}: the newest update only`);
     for (const id of ["glance", "not", "privacy"]) assert.ok(!h.includes(`<section id="${id}"`), `${path}: no ${id} block`);
@@ -409,7 +412,7 @@ test("the Code signing policy is on every home page, says nothing is signed, and
   fails((c2) => { const p = page(c2, "/"); p.html = p.html.replace("Windows SmartScreen warns", "The installer is verified and Windows SmartScreen warns"); }, /claims more than is true/);
 });
 
-test("the story of Peak (ADR-0110): three pages, five voices each, the dialogue as a blockquote with its labels, the menu has four items with Story last, Install is in the footer", () => {
+test("the story of Peak (ADR-0110): three pages, five voices each, the dialogue as a blockquote with its labels, the menu has four items, Live first and Privacy last, Install is in the footer", () => {
   const c = clone();
   for (const [path, title, labels] of [["/story/", "I'm Peak", ["Him:", "Me:"]], ["/vi/story/", "Tôi là Peak", ["Anh ấy:", "Tôi:"]], ["/ja/story/", "わたしはPeak", ["彼：", "わたし："]]]) {
     const h = page(c, path).html;
@@ -419,7 +422,7 @@ test("the story of Peak (ADR-0110): three pages, five voices each, the dialogue 
     assert.match(h, /<blockquote>/, path + ": the dialogue");
     for (const l of labels) assert.ok(h.includes(`<strong>${l}</strong>`), path + ": label " + l);
     assert.equal((h.match(/<nav aria-label="Main">[\s\S]*?<\/nav>/)[0].match(/<a /g) || []).length, 4, path + ": four menu items");
-    assert.match(h, /<nav aria-label="Main">[\s\S]*href="\/(vi\/|ja\/)?story\/"[^>]*>[^<]*<\/a>\s*<\/nav>/, path + ": Story is the last item");
+    // ADR-0209 (proposed): Live first, then Story, Stickers, then Privacy a little apart; How it works is in the footer    assert.match(h, /<nav aria-label="Main">\s*<a href="[^"]*live\/">[^<]*<\/a>\s*<a href="[^"]*story\/">[^<]*<\/a>\s*<a href="[^"]*stickers\/">[^<]*<\/a>\s*<a class="apart" href="[^"]*privacy\/">/, path + ": the order of the menu");    assert.ok(/<footer[\s\S]*how-it-works\/[\s\S]*<\/footer>/.test(h), path + ": How it works is in the footer");
     assert.ok(!/<nav aria-label="Main">[\s\S]*#install[\s\S]*<\/nav>/.test(h), path + ": Install is not in the menu");
     assert.ok(/<footer[\s\S]*#install[\s\S]*<\/footer>/.test(h), path + ": Install is in the footer");
     assert.ok(!h.includes("/app.js"), path + ": no page script of the site");
@@ -446,4 +449,51 @@ test("the step-aside feature card and its gesture row are on the home, how-it-wo
     assert.ok(p(how).includes(title) && p(how).includes(row), lang + ": the card and the row on the how-it-works page");
   }
   assert.ok(c.files["llms-full.txt"].includes("Steps aside when asked"));
+});
+test("the home page has one section for Peak's world, right after the top: Live, Story, Stickers in the menu's order (ADR-0209)", () => {
+  const c = clone();
+  for (const base of ["/", "/vi/", "/ja/"]) {
+    const h = page(c, base).html;
+    const world = h.match(/<section id="world"[\s\S]*?<\/section>/)[0];
+    assert.deepEqual([...world.matchAll(/href="([^"]*)"/g)].map((m) => m[1]), [`${base}live/`, `${base}story/`, `${base}stickers/`], base);
+    assert.ok(h.indexOf('id="world"') < h.indexOf('id="promises"'), base + ": right after the top");
+  }
+});
+
+test("the still pictures of Live run no script but the count of visits", () => {
+  for (const path of ["/live/still/", "/vi/live/still/", "/ja/live/still/"]) {
+    const { html } = page(clone(), path);
+    for (const [, attrs] of html.matchAll(/<script\b([^>]*)>/g)) assert.ok(/type="application\/(ld\+)?json"/.test(attrs) || attrs.includes(BEACON_SRC), `${path}: <script${attrs}>`);
+    assert.ok(!/localStorage|lang-suggest|lang-strip/.test(html), path);
+    assert.match(html, /<a class="lang" href="[^"]*\/live\/still\/"/, path + ": the language links stay");
+  }
+});
+
+test("the weather on: credit link on each Live page and not on the still ones, the privacy words with both links; off: none of it", () => {
+  try {
+    const off = build({ weather: false });
+    assert.ok(!page(off, "/vi/live/").html.includes("#live"));
+    assert.ok(!page(off, "/vi/privacy/").html.includes('id="live"'));
+    const on = build({ weather: true }); // build() runs the checks
+    for (const [lang, base, word] of [["en", "/", "Credits"], ["vi", "/vi/", "Nguồn"], ["ja", "/ja/", "出典"]]) {
+      assert.ok(page(on, base + "live/").html.includes(`<a href="${base}privacy/#live">${word}</a>`), lang);
+      assert.ok(!page(on, base + "live/still/").html.includes("#live"), lang + ": the still picture uses no weather");
+      assert.ok(page(on, base + "privacy/").html.includes('<section id="live">'), lang);
+    }
+    assert.throws(() => check({ ...on, pages: on.pages.map((p) => (p.path === "/vi/live/" ? { ...p, html: p.html.replace("</main>", "<p>Hà Nội</p></main>") } : p)) }), /says "Hà Nội"/);
+  } finally {
+    build(); // leave _site as the switch of the site says
+  }
+});
+
+test("the switch of the site is the file alone: no variable of the environment turns the weather on", () => {
+  const set = loadWeather().on;
+  process.env.STREAKBOOM_WEATHER = set ? "off" : "on"; // the opposite of the file
+  try {
+    const built = build();
+    assert.equal(built.ctx.weather.on, set);
+    assert.equal(page(built, "/vi/live/").html.includes("data-weather"), set);
+  } finally {
+    delete process.env.STREAKBOOM_WEATHER;
+  }
 });

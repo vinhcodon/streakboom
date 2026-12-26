@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { FACEBOOK_URL, ORIGIN, RELEASES_URL, ROOT, fmtDate } from "./facts.mjs";
 import { HIDDEN_WORDS } from "./facts.mjs";
 import { DEFAULT_TAGLINE, FORBIDDEN_IN_SCRIPT, MAX_TAGLINE_LENGTH, TAGLINE_KEYS } from "./taglines.mjs";
-import { BEACON_SRC, clarityOn, clarityProblems, countingOn, countingProblems, measurementProblems, siteParagraph, stickerNote, webAnalyticsManual, webAnalyticsOn } from "./counting.mjs";
+import { BEACON_SRC, clarityOn, clarityProblems, countingOn, countingProblems, measurementProblems, siteParagraph, stickerNote, webAnalyticsManual, webAnalyticsOn, LICENCE_URL, MET_URL } from "./counting.mjs";
 import { CLARITY_SRC } from "./clarity.mjs";
 import { KEY_RE, indexNowOn, indexNowProblems } from "./indexnow.mjs";
 import { catalogProblems, loadOverrides, loadPopular, loadVocabulary, normalize, popularProblems, proposalMarkdown } from "./catalog.mjs";
@@ -20,7 +20,9 @@ import { SCENES } from "../../site/scenes.js";
 import { COMIC, COMIC_KIND, hasComic } from "../../site/comic.mjs";
 
 /** The size budget (ADR-0040 N5): what the browser must download to show a page stays small. Limits are in bytes. */
-export const BUDGET = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024 };
+export const BUDGET = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024, liveGzip: 30 * 1024 };
+/** The scripts only the Live page loads: they have their own budget, with the rig they use (ADR-0209, proposed). */
+const LIVE_ONLY = /[\\/]live(-day|-light|-weather|-room|-peak)?\.js$/;
 
 /** All .js files under a directory (the scripts a page loads: the page script, the rig and the tour). */
 function jsFiles(dir) {
@@ -30,7 +32,11 @@ function jsFiles(dir) {
 /** Problems with the size budget: the scripts together (gzipped) and the largest home page (as sent, not gzipped). */
 export function sizeProblems({ pages, out }, limits = BUDGET) {
   const problems = [];
-  const scripts = jsFiles(out).reduce((n, file) => n + gzipSync(readFileSync(file)).length, 0);
+  const size = (files) => files.reduce((n, file) => n + gzipSync(readFileSync(file)).length, 0);
+  const all = jsFiles(out);
+  const scripts = size(all.filter((f) => !LIVE_ONLY.test(f)));
+  const live = size(all.filter((f) => LIVE_ONLY.test(f) || /[\\/]peak[\\/]/.test(f)));
+  if (live > limits.liveGzip) problems.push(`size: the scripts of the Live page are ${(live / 1024).toFixed(1)} KB gzipped, over the budget of ${(limits.liveGzip / 1024).toFixed(0)} KB`);
   if (scripts > limits.scriptsGzip) problems.push(`size: the scripts are ${(scripts / 1024).toFixed(1)} KB gzipped, over the budget of ${(limits.scriptsGzip / 1024).toFixed(0)} KB`);
   for (const p of pages) {
     if (!LANGS.some((l) => PATHS[l].home === p.path)) continue;
@@ -321,8 +327,11 @@ export function check({ ctx, pages, files, out }) {
   if (ctx.measurement) {
     for (const p of [...measurementProblems(ctx.measurement), ...clarityProblems(ctx.measurement)]) bad(p);
     // Microsoft Clarity (ADR-0118): one loader per page when it is on, with the id of measurement.json and no other address; nothing of it when it is off
+    const livePaths = new Set(LANGS.flatMap((l) => [PATHS[l].live, PATHS[l].liveStill]));
     for (const p of pages) {
       const loaders = [...p.html.matchAll(/<script id="clarity-loader">([\s\S]*?)<\/script>/g)];
+      // the Live pages carry the count of visits alone, whatever the switch says (the author, ADR-0209)
+      if (livePaths.has(p.path)) { if (loaders.length || /clarity\.ms|clarity-loader|consent-strip/.test(p.html.replace(/<style[\s\S]*?<\/style>/g, ""))) bad(`${p.path}: a Live page carries something of Microsoft Clarity`); continue; }
       if (clarityOn(ctx)) {
         if (loaders.length !== 1) { bad(`${p.path}: Clarity is on but the page has ${loaders.length} loaders (one is needed)`); continue; }
         const code = loaders[0][1];
@@ -335,6 +344,17 @@ export function check({ ctx, pages, files, out }) {
       } else if (loaders.length || /clarity\.ms|clarity-loader|consent-strip/.test(p.html.replace(/<style[\s\S]*?<\/style>/g, ""))) bad(`${p.path}: Clarity is off in measurement.json but the page carries something of it`);
     }
     for (const lang of LANGS) if (!clarityOn(ctx) && /Clarity/.test(byPath.get(PATHS[lang].privacy).html)) bad(PATHS[lang].privacy + ": the page names Microsoft Clarity while it is off");
+    // the weather (ADR-0209): while it is on, each Live page links its credit, the privacy page of that language says what is asked and links
+    // MET Norway and the licence, and the Live page still names neither the place nor the weather; while it is off, there is no credit link
+    for (const lang of LANGS) {
+      const live = byPath.get(PATHS[lang].live).html, privacy = byPath.get(PATHS[lang].privacy).html;
+      const credit = live.includes(`href="${PATHS[lang].privacy}#live"`);
+      if (credit !== Boolean(ctx.weather?.on)) bad(`${PATHS[lang].live}: the credit link does not follow the weather switch`);
+      if (!ctx.weather?.on) continue;
+      if (!privacy.includes('<section id="live">') || !privacy.includes(`<a href="${MET_URL}">MET Norway</a>`) || !privacy.includes(`<a href="${LICENCE_URL}">CC BY 4.0</a>`)) bad(`${PATHS[lang].privacy}: the Live part with the links to MET Norway and CC BY 4.0 is missing`);
+      const said = live.replace(/<script type="application\/json"[\s\S]*?<\/script>/g, "").replace(/ data-weather="[^"]*"/, "").match(/Hanoi|Hà Nội|ハノイ|MET Norway|\bweather\b|thời tiết|天気/i);
+      if (said) bad(`${PATHS[lang].live}: the Live page says "${said[0]}"`);
+    }
     for (const p of pages) {
       const tags = [...p.html.matchAll(/<script[^>]*\ssrc="(https?:[^"]*)"[^>]*>/g)];
       for (const t of tags) if (!(webAnalyticsManual(ctx) && t[1] === BEACON_SRC)) bad(`${p.path}: a script from a third party: ${t[1]} (ADR-0096 lists the only one allowed)`);

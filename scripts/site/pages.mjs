@@ -14,9 +14,9 @@ import { DEFAULT_TAGLINE, TAGLINE_KEYS, taglineScript } from "./taglines.mjs";
 import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 
 export const PATHS = {
-  en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/", story2: "/story/chapter-2/", story3: "/story/chapter-3/" },
-  vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/", story2: "/vi/story/chapter-2/", story3: "/vi/story/chapter-3/", comic: "/vi/story/comic/", comic2: "/vi/story/chapter-2/comic/", comic3: "/vi/story/chapter-3/comic/" },
-  ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/", story2: "/ja/story/chapter-2/", story3: "/ja/story/chapter-3/" },
+  en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/", story2: "/story/chapter-2/", story3: "/story/chapter-3/", live: "/live/", liveStill: "/live/still/" },
+  vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/", story2: "/vi/story/chapter-2/", story3: "/vi/story/chapter-3/", comic: "/vi/story/comic/", comic2: "/vi/story/chapter-2/comic/", comic3: "/vi/story/chapter-3/comic/", live: "/vi/live/", liveStill: "/vi/live/still/" },
+  ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/", story2: "/ja/story/chapter-2/", story3: "/ja/story/chapter-3/", live: "/ja/live/", liveStill: "/ja/live/still/" },
   changelog: "/changelog/",
   feed: "/changelog.xml",
 };
@@ -53,7 +53,7 @@ const json = (o) => JSON.stringify(o).replace(/</g, "\\u003c");
 /** The picture that chat apps and social sites show for a link: the site's own, unless a page brings another (the sticker pages do). */
 const SHARE_IMAGE = { url: `${ORIGIN}/assets/og-image.jpg`, width: 1200, height: 630, alt: "Peak, a golden chibi cat, next to the text Streakboom", card: "summary_large_image" };
 
-function head({ lang, ctx, path, title, description, alternates, jsonld = [], noindex = false, feed = false, uiExtra = [], image = SHARE_IMAGE }) {
+function head({ lang, ctx, path, title, description, alternates, jsonld = [], noindex = false, feed = false, uiExtra = [], image = SHARE_IMAGE, detect = true }) {
   const url = ORIGIN + path;
   const locale = LANG_INFO[lang].locale;
   const alt = (alternates || []).map((a) => `  <link rel="alternate" hreflang="${a.hreflang}" href="${ORIGIN}${a.path}">`).join("\n");
@@ -85,8 +85,7 @@ ${ogAlt ? ogAlt + "\n" : ""}  <meta property="og:image" content="${image.url}">
   <meta name="twitter:description" content="${esc(description)}">
   <meta name="twitter:image" content="${image.url}">
   <link rel="stylesheet" href="${withVersion("/style.css", ctx)}">
-  <script>document.documentElement.classList.toggle("not-windows", !(/windows/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.userAgent) && !/phone|mobile/i.test(navigator.userAgent)));</script>
-${jsonld.map((o) => `  <script type="application/ld+json">${json(o)}</script>`).join("\n")}
+${detect ? `  <script>document.documentElement.classList.toggle("not-windows", !(/windows/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.userAgent) && !/phone|mobile/i.test(navigator.userAgent)));</script>\n` : ""}${jsonld.map((o) => `  <script type="application/ld+json">${json(o)}</script>`).join("\n")}
   <script type="application/json" id="ui-strings">${json(ui)}</script>
 </head>`;
 }
@@ -114,10 +113,10 @@ function header({ lang, ctx, switchTo }) {
       ${links}
     </span>
     <nav aria-label="Main">
-      <a href="${PATHS[lang].how}">${s("nav_how")}</a>
-      <a href="${PATHS[lang].privacy}">${s("nav_privacy")}</a>
-      <a href="${PATHS[lang].stickers}">${s("nav_stickers")}</a>
+      <a href="${PATHS[lang].live}">${s("nav_live")}</a>
       <a href="${PATHS[lang].story}">${s("nav_story")}</a>
+      <a href="${PATHS[lang].stickers}">${s("nav_stickers")}</a>
+      <a class="apart" href="${PATHS[lang].privacy}">${s("nav_privacy")}</a>
     </nav>
   </header>`;
 }
@@ -126,11 +125,11 @@ function footer({ lang, ctx }) {
   const s = (k) => tx(lang, k, ctx);
   return `<footer class="footer">
     <p>${s("foot_a")}</p>
-    <p><a href="${REPO_URL}">GitHub</a> · <a href="${FACEBOOK_URL}">Facebook</a> · <a href="${PATHS[lang].home}#install">${s("nav_install")}</a> · <a href="${PATHS[lang].home}#faq">${s("nav_faq")}</a> · <a href="${PATHS.changelog}">${s("nav_changelog")}</a> · <a href="${REPO_URL}/issues">${s("foot_bug")}</a> · <a href="${PATHS.feed}">Atom</a></p>
+    <p><a href="${REPO_URL}">GitHub</a> · <a href="${FACEBOOK_URL}">Facebook</a> · <a href="${PATHS[lang].how}">${s("nav_how")}</a> · <a href="${PATHS[lang].home}#install">${s("nav_install")}</a> · <a href="${PATHS[lang].home}#faq">${s("nav_faq")}</a> · <a href="${PATHS.changelog}">${s("nav_changelog")}</a> · <a href="${REPO_URL}/issues">${s("foot_bug")}</a> · <a href="${PATHS.feed}">Atom</a></p>
   </footer>`;
 }
 
-function htmlDoc({ lang, ctx, switchTo, headArgs, main, script = true, suggest = true, suggestOnly = LANGS }) {
+function htmlDoc({ lang, ctx, switchTo, headArgs, main, script = true, suggest = true, suggestOnly = LANGS, clarity = true }) {
   return `<!doctype html>
 <html lang="${lang}">
 ${head({ lang, ctx, ...headArgs })}
@@ -144,7 +143,7 @@ ${main}
   </main>
 
   ${footer({ lang, ctx })}
-${script ? `\n  <script type="module" src="${withVersion(script === true ? "/app.js" : script, ctx)}"></script>\n` : ""}${beaconTag(ctx) ? `  ${beaconTag(ctx)}\n` : ""}${clarityTag(lang, ctx) ? `  ${clarityTag(lang, ctx)}\n` : ""}</body>
+${script ? `\n  <script type="module" src="${withVersion(script === true ? "/app.js" : script, ctx)}"></script>\n` : ""}${beaconTag(ctx) ? `  ${beaconTag(ctx)}\n` : ""}${clarity && clarityTag(lang, ctx) ? `  ${clarityTag(lang, ctx)}\n` : ""}</body>
 </html>
 `;
 }
@@ -263,7 +262,7 @@ export function homePage(lang, ctx) {
           </a>
           <!-- shown instead of the download button on phones and non-Windows computers (see app.js) -->
           <button id="share-btn" class="btn primary only-other" type="button">${s("share_btn")}</button>
-          <a class="btn ghost" href="#features">${s("see_more")}</a>
+          <a class="btn ghost" href="${PATHS[lang].how}">${s("see_more")}</a>
         </div>
         <p id="other-os" class="note other-os only-other">
           <span>${s("other_os")}</span>
@@ -283,6 +282,14 @@ ${chips}
           <button id="tour-toggle" class="chip tour-toggle" type="button" data-pending>${s("tour_pause")}</button>
         </div>
         <p class="demo-hint">${s("demo_hint")}</p>
+      </div>
+    </section>
+
+    <!-- PEAK'S WORLD (ADR-0209, proposed): Live, Story and Stickers, in the menu's order; no count, no badge, no invitation to come back -->
+    <section id="world" class="section alt">
+      <h2>${s("world_title")}</h2>
+      <div class="grid trio">
+${[["live", "nav_live", "world_live"], ["story", "nav_story", "world_story"], ["stickers", "nav_stickers", "world_stickers"]].map(([k, name, line]) => `        <article class="card"><h3><a href="${PATHS[lang][k]}">${s(name)}</a></h3><p>${s(line)}</p></article>`).join("\n")}
       </div>
     </section>
 
@@ -650,12 +657,15 @@ ${items}
   });
 }
 
+/** The last mention of each name in a paragraph becomes its link (the credit sentence comes last). */
+const linked = (text, links = []) => links.reduce((out, [name, url]) => { const i = out.lastIndexOf(name); return i < 0 ? out : `${out.slice(0, i)}<a href="${url}">${name}</a>${out.slice(i + name.length)}`; }, text);
+
 export function privacyPage(lang, ctx) {
   const s = (k) => tx(lang, k, ctx);
   const S = STRINGS[lang];
   const path = PATHS[lang].privacy;
   const sections = privacySections(lang, ctx)
-    .map((sec) => `      <section>\n        <h2>${esc(sec.h)}</h2>\n${sec.p.map((p) => `        <p>${esc(p)}</p>`).join("\n")}\n      </section>`).join("\n");
+    .map((sec) => `      <section${sec.links ? ` id="${sec.id}"` : ""}>\n        <h2>${esc(sec.h)}</h2>\n${sec.p.map((p) => `        <p>${linked(esc(p), sec.links)}</p>`).join("\n")}\n      </section>`).join("\n");
   const main = `
     <article class="section prose">
       <h1>${s("pv_title")}</h1>
@@ -717,5 +727,47 @@ export function notFoundPage(ctx) {
     lang, ctx, switchTo: { vi: PATHS.vi.home, ja: PATHS.ja.home }, suggest: false,
     headArgs: { path: "/404.html", title: `${raw(lang, "nf_title", ctx)} | Streakboom`, description: raw(lang, "nf_text", ctx), noindex: true },
     main, script: false,
+  });
+}
+
+/** Live (ADR-0209, proposed): Peak in a room, drawn in the browser. No badge, count, greeting, schedule or clock; the download is below. */
+export function livePage(lang, ctx) {
+  const s = (k) => tx(lang, k, ctx);
+  const main = `
+    <section class="live">
+      <h1 class="visually-hidden">${s("nav_live")}</h1>
+      <div id="live-canvas" class="live-scene jump"${ctx.weather?.on ? ` data-weather="${ctx.weather.address}"` : ""} role="img" aria-label="${s("live_alt")}">
+        <div class="live-stage">
+          <img data-layer="room" src="/assets/live/still.webp" alt="" width="1672" height="941">
+        </div>
+      </div>
+      <p class="live-foot">${s("live_note")} <a href="${PATHS[lang].liveStill}">${s("live_still")}</a> · ${ctx.weather?.on ? `<a href="${PATHS[lang].privacy}#live">${s("live_credit")}</a> · ` : ""}<a href="${ctx.installerUrl}">${s("download")}</a></p>
+    </section>
+`;
+  return htmlDoc({
+    lang, ctx, switchTo: Object.fromEntries(LANGS.map((l) => [l, PATHS[l].live])), script: "/live.js", clarity: false, // of the measuring, only the count of visits (Vinh, ADR-0209)
+    headArgs: { path: PATHS[lang].live, title: raw(lang, "live_title", ctx), description: raw(lang, "live_desc", ctx), alternates: alternatesFor("live") },
+    main,
+  });
+}
+
+/** The still picture of the Live page (ADR-0209): no script of the site, nothing that moves or changes by itself. Kept out of search results. */
+export function liveStillPage(lang, ctx) {
+  const s = (k) => tx(lang, k, ctx);
+  const main = `
+    <section class="live">
+      <h1 class="visually-hidden">${s("nav_live")}</h1>
+      <div class="live-scene still jump">
+        <div class="live-stage">
+          <img src="/assets/live/still.webp" alt="${s("live_alt")}" width="1672" height="941">
+        </div>
+      </div>
+      <p class="live-foot">${s("live_note")} <a href="${PATHS[lang].live}">${s("live_back")}</a> · <a href="${ctx.installerUrl}">${s("download")}</a></p>
+    </section>
+`;
+  return htmlDoc({
+    lang, ctx, switchTo: Object.fromEntries(LANGS.map((l) => [l, PATHS[l].liveStill])), script: false, clarity: false, suggest: false, // no script runs here but the count of visits
+    headArgs: { detect: false, path: PATHS[lang].liveStill, title: raw(lang, "live_still_title", ctx), description: raw(lang, "live_still_desc", ctx), noindex: true },
+    main,
   });
 }

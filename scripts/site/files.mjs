@@ -25,6 +25,7 @@ export function pageList(ctx = null) {
       const ch = COMIC[l].chapters[kind];
       return { path: PATHS[l][COMIC_KIND[kind]], alternates: alternatesFor(COMIC_KIND[kind]), images: [ch.cover, ...ch.pages].map((p) => ORIGIN + comicImage(l, p.file)) };
     })),
+    ...LANGS.map((l) => ({ path: PATHS[l].live, alternates: alternatesFor("live") })),
     { path: PATHS.changelog, alternates: [] },
   ];
 }
