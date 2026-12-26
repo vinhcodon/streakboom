@@ -6,9 +6,12 @@
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { ORIGIN } from "./facts.mjs";
+import { loadWeather } from "./weather.mjs";
 import { BEACON_SRC, allowsBotScript, behindCloudflare, clarityOn, loadMeasurement, webAnalyticsManual, webAnalyticsMode } from "./counting.mjs";
 
-const PAGES = ["/", "/vi/", "/ja/", "/stickers/", "/vi/stickers/", "/ja/stickers/", "/privacy/"];
+// the Live pages carry the count of visits and never Microsoft Clarity (the author, ADR-0209)
+const LIVE_PAGES = ["", "/vi", "/ja"].flatMap((l) => [l + "/live/", l + "/live/still/"]);
+const PAGES = ["/", "/vi/", "/ja/", "/stickers/", "/vi/stickers/", "/ja/stickers/", "/privacy/", ...LIVE_PAGES];
 
 /** What is wrong with one live page: `html` is its text, `headers` a Headers object (or anything with get()), `ctx` has `measurement`. */
 export function liveProblems(path, html, headers, ctx) {
@@ -24,7 +27,9 @@ export function liveProblems(path, html, headers, ctx) {
   if (webAnalyticsManual(ctx) && !html.includes(`data-cf-beacon='{"token": "${ctx.measurement.webAnalyticsToken}"}'`)) problems.push(`${path}: the analytics script of measurement.json is not on the page`);
   // Microsoft Clarity (ADR-0118): its loader is on the page exactly when measurement.json says so
   const loader = /<script id="clarity-loader">/.test(html), mentions = /clarity\.ms/.test(html);
-  if (clarityOn(ctx) && !loader) problems.push(`${path}: Clarity is on in measurement.json but the loader is not on the page`);
+  const live = LIVE_PAGES.includes(path);
+  if (live && (loader || mentions)) problems.push(`${path}: a Live page carries Microsoft Clarity`);
+  if (clarityOn(ctx) && !live && !loader) problems.push(`${path}: Clarity is on in measurement.json but the loader is not on the page`);
   if (!clarityOn(ctx) && (loader || mentions)) problems.push(`${path}: the page carries Microsoft Clarity while measurement.json says it is off`);
   const bot = allowsBotScript(ctx);
   if (!bot && /\/cdn-cgi\/challenge-platform/.test(html)) problems.push(`${path}: the bot-detection script of Cloudflare (JavaScript detections); turn it off`);
@@ -35,9 +40,24 @@ export function liveProblems(path, html, headers, ctx) {
   return problems;
 }
 
+/** What is wrong with the live weather file: it holds the time, the sky and the wind, nothing else, and sets no cookie. */
+export function weatherProblems(text, headers) {
+  let record = null;
+  try { record = JSON.parse(text); } catch {}
+  const problems = [];
+  if (!record || typeof record !== "object" || Object.keys(record).some((k) => !["t", "sky", "wind"].includes(k))) problems.push("/weather.json: not the record the privacy page speaks of");
+  if (headers?.get?.("set-cookie")) problems.push("/weather.json: a cookie is set");
+  return problems;
+}
+
 /** Reads the live pages; a page that is turned away (403, 429, 503) is reported as not checked, not as clean. */
-export async function checkLive({ origin = ORIGIN, fetchFn = fetch, ctx = { measurement: loadMeasurement() } } = {}) {
+export async function checkLive({ origin = ORIGIN, fetchFn = fetch, ctx = { measurement: loadMeasurement(), weather: loadWeather() } } = {}) {
   const problems = [], skipped = [];
+  if (ctx.weather?.on) {
+    const res = await fetchFn(origin + ctx.weather.address, { headers: { "User-Agent": "streakboom-site-livecheck", "Cache-Control": "no-cache" } });
+    if (!res.ok) skipped.push(`${ctx.weather.address}: answered ${res.status}, not checked (the page shows the plain day)`);
+    else problems.push(...weatherProblems(await res.text(), res.headers));
+  }
   for (const path of PAGES) {
     const res = await fetchFn(origin + path, { headers: { "User-Agent": "streakboom-site-livecheck", "Accept": "text/html,application/xhtml+xml", "Cache-Control": "no-cache" } });
     if ([403, 429, 503].includes(res.status)) { skipped.push(`${path}: answered ${res.status} (${res.headers.get("server") || "?"}), not checked`); continue; }

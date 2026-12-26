@@ -91,7 +91,10 @@ test("Clarity off: no loader, no notice, no word of it on any page; Clarity on: 
   const off = withClarity("");
   for (const p of off.pages) assert.ok(!/clarity/i.test(p.html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/data-clarity-mask="True"/g, "")), p.path + ": nothing of Clarity when it is off");
   const on = withClarity(ID);
-  for (const p of on.pages) {
+  const live = on.pages.filter((p) => /\/live\//.test(p.path));
+  assert.equal(live.length, 6);
+  for (const p of live) assert.ok(!/clarity\.ms|clarity-loader/.test(p.html), p.path + ": no Clarity on Live, on or off");
+  for (const p of on.pages.filter((p) => !live.includes(p))) {
     assert.equal((p.html.match(/<script id="clarity-loader">/g) || []).length, 1, p.path);
     assert.ok(p.html.includes(CLARITY_SRC) && p.html.includes(ID), p.path);
   }

@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0209](0209-the-live-page-the-menu-and-a-script-budget-of-its-own.md) | A page called Live (Peak in a painted room, in Hanoi’s light and weather), first in the menu; How it works leaves the header; a 30 KB script budget for that page alone | accepted | 2026-12-26 |
 | [0207](0207-what-stable-0-12-0-carries-from-the-previews-no-screen-picture-the-right-click-steps-aside-groq-in-the-notes.md) | What Stable 0.12.0 carries from the Previews: no screen picture (amends ADR-0128), the right click steps aside and there is no push, Groq's end is told in the release notes | accepted, released in 0.12.0 | 2026-12-25, for 0.12.0 |
 | [0206](0206-a-failed-request-while-paws-is-in-the-chat-says-so-in-words.md) | A failed request while Paws is in the chat says so in one line (amends ADR-0167 row 14d) | accepted, released in 0.12.0 | 2026-12-25, for 0.12.0 |
 | [0205](0205-paws-ships-on-for-everyone-in-stable-0-12-0-without-a-preview-first.md) | Paws ships on for everyone in Stable 0.12.0 without a Preview first; 120 chats only on a day Paws has joined, else 60; the global shortcut off until set; amends ADR-0139, 0159, 0165, 0188 and, for this release, 0093 | accepted, released in 0.12.0 | 2026-12-25 |

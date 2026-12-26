@@ -62,7 +62,7 @@ export function siteParagraph(lang, ctx) {
   if (allowsBotScript(ctx)) parts.push(S.pv_site_bot);
   if (webAnalyticsOn(ctx)) parts.push(S.pv_site_wa);
   else if (!clarityOn(ctx)) parts.push(countingOn(ctx) ? S.pv_site_pv_none : S.pv_site_none);
-  if (clarityOn(ctx)) parts.push(S.pv_site_clarity);
+  if (clarityOn(ctx)) parts.push(S.pv_site_clarity, S.pv_site_clarity_live);
   if (excludesEu(ctx)) parts.push(S.pv_site_wa_eu);
   if (countingOn(ctx)) parts.push(S.pv_site_cnt);
   parts.push(S.pv_site_cf, S.pv_site_tail);
@@ -99,5 +99,11 @@ export function privacySections(lang, ctx) {
   const sections = STRINGS[lang].pv_sections;
   const i = sections.findIndex((s) => s.id === "website" || /^(This website|Trang web này|このウェブサイトについて)$/.test(s.h));
   if (i < 0) throw new Error("the privacy section about this website was not found, so the counting text cannot replace it");
-  return sections.map((s, k) => (k === i ? { ...s, p: [siteParagraph(lang, ctx)] } : s));
+  const out = sections.map((s, k) => (k === i ? { ...s, p: [siteParagraph(lang, ctx)] } : s));
+  // the Live page's weather (ADR-0209): said, and MET Norway credited, only while the switch is on
+  if (ctx.weather?.on) out.splice(i + 1, 0, { id: "live", h: STRINGS[lang].pv_live_h, p: [STRINGS[lang].pv_live], links: [["MET Norway", MET_URL], ["CC BY 4.0", LICENCE_URL]] });
+  return out;
 }
+
+export const MET_URL = "https://www.met.no/en";
+export const LICENCE_URL = "https://creativecommons.org/licenses/by/4.0/";
