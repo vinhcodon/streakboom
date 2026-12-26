@@ -5,8 +5,9 @@ import { build } from "../build-site.mjs";
 import { loadWeather } from "./weather.mjs";
 import { check } from "./checks.mjs";
 import { ROOT, parseChangelog } from "./facts.mjs";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { FEATURE_IDS, STRINGS } from "../../site/strings.mjs";
 import { HOW_FAQ } from "./pages.mjs";
 import { BEACON_SRC } from "./counting.mjs";
@@ -189,6 +190,54 @@ test("the size budget passes on the real site and fails when exceeded", async ()
   assert.ok(tiny.some((m) => /scripts are/.test(m)), "scripts over budget");
   assert.equal(tiny.filter((m) => /of HTML/.test(m)).length, 3, "each home page over budget");
   assert.ok(BUDGET.scriptsGzip === 30 * 1024 && BUDGET.homeHtml === 60 * 1024);
+});
+
+test("the Live budget counts what Live's script reaches by imports, and only that", async (t) => {
+  const { sizeProblems, liveScripts } = await import("./checks.mjs");
+  const out = mkdtempSync(join(tmpdir(), "live-budget-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  cpSync(r.out, out, { recursive: true });
+  const names = () => liveScripts(out).files.map((f) => basename(f)).sort();
+  const without = ["live-air.js", "live-day.js", "live-light.js", "live.js"];
+  assert.deepEqual(names().filter((n) => n !== "live-weather.js"), without, "no cat rig: the painted page does not load it");
+  const limit = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024, liveGzip: 20 * 1024 };
+  assert.deepEqual(sizeProblems({ pages: r.pages, out }, limit), []);
+  appendFileSync(join(out, "live.js"), 'import "./peak/draw.js?v=0123456789";\nimport { x } from "./peak/engine.js";\n');
+  assert.ok(names().includes("draw.js") && names().includes("engine.js") && names().includes("keys.js"), "an added import is counted, and what it imports");
+  assert.ok(sizeProblems({ pages: r.pages, out }, limit).some((m) => /Live page are/.test(m)), "and raises the sum");
+});
+
+test("an import the Live budget cannot follow fails the build, and so does a script that is not there", async (t) => {
+  const { liveScripts } = await import("./checks.mjs");
+  const out = mkdtempSync(join(tmpdir(), "live-imports-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  writeFileSync(join(out, "x.js"), "export const x = 1;\n");
+  const of = (body, options) => (writeFileSync(join(out, "live.js"), body), liveScripts(out, options));
+  for (const plain of ['import "./x.js";', "import { x } from './x.js';", 'import * as y from "./x.js?v=0123456789";', 'export * from "./x.js";', 'export { x } from "./x.js";', 'const y = await import("./x.js");']) {
+    const got = of(plain);
+    assert.deepEqual([got.problems, got.files.length], [[], 2], plain);
+  }
+  const bad = ["import(`./x.js`)", "import(path)", 'import(/* note */ "./x.js")', 'import("./x.js#v1")', 'import("./x.js?v=1")', 'import("./" + name)', 'import("/x.js")', 'import "x";', 'import x from /* c */ "./x.js";', 'export * from "./x.js#a";', "const s = `${await import(path)}`;"];
+  for (const body of bad) assert.match(of(body).problems.join(), /cannot follow/, body);
+  const quiet = [
+    '// import(path)\n/* import "x" from nowhere */',
+    'const a = "import(path)", b = ' + "'export * from x'" + ', c = `import(${a}) from "y"`;',
+    'const r = /["\']import\\(/g, half = a.length / 2; // import(path)\nconst url = "https://example.com/*";',
+    "export const from = 1; export function f(x) { return x.import(x) }",
+  ];
+  for (const body of quiet) assert.deepEqual(of(body).problems, [], body);
+  for (const end of ["\n", "\r\n", "\r"]) assert.match(of(['const a = 1; // note', "import(path)", ""].join(end)).problems.join(), /cannot follow/, "what follows a comment is still read, with " + JSON.stringify(end));
+  for (const end of ["\u2028", "\u2029"]) assert.match(of(`const a = 1; // note${end}import("./x.js");`).problems.join(), /U\+2028 or U\+2029/, "a line that ends with " + end.codePointAt(0).toString(16));
+  const two = of('import "./x.js?v=0123456789";\nimport "./x.js?v=1123456789";');
+  assert.match(two.problems.join(), /x\.js is imported under two addresses/);
+  assert.match(of('import "./x.js";\nawait import("./x.js?v=0123456789");').problems.join(), /two addresses/);
+  assert.deepEqual(of('import "./x.js?v=0123456789";\nawait import("./x.js?v=0123456789");').problems, []);
+  assert.match(of('import "./live.js";').problems.join(), /two addresses/);
+  // what was skipped without a word before, or could be read wrongly, is reported
+  for (const body of ['const all = [...import(path)];', 'const s = "open\nimport(path);', "if (a) /[/*]/.test(s); import(path);", 'if (a) /"/.test(s), x / 2; import(path);', "x++ / 2; import(path) / 3;", "const n = a.of / 2; import(path) / 3;", "/* never closed"]) assert.ok(of(body).problems.length, body);
+  assert.match(of('import "./gone.js";').problems.join(), /not built: gone\.js/);
+  assert.match(of('await import("./live-weather.js");', { weather: true }).problems.join(), /not built: live-weather\.js/);
+  assert.deepEqual(of('await import("./live-weather.js");', { weather: false }).problems, []);
 });
 
 test("a number of hand-written lines that differs from the README", () => fails((c) => {

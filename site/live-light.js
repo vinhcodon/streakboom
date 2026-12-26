@@ -1,9 +1,10 @@
-// Made by sketches-live/make-live-art.mjs from C5's sketches-live/day-14/room.js: change it there.
+// Made by docs/plans/assets/live/make-live-art.mjs from room.js beside it: change it there.
 // Peak's room, painted (C5, day-12). The look is day-11's; everything is now drawn in one WebGL context and only the part that moves goes to the screen.
 //   const room = Room(pics, day, curves);   pics: pictures by name (see day-12/README.md); null = no WebGL, keep the still painting
 //   stage.append(...room.els);              two canvases, laid over the stage in per cent
 //   room.draw({ t, minute, rise, set, wet, streaks, sun, sec, sleeping, nap });   t = second of the gust's round (0 = at rest). Leave sleeping and nap out and the hour decides.
 //     clear: nothing more. Rain: wet 1. Drizzle: wet 1, streaks 0. Cloudy: sun 0. Each may take any value between, to pass from one weather to another. Drizzle and cloudy stand still between gusts: one picture every ten seconds is enough.
+//     air: what airAt() (air.js) says of the moment: the curtain's small life, slow clouds, a passing cloud. Without it, or while t > 0, the curtain is as day-13 has it.
 //   room.fit(onError)                       once, after the append: both canvases are painted at the size shown, on the same pixels of the screen, and follow every resize; anything that goes wrong then or later goes to onError(error), once
 //   room.snapshot()                         the whole picture as a canvas, to fade one pose into the other
 //   room.dispose()                          gives everything back: safe twice and after a lost context; afterwards draw, fit do nothing and snapshot gives null. Remove room.els yourself.
@@ -16,7 +17,7 @@ const lit = (w, i, m, sr) => { const n = m < 600 ? m + 1440 : m, off = w[5] < 20
 // Peak sleeps from 22:30 until 40 minutes before sunrise. The caller changes the pose only when nobody sees it: when the page opens or is hidden, never in front of someone.
 const nap = m => m >= 765 && m < 855; // 12:45 to 14:15: nap-flat.png in place of asleep-flat.png
 const asleep = (m, sr) => m >= 1350 || m < sr - 40 || nap(m);
-const FRAG = `precision highp float; varying vec2 p; uniform sampler2D sun, flt, mk, mw, li, cld, rw; uniform float two, st, dull; uniform float wet, day, tm, rga; uniform vec3 rs; uniform vec4 drop[9]; uniform vec3 c1, c2; uniform float cover; uniform vec3 sa, sb, sc, ga, gb, cat, tn; uniform float ia, ib, mixt, k, ps, dim; uniform vec4 box[15]; uniform float on[15];
+const FRAG = `precision highp float; varying vec2 p; uniform sampler2D sun, flt, mk, mw, li, cld, rw; uniform float two, st, dull, pas; uniform float wet, day, tm, rga; uniform vec3 rs; uniform vec4 drop[9]; uniform vec3 c1, c2; uniform float cover; uniform vec3 sa, sb, sc, ga, gb, cat, tn; uniform float ia, ib, mixt, k, ps, dim; uniform vec4 box[15]; uniform float on[15];
 float h(vec2 q){ return fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453); }
 vec3 L(float i, vec3 g){
  if (i == 1.) { float y = clamp(p.y, .006, .994); return mix(texture2D(li, vec2(p.x, (y + 1.) / 4.)).rgb, texture2D(li, vec2(p.x, (y + 3.) / 4.)).rgb, max(wet, dull)) * 2.2 * g; } // no moon in the rain
@@ -26,7 +27,7 @@ void main(){ vec4 S4 = texture2D(sun, p), F4 = texture2D(flt, p); vec3 S = S4.rg
  vec3 lr = mix(mix(L(ia, ga), L(ib, gb), mixt), L(2., rga * mix(vec3(.86, .94, 1.28), vec3(1.), clamp(rga, 0., 1.))), max(wet, .5 * dull) * day); vec3 room = F * mix(lr, cat * mix(vec3(1.), vec3(.86, .90, .96), wet), b.b);
  float g0 = dot(room, vec3(.3, .5, .2)); room = mix(room, g0 * vec3(1., .985, 1.03) * mix(vec3(.80, .97, 1.36), vec3(1.), clamp(rga, 0., 1.)), .65 * cloth * max(wet, .5 * dull) * day); // the cloth is grey in the rain, as in the painter's rain plate
  float y = clamp(q.y / 447., 0., 1.); vec3 sky = y < .55 ? mix(sa, sb, y / .55) : mix(sb, sc, (y - .55) / .45); sky += (n - .5) * .012; vec4 cl = texture2D(cld, vec2((q.x - 208.) / 340., q.y / 450.)); if (q.x > 208. && q.x < 548. && q.y < 450.) sky = mix(sky, mix(c2, c1, cl.r), cl.a * cover); sky = mix(sky, F * dim * vec3(1., .97, 1.05), ps);
- room = mix(room, sky * .8, a.b * .42 * (1. - ps)); // the dull pane follows the sky
+ room *= 1. - .045 * pas; room = mix(room, sky * .8, a.b * .42 * (1. - ps)); // the dull pane follows the sky
  vec3 t = mix(F, vec3(.439, .502, .620), .8 * b.r) * tn;
  for (int i = 0; i < 15; i++) { vec4 w = box[i]; vec2 e = clamp(min(q - w.xy, w.zw - q) + .5, 0., 1.); float o = on[i] * e.x * e.y; t = mix(t, vec3(.925, .722, .455) * (.92 - .1 * mod(float(i), 3.)), o); }
 
@@ -44,10 +45,12 @@ void main(){ vec4 S4 = texture2D(sun, p), F4 = texture2D(flt, p); vec3 S = S4.rg
  float pane = max(a.r + a.g, a.b); for (int i = 0; i < 9; i++) { if (st <= 0.) break; vec4 d = drop[i]; vec2 e = (q - d.xy) / vec2(d.z, d.z * 1.35); float r2 = dot(e, e), trail = d.w * smoothstep(1.1, .3, abs(q.x - d.x)) * step(d.y - 46., q.y) * step(q.y, d.y) * (q.y - d.y + 46.) / 46.; c += pane * wet * st * (vec3(.10) * trail * mix(.4, 1., day)); if (r2 < 1.) c = mix(c, c * (.80 + .34 * (e.y * .5 + .5)) + .30 * mix(.45, 1., day) * smoothstep(.42, .0, length(e - vec2(-.3, -.4))), pane * wet * st * smoothstep(1., .72, r2)); }
 
 #endif
- gl_FragColor = vec4(mix(c, S, k * (1. - wet)) + (n - .5) / 255., 1.); }`;
+ gl_FragColor = vec4(mix(c, S * (1. - .02 * pas), k * (1. - wet) * (1. - .16 * pas)) + (n - .5) / 255., 1.); }`;
 
 const W = 1672, H = 941, WHOLE = [0, 0, W, H], WINDOW = [205, 0, 345, 520], GUST = [152, 0, 688, 666]; // the parts of the painting that move: in rain, in a gust
 const CLOTH = [500, 0, 340, 590], TAIL = [425, 510, 66, 42], LEAF = [152, 608, 56, 58], SHADE = [760, 380, 912, 561], DISC = [200, 350, 100, 100];
+const HEM = [530, 150, 220, 440], V0 = .3; // what moves when only the hem sways: nothing above V0 of the cloth's height
+const CAST = [[868, 395, 44, 232], ...[0, 1, 2, 3, 4].map((i) => [800 + 175 * i, 781 + 14.6 * i, 172 + 3 * (i < 4), 37])]; // and where the edges of its shadow lie: they and the leaf are touched up four times a second
 
 function Cloth(CURVES) {
 const clamp = (v) => Math.min(1, Math.max(0, v)), mix = (a, b, k) => a + (b - a) * k, ease = (a, b, t) => (1 - Math.cos(Math.PI * clamp((t - a) / (b - a)))) / 2;
@@ -79,27 +82,34 @@ for (let j = 0; j <= 3; j++) for (let i = 0; i <= NF; i++) { const x = mix(702, 
 
 const edge = (x) => 778 + (x - 715) * .0835; // the far edge of the large patch of sun
 
-  return { place, fill, flap, src, L, R, NU, NV, NF, B, at, mix, clamp, ease };
+  // the air between the gusts: a slow sway of the hem, and a small puff, which is the first part of a gust, held low
+  const puffed = (p, d) => { if (!p) return 0; const a = p.age - d; return p.amp * (ease(0, .42 * p.len, a) - ease(.42 * p.len, p.len, a)); };
+  function breeze(k, air, out) {
+    const [sx, sy] = src[k], [rx, ry] = rest[k], v = Math.floor(k / (NU + 1)) / NV, u = (k % (NU + 1)) / NU, h = sy / 515, s = air.s, low = clamp((v - V0) / (1 - V0)), f = puffed(air.puff, .95 * v ** 1.5 + .22 * u * v), g = clamp(puffed(air.puff, .5 * v) * 1.5);
+    const a = 6.2 * v - 1.6 * s + 1.3 * u, wave = Math.sin(a) * v ** 1.4 * 7 * g, q = .8 * s + 1.3 * Math.sin(.131 * s) - 1.6 * v - .7 * u, size = air.sway * (1.8 + .5 * Math.sin(.071 * s + 1) + .3 * Math.sin(.173 * s)), drift = low ** 1.5 * size * (.15 + Math.sin(q) + .16 * Math.sin(1.73 * q - 2 * v + 2 * u));
+    out[0] = mix(rx, sx + 9 * h ** 1.7, f) + wave + drift; out[1] = mix(ry, sy - 2 * h * h, f) - (1 + Math.sin(a + .9)) * v * v * 3.4 * g - Math.abs(drift) * .1 * low; out[2] = 1 + .085 * Math.cos(a + .5) * g * Math.min(1, v * 2.5) + .012 * air.sway * Math.cos(q + .6) * low;
+  }
+  return { place, breeze, puffed, fill, flap, src, L, R, NU, NV, NF, B, at, mix, clamp, ease };
 }
 
 const SPRITE = [`attribute vec2 p, c, k; uniform vec4 turn; varying vec2 v; varying vec2 m; void main(){ vec2 d = p - turn.xy, q = turn.xy + vec2(d.x * turn.z - d.y * turn.w, d.x * turn.w + d.y * turn.z); v = c; m = k; gl_Position = vec4(q.x / 836. - 1., q.y / 470.5 - 1., 0., 1.); }`,
   `precision mediump float; varying vec2 v; varying vec2 m; uniform sampler2D s; uniform vec4 mul; void main(){ vec4 c = texture2D(s, v, -.4); gl_FragColor = vec4(min(c.rgb * m.x, vec3(c.a)), c.a) * mul * m.y; }`];
 // the cloth's shadow, as in shot.js: two soft edges, worked out for each point instead of blurred on a canvas
 const SHADOW = [`attribute vec2 p, c; varying vec2 v; varying vec2 q; void main(){ v = c; q = p; gl_Position = vec4(p.x / 836. - 1., p.y / 470.5 - 1., 0., 1.); }`,
-  `precision highp float; varying vec2 v, q; uniform sampler2D s; uniform float t, f; const float PI = 3.14159265;
+  `precision highp float; varying vec2 v, q; uniform sampler2D s; uniform float t, f, w; const float PI = 3.14159265;
 float es(float a, float b, float x){ return (1. - cos(PI * clamp((x - a) / (b - a), 0., 1.))) / 2.; } float edge(float x){ return 778. + (x - 715.) * .0835; }
 float in_(float d){ float r = .5 * sqrt(1. - exp(-.63662 * d * d)); return d > 0. ? .5 + r : .5 - r; }
 float drop(float x){ float x0 = mix(800., 838., f), s = max(0., (x - x0) / 860.), body = pow(min(1., s / .1), .6) * (1. - .45 * es(.12, 1., s)); return f * (34. + 34. * s) * body * (1. + .13 * sin(s * 11. + 1.2 - 1.1 * t)) + sin(2.3 * t) * 3. * f * body * .5; }
 void main(){ float d = drop(q.x), sl = .0835 + (drop(q.x + 2.) - drop(q.x - 2.)) / 4., n = sqrt(1. + sl * sl), low = (edge(q.x) + d - q.y) / n, top = q.y - edge(q.x) + 8., wx = 886. + f * (30. + 9. * sin(q.y / 34. + 1. - 1.1 * t)) * es(380., 470., q.y) - q.x, x0 = mix(800., 838., f), a = 1.;
  for (int i = 0; i < 2; i++) { float r = i == 0 ? 2.5 : 6., k = i == 0 ? .55 : .45; a *= 1. - k * in_((q.x - x0) / r) * in_(low / r) * in_(top / r); a *= 1. - k * in_(wx / r) * in_((q.x - 872.) / r) * in_((620. - q.y) / r); }
- gl_FragColor = vec4(texture2D(s, v).rgb, 1.) * (1. - a) * .86; }`];
+ gl_FragColor = vec4(texture2D(s, v).rgb, 1.) * (1. - a) * .86 * w; }`];
 
 export function Room(pics, day, CURVES) {
   const bin = []; let gone = false; const empty = () => { gone = true; for (const f of bin.splice(0).reverse()) f(); };
   try { return build(pics, day, CURVES, bin, empty, () => gone); } catch (e) { empty(); throw e; } // half built: nothing stays behind
 }
 function build(pics, day, CURVES, bin, dispose, gone) {
-  const M = Cloth(CURVES), { place, fill, flap, src, NU, NV, NF, B, mix, clamp } = M, step = M.ease;
+  const M = Cloth(CURVES), { place, breeze, puffed, fill, flap, src, NU, NV, NF, B, mix, clamp } = M, step = M.ease;
   const canvas = document.createElement("canvas"), gl = canvas.getContext("webgl", { alpha: false, antialias: false }); if (!gl) return null;
   bin.push(() => { canvas.style.visibility = "hidden"; if (!gl.isContextLost()) gl.getExtension("WEBGL_lose_context")?.loseContext(); }); // last of all
   const own = (kind) => { const o = gl["create" + kind](); bin.push(() => gl["delete" + kind](o)); return o; };
@@ -116,25 +126,26 @@ function build(pics, day, CURVES, bin, dispose, gone) {
   const load = (unit, im, f = gl.RGB, pre = false) => { const o = own("Texture"); use(unit, o); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pre); if (im) gl.texImage2D(gl.TEXTURE_2D, 0, f, f, gl.UNSIGNED_BYTE, im); plain(); return o; };
   const soft = (im, w, h) => { const k = document.createElement("canvas"); k.width = w; k.height = h; k.getContext("2d").drawImage(im, 0, 0, w, h); const o = load(5, k, gl.RGBA, true); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); return o; };
   const maskT = [load(2, pics.masks), load(3, pics.masks2)]; load(4, pics.lights); const cld = load(6, null); let rainPic = null;
-  const cut2 = (im) => load(5, im, gl.RGBA, true), SETS = ["", "flat/"].map((d, i) => ({ room: load(5, pics[d + "room"]), front: soft(pics[d + "front"], 512, 1024), inside: soft(pics[d + "inside"], 512, 1024), side: soft(pics[d + "side"], 128, 256), spool: cut2(pics[d + "spool"]), tail: cut2(pics[d + "tail"]), leaf: cut2(pics[d + "leaf"]) }));
+  const bare = (im) => { const k = document.createElement("canvas"); k.width = W; k.height = H; const c = k.getContext("2d"); c.drawImage(im, 0, 0); for (const [x, y, w, h] of [[163, 630, 39, 11], [167, 641, 35, 23], [172, 615, 30, 15]]) c.drawImage(im, x + 46, y, w, h, x, y, w, h); return k; }; // the leaf is still painted into the flat room: wall over it, or two would show
+  const cut2 = (im) => load(5, im, gl.RGBA, true), SETS = ["", "flat/"].map((d, i) => ({ room: load(5, d ? bare(pics[d + "room"]) : pics[d + "room"]), front: soft(pics[d + "front"], 512, 1024), inside: soft(pics[d + "inside"], 512, 1024), side: soft(pics[d + "side"], 128, 256), spool: cut2(pics[d + "spool"]), tail: cut2(pics[d + "tail"]), leaf: cut2(pics[d + "leaf"]) }));
   const asleepPic = cut2(pics["asleep-sun"]), asleepFlat = cut2(pics["asleep-flat"]), napPic = cut2(pics["nap-flat"]), discPic = cut2(pics.disc), shadePic = load(5, pics.shade);
   const mixed = [0, 1].map((i) => { const o = own("Texture"); use(i, o); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); plain(); const f = own("Framebuffer"); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, o, 0); return f; });
 
   // ---- shapes: x, y, u, v, brightness, cover for each point
   const shape = (n, idx, uv) => { const d = new Float32Array(n * 6); for (let i = 0; i < n; i++) { d[i * 6 + 2] = uv[2 * i]; d[i * 6 + 3] = uv[2 * i + 1]; d[i * 6 + 4] = d[i * 6 + 5] = 1; } const e = own("Buffer"); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, e); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW); return { d, e, b: own("Buffer"), n: idx.length }; };
   const grid = (nu, nv) => { const a = []; for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const k = j * (nu + 1) + i; a.push(k, k + 1, k + nu + 1, k + 1, k + nu + 2, k + nu + 1); } return new Uint16Array(a); };
-  const inB = ([x, y]) => [(x - B.x) / B.w, y / B.h], HEM = NV * (NU + 1), rows = [...src, ...src.slice(HEM)], front = shape(rows.length, grid(NU, NV + 1), rows.flatMap(inB)), inside = shape(flap.length, grid(NF, 3), flap.flatMap(inB)); for (let i = src.length; i < rows.length; i++) front.d[i * 6 + 5] = 0; front.moved = inside.moved = true; // one row more, a pixel below the hem and clear: a smooth edge
+  const EDGE = NV * (NU + 1), inB = ([x, y]) => [(x - B.x) / B.w, y / B.h], rows = [...src, ...src.slice(EDGE)], front = shape(rows.length, grid(NU, NV + 1), rows.flatMap(inB)), inside = shape(flap.length, grid(NF, 3), flap.flatMap(inB)); for (let i = src.length; i < rows.length; i++) front.d[i * 6 + 5] = 0; front.moved = inside.moved = true; // one row more, a pixel below the hem and clear: a smooth edge
   const quad = ([x, y, w, h]) => { const s = shape(4, grid(1, 1), [0, 0, 1, 0, 0, 1, 1, 1]); [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].forEach(([a, b], i) => { s.d[i * 6] = a; s.d[i * 6 + 1] = b; }); s.moved = true; return s; };
   const Q = { room: quad(WHOLE), side: quad([632, 440, 94, 140]), spool: quad([514, 522, 44, 30]), tail: quad([433, 517, 52, 28]), leaf: quad([158, 614, 43, 46]), asleep: quad([325, 392, 180, 168]), disc: quad(DISC), shade: quad(SHADE), all: quad([0, 0, 1, 1]) };
   let now = null; const program2 = (g) => { if (now !== g) gl.useProgram((now = g).p); };
   const show = (s, o) => { if (o) use(5, o); gl.bindBuffer(gl.ARRAY_BUFFER, s.b); if (s.moved) { gl.bufferData(gl.ARRAY_BUFFER, s.d, gl.DYNAMIC_DRAW); s.moved = false; } gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, s.e); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 24, 8); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 24, 16); gl.drawElements(gl.TRIANGLES, s.n, gl.UNSIGNED_SHORT, 0); };
   for (const i of [0, 1, 2]) gl.enableVertexAttribArray(i);
   const p = [0, 0, 1], hp = [0, 0, 1], turn = (x = 0, y = 0, deg = 0) => gl.uniform4f(sprite.u.turn, x, y, Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180));
-  function move(t) { // the curtain at second t
-    for (let k = 0; k < src.length; k++) { place(k, t, p); const o = 6 * k; front.d[o] = p[0]; front.d[o + 1] = p[1]; front.d[o + 4] = p[2]; }
-    const d = front.d, x = (i) => 6 * (HEM + i), nx = [], ny = []; for (let i = 0; i <= NU; i++) { const a = x(Math.max(0, i - 1)), b = x(Math.min(NU, i + 1)), dx = d[b] - d[a], dy = d[b + 1] - d[a + 1], l = Math.hypot(dx, dy) || 1; nx[i] = -dy / l; ny[i] = dx / l; }
+  function move(t, air) { // the curtain at second t, or in the air between the gusts
+    for (let k = 0; k < src.length; k++) { air ? breeze(k, air, p) : place(k, t, p); const o = 6 * k; front.d[o] = p[0]; front.d[o + 1] = p[1]; front.d[o + 4] = p[2]; }
+    const d = front.d, x = (i) => 6 * (EDGE + i), nx = [], ny = []; for (let i = 0; i <= NU; i++) { const a = x(Math.max(0, i - 1)), b = x(Math.min(NU, i + 1)), dx = d[b] - d[a], dy = d[b + 1] - d[a + 1], l = Math.hypot(dx, dy) || 1; nx[i] = -dy / l; ny[i] = dx / l; }
     for (let i = 0; i <= NU; i++) { const a = x(i), b = 6 * (src.length + i); d[b] = d[a] + nx[i]; d[b + 1] = d[a + 1] + ny[i]; d[b + 4] = d[a + 4]; }
-    const open = step(.3, 1, fill(t - 1.05)); if (open > .01) { inside.moved = true; flap.forEach(([, y, yh, , u], k) => { const i = clamp(u) * NU, i0 = Math.min(NU - 1, Math.floor(i)), base = NV * (NU + 1) + i0; place(base, t, p); place(base + 1, t, hp); const w = i - i0; inside.d[6 * k] = mix(p[0], hp[0], w); inside.d[6 * k + 1] = mix(p[1], hp[1], w) - 1.6 + (y - yh) * open; }); }
+    const open = air ? 0 : step(.3, 1, fill(t - 1.05)); if (open > .01) { inside.moved = true; flap.forEach(([, y, yh, , u], k) => { const i = clamp(u) * NU, i0 = Math.min(NU - 1, Math.floor(i)), base = NV * (NU + 1) + i0; place(base, t, p); place(base + 1, t, hp); const w = i - i0; inside.d[6 * k] = mix(p[0], hp[0], w); inside.d[6 * k + 1] = mix(p[1], hp[1], w) - 1.6 + (y - yh) * open; }); }
     front.moved = true; return open;
   }
 
@@ -145,7 +156,7 @@ function build(pics, day, CURVES, bin, dispose, gone) {
       gl.scissor(x, y, w, h); program2(sprite); turn(); gl.disable(gl.BLEND); gl.colorMask(true, true, true, true); gl.uniform4f(sprite.u.mul, 1, 1, 1, 0); show(Q.room, A.room);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.colorMask(true, true, true, false); gl.uniform4f(sprite.u.mul, 1, 1, 1, 1);
       if (s.sleeping) show(Q.asleep, i ? (s.nap ? napPic : asleepFlat) : asleepPic);
-      if (!i) { const a = disc(s.m, s.set); if (a > 0) { gl.uniform4f(sprite.u.mul, a, a, a, a); show(Q.disc, discPic); gl.uniform4f(sprite.u.mul, 1, 1, 1, 1); } const f = clamp(fill(s.t - .75)); if (f >= .004) { program2(cast); gl.uniform1f(cast.u.t, s.t); gl.uniform1f(cast.u.f, f); show(Q.shade, shadePic); program2(sprite); } }
+      if (!i) { const a = disc(s.m, s.set); if (a > 0) { gl.uniform4f(sprite.u.mul, a, a, a, a); show(Q.disc, discPic); gl.uniform4f(sprite.u.mul, 1, 1, 1, 1); } const f = clamp(s.air ? puffed(s.air.puff, .75) + s.air.sway * (.02 + .02 * Math.sin(.8 * s.air.s + 1.3 * Math.sin(.131 * s.air.s) - 2)) : fill(s.t - .75)); if (f > 1e-4) { program2(cast); gl.uniform1f(cast.u.t, s.air ? s.air.s % (20 * Math.PI) : s.t); gl.uniform1f(cast.u.f, f); gl.uniform1f(cast.u.w, step(0, .035, f)); show(Q.shade, shadePic); program2(sprite); } }
       gl.colorMask(true, true, true, true); if (s.open > .01) { show(inside, A.inside); show(Q.side, A.side); } show(front, A.front); gl.colorMask(true, true, true, false);
       show(Q.spool, A.spool); if (!s.sleeping) { turn(476, 523, s.a); show(Q.tail, A.tail); } turn(171, 625, s.b); show(Q.leaf, A.leaf);
     }
@@ -167,8 +178,9 @@ function build(pics, day, CURVES, bin, dispose, gone) {
     const mx = (a, b) => a.map((v, j) => v + (b[j] - v) * t); ["sa", "sb", "sc"].forEach((n, j) => gl.uniform3fv(u[n], mx(rgb(A.sky[j]), rgb(B.sky[j])))); gl.uniform3fv(u.ga, A.room); gl.uniform3fv(u.gb, B.room); gl.uniform1f(u.ia, IX[A.light]); gl.uniform1f(u.ib, IX[B.light]); gl.uniform1f(u.mixt, t);
     ["c1", "c2"].forEach((n, j) => gl.uniform3fv(u[n], mx(rgb(A.cloud[j]), rgb(B.cloud[j])))); gl.uniform1f(u.cover, A.cover + (B.cover - A.cover) * t); gl.uniform3fv(u.cat, mx(A.peak, B.peak)); gl.uniform3fv(u.tn, mx(A.town, B.town)); gl.uniform1f(u.k, sunk(m, ss) * sun); gl.uniform1f(u.ps, paintsky(m, ss) * sun); gl.uniform1f(u.dull, 1 - sun); if (u.st) gl.uniform1f(u.st, st); gl.uniform1f(u.dim, 1 - .55 * ease(ss + 5, ss + 42, m)); gl.uniform1fv(u.on, day.windows.map((w, j) => lit(w, j, m, sr)));
     gl.uniform1f(u.wet, wet); gl.uniform1f(u.two, two); gl.uniform1f(u.rga, A.rainroom && B.rainroom ? A.rainroom + (B.rainroom - A.rainroom) * t : A.rainroom || B.rainroom); gl.uniform1f(u.day, (A.rainroom ? 1 : 0) + ((B.rainroom ? 1 : 0) - (A.rainroom ? 1 : 0)) * t); if (u.rs) gl.uniform3fv(u.rs, mx(A.rainsky, B.rainsky));
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); use(6, cld); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, clouds(m));
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); use(6, cld); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, clouds(heaven ?? m));
   }
+  let heaven = null;
   let part = WHOLE, last = {}, had = [false, false]; canvas.width = W; canvas.height = H;
   // where a part of the painting lies on the screen, on whole pixels: the two canvases then agree everywhere, and nothing shifts when the upper one comes or goes
   let view = null, area = WHOLE, args = null;
@@ -184,25 +196,32 @@ function build(pics, day, CURVES, bin, dispose, gone) {
   }
   const paint = (g) => { program2(g); gl.uniform4fv(g.u.part, part); gl.viewport(0, 0, canvas.width, canvas.height); show(Q.all); };
 
-  function draw(now2) { if (gone() || gl.isContextLost()) return; const { t = 0, minute, rise, set, wet = 0, streaks = 1, sun = 1, sec = 0 } = now2; let { sleeping, nap: napping } = now2; args = now2;
+  // small parts painted side by side on the upper canvas, copied from there into the painting underneath, before the upper one gets its own picture
+  function dab(g, list) {
+    const base = region(WHOLE).part, k = under.width / base[2], done = []; let x = 0, y = 0, row = 0; program2(g);
+    for (const r of list) { const a = region(r); if (x + a.w > canvas.width) { x = 0; y += row; row = 0; } if (y + a.h > canvas.height || a.w > canvas.width) throw Error("dab"); gl.uniform4fv(g.u.part, a.part); gl.viewport(x, canvas.height - y - a.h, a.w, a.h); show(Q.all); done.push([a, x, y]); x += a.w; row = Math.max(row, a.h); }
+    for (const [a, x, y] of done) flat2.drawImage(canvas, x, y, a.w, a.h, Math.round((a.part[0] - base[0]) * k), Math.round((a.part[1] - base[1]) * k), a.w, a.h);
+  }
+
+  function draw(now2) { if (gone() || gl.isContextLost()) return; const { t = 0, minute, rise, set, wet = 0, streaks = 1, sun = 1, sec = 0 } = now2, breath = now2.air ?? null, air = !t && breath && (breath.sway || breath.puff) ? breath : null; heaven = breath && breath.sky; let { sleeping, nap: napping } = now2; args = now2;
     const m = Math.floor(minute * 12) / 12; if (sleeping === undefined) { sleeping = asleep(m, rise); napping = nap(m); } // the light moves on every five seconds
     const pose = sleeping ? (napping ? 2 : 1) : 0, need = [sunk(m, set) > 0 && wet < 1 && sun > 0, sunk(m, set) < 1 || wet > 0 || sun < 1];
     if (pose !== last.pose) { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); [pics.masks, pics.masks2].forEach((im, i) => { use(2 + i, maskT[i]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, im); }); if (sleeping) { for (const [u, n] of [[2, "asleep-masks"], [3, "asleep-masks2"]]) { gl.activeTexture(gl.TEXTURE0 + u); gl.texSubImage2D(gl.TEXTURE_2D, 0, 325, 392, gl.RGB, gl.UNSIGNED_BYTE, pics[n]); } } had = [false, false]; }
-    const full = last.m !== m || last.wet !== wet || last.streaks !== streaks || last.sun !== sun || pose !== last.pose || last.set !== set || last.rise !== rise, moved = last.t !== t; if (moved) last.open = move(t);
-    const s = { t, m, set, sleeping, nap: napping, open: last.open, a: 4 * (step(10.6, 11.9, t) - step(11.9, 13.2, t)), b: -2 * (fill(t - .5) - fill(t - 1.6)) * 2 };
-    need.forEach((yes, i) => { if (!yes) { had[i] = false; return; } if (!had[i]) mixPart(i, [WHOLE], s); else { const parts = [...(moved ? [CLOTH, LEAF, ...(sleeping ? [] : [TAIL])] : []), ...(!i && moved ? [SHADE] : []), ...(!i && full ? [DISC] : [])]; if (parts.length) mixPart(i, parts, s); } had[i] = true; });
+    const full = last.m !== m || last.wet !== wet || last.streaks !== streaks || last.sun !== sun || pose !== last.pose || last.set !== set || last.rise !== rise || last.sky !== breath?.sky || last.light !== (breath?.light || 0), moved = last.t !== t || !!air || !!last.air; if (moved) last.open = move(t, air);
+    const falls = wet > 0 && streaks > 0, only = air && !air.puff && !falls, was = last.live, live = t || air?.puff ? (need[0] ? WHOLE : GUST) : only ? HEM : air ? (need[0] ? WHOLE : GUST) : falls ? WINDOW : null, touch = only && was === HEM && last.beat !== Math.floor(air.s * 4);
+    const s = { t, air, m, set, sleeping, nap: napping, open: last.open, a: 4 * (step(10.6, 11.9, t) - step(11.9, 13.2, t)), b: air ? -4 * (puffed(air.puff, .5) - puffed(air.puff, 1.6)) + air.sway * .7 * Math.sin(.7 * air.s + 1.1 * Math.sin(.19 * air.s)) : -2 * (fill(t - .5) - fill(t - 1.6)) * 2 };
+    need.forEach((yes, i) => { if (!yes) { had[i] = false; return; } if (!had[i]) mixPart(i, [WHOLE], s); else { const parts = [...(only && was === HEM ? [HEM, ...(touch || full ? [LEAF, ...(i ? [] : CAST)] : [])] : moved ? [CLOTH, LEAF, ...(sleeping || !t && !last.t ? [] : [TAIL]), ...(i ? [] : [SHADE])] : []), ...(!i && full ? [DISC] : [])]; if (parts.length) mixPart(i, parts, s); } had[i] = true; });
     let g = dry; if (wet > 0 || sun < 1) { if (!wetLight) { wetLight = lit3(true); now = null; load(7, pics["rain-window"]); } g = wetLight; }
     program2(g); if (full || last.g !== g) hour(g, m, rise, set, wet, need[1] ? 1 : 0, streaks, sun);
-    const falls = wet > 0 && streaks > 0; if (falls) { const s0 = (sec || 0) % 600; gl.uniform1f(g.u.tm, s0); gl.uniform4fv(g.u.drop, drops(s0)); }
+    gl.uniform1f(g.u.pas, breath?.light || 0); if (falls) { const s0 = (sec || 0) % 600; gl.uniform1f(g.u.tm, s0); gl.uniform4fv(g.u.drop, drops(s0)); }
     // what goes to the screen: the whole painting underneath, painted when the light moves on; on top only the part that moves
-    const live = t && need[0] ? WHOLE : t ? GUST : falls ? WINDOW : null;
     if (live === WHOLE) { cover(WHOLE); paint(g); }
     else {
-      if (full || last.live === WHOLE || !last.live && live || !live) { cover(WHOLE); paint(g); flat2.drawImage(canvas, 0, 0); }
-      if (live) { cover(live); paint(g); }
+      if (full || was !== live || moved && !live) { cover(WHOLE); paint(g); flat2.drawImage(canvas, 0, 0); }
+      if (live) { cover(live); if (touch && !full) dab(g, need[0] ? [LEAF, ...CAST] : [LEAF]); paint(g); }
     }
     const key = live || "none"; if (last.key !== key) { if (live) put(canvas, live); canvas.style.visibility = live ? "visible" : "hidden"; }
-    last = { m, wet, streaks, sun, pose, set, rise, t, g, live, key, open: last.open };
+    last = { air, sky: breath?.sky, light: breath?.light || 0, beat: air && Math.floor(air.s * 4), m, wet, streaks, sun, pose, set, rise, t, g, live, key, open: last.open };
   }
   return { els: [under, canvas], canvas, draw, fit(onError) { // with onError nothing is ever thrown from here, neither now nor at a later resize: it is told once, and the watching has stopped. Without it the first call throws
     if (gone()) return; let eye = null; const stop = () => { eye?.disconnect(); eye = null; removeEventListener("resize", again); }, fail = (e) => { stop(); if (!onError) throw e; onError(e); };

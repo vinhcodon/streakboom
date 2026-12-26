@@ -42,18 +42,30 @@ test("a visitor in any time zone sees the same room", () => {
   for (const out of seen) assert.equal(out, seen[0]);
 });
 
-test("gusts keep their own rhythm: one in every slot, 16.4 seconds long, and `left` leads to the next change", () => {
-  const from = at("2026-12-26T00:00:00");
-  let starts = 0, was = 0;
-  for (let ms = from; ms < from + 20 * GUST.every * 1000; ms += 100) {
+test("gusts by day: one every two to three minutes, 16.4 seconds long, and `left` leads to the next change", () => {
+  const from = at("2026-12-26T09:00:00");
+  let starts = [], was = 0;
+  for (let ms = from; ms < from + 6 * 3600 * 1000; ms += 100) {
     const { gust, left } = gustAt(ms);
     assert.ok(gust >= 0 && gust < 1 && left > 0 && left <= (GUST.every + GUST.jitter) * 1000);
+    if (gust > 0 && was === 0) starts.push(ms);
+    was = gust;
+  }
+  const gaps = starts.slice(1).map((ms, i) => (ms - starts[i]) / 1000);
+  assert.ok(Math.min(...gaps) >= 119 && Math.max(...gaps) <= 181, Math.min(...gaps) + " to " + Math.max(...gaps));
+  const quiet = gustAt(from + 1);
+  if (quiet.gust === 0) assert.ok(gustAt(from + 1 + quiet.left + 1).gust > 0, "after `left` the gust is blowing");
+});
+
+test("gusts at night: half as many", () => {
+  const from = at("2026-12-26T23:00:00");
+  let starts = 0, was = 0;
+  for (let ms = from; ms < from + 20 * GUST.every * 1000; ms += 100) {
+    const { gust } = gustAt(ms);
     if (gust > 0 && was === 0) starts++;
     was = gust;
   }
-  assert.ok(starts >= 19 && starts <= 21, String(starts));
-  const quiet = gustAt(from + 1);
-  if (quiet.gust === 0) assert.ok(gustAt(from + 1 + quiet.left + 1).gust > 0, "after `left` the gust is blowing");
+  assert.equal(starts, 10);
 });
 
 test("sunrise and sunset in Hanoi agree with a published table within two minutes", () => {
