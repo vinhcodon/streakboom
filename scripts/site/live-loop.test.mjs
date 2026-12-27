@@ -31,7 +31,7 @@ let weather = () => {};
 const quiet = () => {};
 const context = { getExtension: () => null, drawImage: quiet, getImageData: () => ({ data: [0, 0, 0, 0] }) };
 const element = () => ({ style: {}, classList: { add: quiet, remove: quiet, toggle: quiet }, setAttribute: quiet, addEventListener: quiet, append: quiet, remove: quiet, getContext: () => context });
-const stage = element(), scene = { ...element(), dataset: { weather: "/weather.json" }, clientWidth: 1200, clientHeight: 600, querySelector: () => stage };
+const stage = { ...element(), prepend: quiet }, scene = { ...element(), dataset: { weather: "/weather.json" }, clientWidth: 1200, clientHeight: 600, querySelector: () => stage };
 globalThis.__live = {
   room: () => ({ els: [], canvas: { addEventListener: quiet, getContext: () => ({ isContextLost: () => false }) }, fit: quiet, snapshot: element, dispose: quiet,
     draw: (asked) => draws.push({ t: asked.t, wall: clock.wall }) }),
@@ -41,7 +41,7 @@ Object.assign(globalThis, {
   document: { getElementById: () => scene, createElement: element, addEventListener: quiet, hidden: false },
   matchMedia: () => ({ matches: false, addEventListener: quiet }),
   addEventListener: quiet,
-  Image: class { set src(_) { queueMicrotask(() => this.onload()); } },
+  Image: class { dataset = {}; after() {} remove() {} set src(_) { queueMicrotask(() => this.onload?.()); } },
   fetch: async () => ({ json: async () => ({}) }),
   setTimeout: (run, ms = 0) => later(run, ms),
   clearTimeout: cancel,

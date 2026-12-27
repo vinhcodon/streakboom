@@ -4,11 +4,13 @@
 // day, naps after noon and sleeps at night; someone watching sees the picture sink into the wall's blue and come back with the new pose. Rain and drizzle hang the curtain still; under cloud it
 // still moves. Between gusts a picture is painted when the air says one is worth it. While the page is hidden nothing is asked for and no canvas is
 // painted; a painting that was already asked for may be put on the page as it arrives.
-// Reduced motion, no WebGL, WebGL lost or a picture of the room that does not come: one still painting, that of the hour (live-still.js), and with
-// reduced motion or without WebGL only that one is fetched: the painter and its pictures are not.
+// The room is there at once: the still painting of the hour (live-still.js), and the running picture comes in over it. With weather connected the
+// painting waits a moment to hear whether the sky is dull, so that sun is not shown under cloud or rain.
+// Reduced motion, no WebGL, WebGL lost or a picture of the room that does not come: that painting stays, and with reduced motion or without WebGL
+// only it is fetched: the painter, its pictures and the weather are not.
 // Everything painted is C5's one module (live-light.js, from docs/plans/assets/live/room.js); this file keeps the time, the weather and the pose.
 import { GUST, gustAt, poseAt, roomTime, sunTimes } from "./live-day.js";
-import { stillAt } from "./live-still.js";
+import { ROOM_DATA, ROOM_PICTURES, stillAt } from "./live-still.js";
 
 const W = 1672, H = 941; // the painting
 const FROM = 2, FRAME_MS = 32; // where in C5's round a gust begins (seconds); 30 pictures a second at most
@@ -33,14 +35,17 @@ scene?.addEventListener("live:control", ({ detail }) => {
 });
 /* Where nothing can move, the painting of the hour in Hanoi stands in, and changes with the hour while the page stays open. */
 // the wall as each painting of live-still.js has it (measured on the paintings, ADR-0209)
-const WALLS = { "still-night.webp": "#0e233e", "still-dark.webp": "#0e233e", "still-twilight.webp": "#253c54", "still.webp": "#243a4c", "still-day.webp": "#324f60", "still-nap.webp": "#385363" };
-const FOLLOW_MS = 60_000, SLOW_MS = 10_000, FADE_MS = 1100; // how often the hour is looked at; how long the running picture may take before a still one stands in; a fade is done
+const WALLS = { "still-cloudy-day.webp": "#2c4a5f", "still-cloudy-late.webp": "#274156", "still-cloudy-nap.webp": "#2e4d61", "still-cloudy-dawn.webp": "#233c53", "still-cloudy-dusk.webp": "#1a2e46", "still-dusk.webp": "#1d314a", "still-night.webp": "#0e233e", "still-dark.webp": "#0e233e", "still-twilight.webp": "#253c54", "still.webp": "#243a4c", "still-day.webp": "#324f60", "still-nap.webp": "#385363" };
+const FOLLOW_MS = 60_000, SLOW_MS = 10_000, FADE_MS = 1100; // how often the hour is looked at; how long the style's net waits for this script; a painting's fade is done
+const WEATHER_WAIT_MS = 1000; // how long the first painting and the running picture wait to hear of the weather
+const STAND_WAIT_MS = 2000, SEEN_MS = 60; // how long the running picture waits for the painting to be on the page; long enough to reach the screen
+let dull = false; // the sky is known to be cloudy or wet
 const RETRY_MS = 45_000; // a painting asked for longer ago than this is asked for again
 let shown = null, coming = null, askedAt = 0; // the painting on the page; the one on its way, and since when
 let following = 0; // the timer that follows the hour; it runs while a still painting stands in
 
 /** The wall's blue at about this hour: what the frame holds until a picture comes. */
-const wall = (ms) => WALLS[stillAt(ms)];
+const wall = (ms) => WALLS[stillAt(ms, dull)];
 
 /**
  * Puts up the painting of this hour. The painting on the page is kept apart from the one on its way, and the latest one wanted wins: what was on
@@ -49,7 +54,7 @@ const wall = (ms) => WALLS[stillAt(ms)];
  */
 function still() {
   if (document.hidden) return; // asked for when the page is seen
-  const ms = Date.now() + offset, file = stillAt(ms);
+  const ms = Date.now() + offset, file = stillAt(ms, dull);
   scene.style.background = wall(ms);
   if (coming && coming.dataset.still === file && performance.now() - askedAt < RETRY_MS) return;
   const again = coming?.dataset.still === file; // the same one, asked for long ago and still not here
@@ -57,6 +62,7 @@ function still() {
   if (shown?.dataset.still === file) return arrived();
   const stage = scene.querySelector(".live-stage"), next = new Image();
   next.alt = "";
+  next.fetchPriority = "high"; // before the pictures of the running picture
   next.dataset.layer = "room";
   next.dataset.still = file;
   next.onload = () => {
@@ -69,8 +75,9 @@ function still() {
       setTimeout(() => before.remove(), FADE_MS);
     } else stage.prepend(next); // under the running picture, if one is still there
     arrived();
+    attempt?.stood?.();
   };
-  next.onerror = () => coming === next && (coming = null);
+  next.onerror = () => coming === next && ((coming = null), attempt?.stood?.());
   coming = next;
   askedAt = performance.now();
   // another address after a request that never ended, or the browser would only go on waiting for it
@@ -115,7 +122,6 @@ let attempt = null;
 let leftover = null; // gives back a stopped picture that is kept on the page until the painting that replaces it is there
 let failed = false; // the engine would not run: the still painting stays until the page is loaded again
 let left = false; // the page was left for good
-let slow = 0, waited = 0, since = 0; // the wait for a running picture, and how much of it has passed with the page seen
 
 const clearAway = () => (leftover?.(), (leftover = null));
 /** Resolves when the page is seen again, or when the wait is given up. */
@@ -125,22 +131,10 @@ const seenAgain = (signal) => new Promise((ok) => {
   document.addEventListener("visibilitychange", look);
   signal.addEventListener("abort", done);
 });
-function disarm() {
-  if (slow) waited += performance.now() - since;
-  clearTimeout(slow);
-  slow = 0;
-}
-/** A running picture that takes too long has the still one stand in under it. The wait counts only while the page is seen. */
-function arm() {
-  if (slow || waited >= SLOW_MS) return;
-  since = performance.now();
-  slow = setTimeout(() => ((slow = 0), (waited = SLOW_MS), plain()), SLOW_MS - waited);
-}
 /** The one way an attempt ends. With `keep`, a picture that runs stays on the page, still, until the painting of the hour is there. */
 function end(keep) {
   const a = attempt;
   attempt = null;
-  disarm();
   if (!a) return;
   a.life.abort();
   if (keep && a.run) leftover = a.free;
@@ -167,14 +161,47 @@ function choose() {
   }
   if (!attempt) return run();
   if (attempt.run) return attempt.run.resume();
-  arm();
-  if (following) still(); // a painting stands in already: that of the hour as it is now
+  if (following) still(); // the painting stands in already: that of the hour as it is now
 }
+/** Tries the running picture, with the painting of the hour standing in from the start. */
 function run() {
-  const a = (attempt = { life: new AbortController(), free: null, run: null });
-  waited = 0;
-  arm();
+  // ask for WebGL before anything of the running picture is fetched, the weather included
+  const probe = document.createElement("canvas").getContext("webgl");
+  if (!probe) return fail(); // nothing will move
+  probe.getExtension("WEBGL_lose_context")?.loseContext();
+  const a = (attempt = { life: new AbortController(), free: null, run: null, soon: null, standing: null, stood: null });
+  a.standing = new Promise((ok) => (a.stood = ok));
+  // off in the build until the weather is connected (ADR-0209). `soon`: heard, or waited for long enough
+  const weather = scene.dataset.weather ? forecast(a) : null;
+  if (weather) a.soon = Promise.race([weather, new Promise((ok) => setTimeout(ok, WEATHER_WAIT_MS))]);
+  // the painting at once; with a weather to hear of, when it answers or after a moment
+  const stand = () => {
+    if (attempt !== a || a.run) return;
+    plain();
+    if (shown && !coming) a.stood(); // it is on the page already
+  };
+  if (!a.soon || following) stand();
+  else a.soon.then(stand, stand);
   start(a).catch(() => attempt === a && fail());
+}
+/** Asks for the weather beside everything else; what it claims moves the sky and chooses the painting. */
+async function forecast(a) {
+  const { signal } = a.life;
+  const { watch } = await import("./live-weather.js");
+  if (signal.aborted) return;
+  let first = true;
+  await watch(scene.dataset.weather, (claim) => {
+    if (asked || signal.aborted) return;
+    const drizzle = claim?.sky === "drizzle";
+    Object.assign(goal, { wet: drizzle || claim?.sky === "rain" ? 1 : 0, streaks: drizzle ? 0 : 1, sun: claim?.sky === "cloudy" ? 0 : 1 });
+    if (first && !a.run) Object.assign(sky, goal); // the page opens in the weather there is; heard late, it comes over gently like any change
+    else if (!sky.wet) sky.streaks = goal.streaks; // nothing falls yet: it starts as what it will be
+    first = false;
+    const was = dull;
+    dull = drizzle || claim?.sky === "rain" || claim?.sky === "cloudy";
+    if (dull !== was && following) still();
+    wake();
+  }, signal);
 }
 function visit() {
   scene.style.background = wall(Date.now() + offset);
@@ -187,13 +214,12 @@ function visit() {
   if (performance.now() < SLOW_MS) scene.classList.add("run");
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) return choose();
-    disarm();
     attempt?.run?.pause();
   });
   addEventListener("pageshow", (e) => e.persisted && choose());
   // left but kept (persisted): pause. Left for good: take everything down, and fetch nothing more
   addEventListener("pagehide", (e) => {
-    if (e.persisted) return disarm(), attempt?.run?.pause();
+    if (e.persisted) return attempt?.run?.pause();
     left = true;
     end(false);
     clearAway();
@@ -203,8 +229,6 @@ function visit() {
   motion.addEventListener("change", choose);
   choose();
 }
-if (scene) visit();
-
 /** Cover the frame with the painting, keeping the window and the sun on the floor in view. */
 function size(stage) {
   const fw = scene.clientWidth, fh = scene.clientHeight;
@@ -222,20 +246,11 @@ const pictures = () => (gathered ||= gather().catch((error) => {
 }));
 function gather() {
   const DIR = "/assets/live/";
-  const load = (path) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = DIR + path; });
-  // the pictures, by the names the painter knows them: each layer in late sun and, under flat/, in cloud light
-  const layers = ["side", "front", "inside", "spool", "tail", "leaf"];
-  const files = [
-    ...layers.map((n) => [n, n + ".webp"]),
-    ...["room", ...layers].map((n) => ["flat/" + n, "day/flat/" + n + ".webp"]),
-    ["room", "day/sun-room.webp"], ["shade", "shade.webp"],
-    ...["asleep-sun", "asleep-flat", "nap-flat", "rain-window"].map((n) => [n, "day/" + n + ".webp"]),
-    ...["disc", "masks", "masks2", "asleep-masks", "asleep-masks2", "lights", "clouds"].map((n) => [n, "day/" + n + ".png"]),
-  ];
+  const load = (path) => picture(path).catch((e) => (document.hidden ? Promise.reject(e) : picture(path))); // once more: one lost picture would otherwise cost the whole visit
+  const picture = (path) => new Promise((ok, no) => { const i = new Image(); i.fetchPriority = "low"; i.onload = () => ok(i); i.onerror = no; i.src = DIR + path; });
   return Promise.all([
-    Promise.all(files.map(async ([n, path]) => [n, await load(path)])).then(Object.fromEntries),
-    fetch(DIR + "day/day.json").then((r) => r.json()),
-    fetch(DIR + "curves.json").then((r) => r.json()),
+    Promise.all(ROOM_PICTURES.map(async ([n, path]) => [n, await load(path)])).then(Object.fromEntries),
+    ...ROOM_DATA.map((path) => fetch(DIR + path).then((r) => r.json())),
   ]);
 }
 
@@ -245,15 +260,16 @@ async function start(a) {
   /** Waits until the page is seen, so that nothing is asked for or painted unseen. False: the attempt has ended, before or while waiting. */
   const seen = async () => (!over() && document.hidden && (await seenAgain(signal)), !over());
   const stage = scene.querySelector(".live-stage");
-  // ask for WebGL before a single picture is fetched
-  const probe = document.createElement("canvas").getContext("webgl");
-  if (!probe) return fail(); // nothing will move: no need to wait
-  probe.getExtension("WEBGL_lose_context")?.loseContext();
-  const [{ Room }, { airAt }] = await Promise.all([import("./live-light.js"), import("./live-air.js")]);
-  if (!(await seen())) return;
-  const [shared, day, curves] = await pictures();
+  // the painter, its pictures and the weather side by side (run() has seen the page)
+  const [[{ Room }, { airAt }], [shared, day, curves]] = await Promise.all([Promise.all([import("./live-light.js"), import("./live-air.js")]), pictures(), a.soon]);
   const pics = { ...shared }; // this try's own list: it empties it when it gives the room back
   if (!(await seen())) return;
+  // building the room holds the page for a moment: let the painting reach the screen first
+  if (!shown) {
+    await Promise.race([a.standing, new Promise((ok) => setTimeout(ok, STAND_WAIT_MS))]);
+    await new Promise((ok) => setTimeout(ok, SEEN_MS));
+    if (!(await seen())) return;
+  }
   const room = Room(pics, day, curves);
   if (!room) return fail(); // no WebGL: the still picture
 
@@ -414,23 +430,6 @@ async function start(a) {
   room.canvas.addEventListener("webglcontextlost", () => over() || fail(), { signal });
   const lost = () => room.canvas.getContext("webgl").isContextLost(); // the event itself may still be on its way
 
-  if (scene.dataset.weather) { // off in the build until the weather is connected (ADR-0209)
-    if (!(await seen())) return;
-    const { watch } = await import("./live-weather.js");
-    if (!(await seen())) return;
-    if (lost()) return fail();
-    let first = true;
-    await watch(scene.dataset.weather, (claim) => {
-      if (asked || over()) return;
-      const drizzle = claim?.sky === "drizzle";
-      Object.assign(goal, { wet: drizzle || claim?.sky === "rain" ? 1 : 0, streaks: drizzle ? 0 : 1, sun: claim?.sky === "cloudy" ? 0 : 1 });
-      if (first) Object.assign(sky, goal); // the page opens in the weather there is
-      else if (!sky.wet) sky.streaks = goal.streaks; // nothing falls yet: it starts as what it will be
-      first = false;
-      drawn = null;
-      wake();
-    }, signal);
-  }
   if (!(await seen())) return;
   if (lost()) return fail();
   // from here the picture runs: whatever throws, fail() leaves the still painting
@@ -438,9 +437,9 @@ async function start(a) {
     repose();
     atRest();
     for (const el of room.els) el.setAttribute("aria-hidden", "true");
-    stage.append(...room.els); // over the still picture, if one had to stand in
+    if (shown) for (const el of room.els) el.classList.add("over"); // over the painting: slowly, so that nothing leaps
+    stage.append(...room.els);
     a.run = { resume, pause };
-    disarm();
     clearAway();
     unfollow();
     scene.classList.add("run");
@@ -450,3 +449,6 @@ async function start(a) {
     wait();
   })();
 }
+
+// last, once everything above is set: the first try asks for the pictures at once
+if (scene) visit();

@@ -17,10 +17,20 @@ test("the painting of a moment follows that date's sunrise and sunset and the po
     const at = (minute) => stillAt(hanoi(date + "T00:00") + Math.round(minute * 60) * 1000);
     for (const [minute, file] of [
       [0, "still-night"], [rise - 41, "still-night"], [rise - 39, "still-dark"], [rise - 19, "still-twilight"], [rise + 59, "still-twilight"], [rise + 61, "still-day"],
-      [12 * 60 + 46, "still-nap"], [14 * 60 + 16, "still-day"], [set - 73, "still-day"], [set - 71, "still"], [set - 2, "still-twilight"],
+      [12 * 60 + 46, "still-nap"], [14 * 60 + 16, "still-day"], [set - 73, "still-day"], [set - 71, "still"], [set - 2, "still-dusk"],
       [set + 28, "still-dark"], [22 * 60 + 29, "still-dark"], [22 * 60 + 31, "still-night"],
     ]) assert.equal(at(minute), file + ".webp", date + " at minute " + Math.round(minute));
   }
+});
+
+test("under cloud or rain the paintings are the cloudy ones; at night and in the dark there is one for any weather", () => {
+  const { rise, set } = sunTimes(hanoi("2026-12-21T12:00"));
+  const at = (minute) => stillAt(hanoi("2026-12-21T00:00") + Math.round(minute * 60) * 1000, true);
+  for (const [minute, file] of [
+    [0, "still-night"], [rise - 39, "still-dark"], [rise, "still-cloudy-dawn"], [rise + 61, "still-cloudy-day"], [12 * 60 + 46, "still-cloudy-nap"],
+    [set - 73, "still-cloudy-day"], [set - 71, "still-cloudy-late"], [set - 2, "still-cloudy-dusk"], [set + 28, "still-dark"],
+  ]) assert.equal(at(minute), file + ".webp", "at minute " + Math.round(minute));
+  for (const f of ["day", "late", "nap", "dawn", "dusk"]) assert.ok(readFileSync(new URL(`../../site/assets/live/still-cloudy-${f}.webp`, import.meta.url)).length > 10_000);
 });
 
 let copies = 0;
@@ -28,7 +38,7 @@ let copies = 0;
  * site/live.js in a browser that does what the test says: `webgl` there or not, `broken` pictures that do not come, `held` pictures that wait for
  * `release`, the system's reduced motion, a hidden tab, and clocks it moves. `asked` is every request the script makes, pictures and data.
  */
-async function open(t, { at, webgl = false, broken = new Set(), held = new Set(), calm = false, hidden = false, late = 0, painter, weather }) {
+async function open(t, { at, webgl = false, broken = new Set(), held = new Set(), calm = false, hidden = false, late = 0, painter, weather, claimed }) {
   const dir = mkdtempSync(join(tmpdir(), "live-still-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const f of ["live.js", "live-day.js", "live-air.js", "live-still.js"]) copyFileSync(fileURLToPath(new URL("../../site/" + f, import.meta.url)), join(dir, f));
@@ -39,7 +49,7 @@ async function open(t, { at, webgl = false, broken = new Set(), held = new Set()
   if (weather === "real") copyFileSync(fileURLToPath(new URL("../../site/live-weather.js", import.meta.url)), join(dir, "live-weather.js"));
   else writeFileSync(join(dir, "live-weather.js"), "export const watch = (...a) => globalThis.__still.watch(...a);\n");
 
-  const page = { at, shown: [], asked: [], timers: [], intervals: new Set(), broken, held, waiting: [], rooms: [], draws: 0, fits: 0, imported: false, perf: late };
+  const page = { at, shown: [], asked: [], timers: [], intervals: new Set(), broken, held, waiting: [], rooms: [], draws: 0, fits: 0, imported: false, perf: late, claimed };
   const quiet = () => {};
   const classes = new Set();
   const listeners = new Map();
@@ -70,14 +80,14 @@ async function open(t, { at, webgl = false, broken = new Set(), held = new Set()
   /** The painter: each one built is noted, with whether its canvas is still on the page. */
   globalThis.__still = {
     room: () => {
-      const canvas = { removed: false, setAttribute: quiet, addEventListener: (name, run) => (room.events[name] = run), getContext: () => context, remove() { this.removed = true; } };
-      const room = { events: {}, canvas, els: [canvas], disposed: false, fit: () => listen("resize", room.refit), refit: () => page.fits++, unwatch: () => off("resize", room.refit), snapshot: element, dispose: () => (room.disposed = true), draw: () => page.draws++ };
+      const canvas = { removed: false, classes: [], classList: { add: (c) => canvas.classes.push(c) }, setAttribute: quiet, addEventListener: (name, run) => (room.events[name] = run), getContext: () => context, remove() { this.removed = true; } };
+      const room = { events: {}, canvas, els: [canvas], disposed: false, fit: () => listen("resize", room.refit), refit: () => page.fits++, unwatch: () => off("resize", room.refit), snapshot: element, dispose: () => (room.disposed = true), draw: (o) => ((page.last = { ...o }), page.draws++) };
       page.rooms.push(room);
       return room;
     },
     set imported(v) { page.imported = v; },
     painter, // a promise the painter's module waits for
-    watch: (_address, _apply, signal) => ((page.weatherSignal = signal), weather),
+    watch: (_address, apply, signal) => ((page.weatherSignal = signal), (page.claim = apply), page.claimed && apply(page.claimed), weather),
   };
   const motion = { matches: calm, addEventListener: (_name, run) => on("motion", run) };
   Object.assign(globalThis, {
@@ -99,7 +109,7 @@ async function open(t, { at, webgl = false, broken = new Set(), held = new Set()
   Date.now = () => page.at;
   Object.defineProperty(globalThis, "performance", { value: { now: () => page.perf }, configurable: true });
   page.settle = async () => { for (let i = 0; i < 100; i++) await new Promise((ok) => setImmediate(ok)); };
-  /** The timers of this length run: 10000 is the wait for a slow picture, 1100 the end of a fade. */
+  /** The timers of this length run: 1000 is the wait for the weather, 2000 the wait for the painting, 60 the moment to reach the screen, 1100 the end of a fade. */
   page.after = async (ms) => {
     for (const [i, e] of page.timers.entries()) if (e?.ms === ms) (page.timers[i] = null), e.run();
     await page.settle();
@@ -170,14 +180,24 @@ test("a painting that does not come leaves what is there and is asked for again"
   assert.deepEqual(page.files(), ["still-twilight.webp"]);
 });
 
-test("with WebGL no painting is fetched, and a context lost at night brings the night painting, which stays", async (t) => {
+test("with WebGL the painting of the hour is asked for before any picture of the room, and the running picture comes over it slowly", async (t) => {
+  const page = await open(t, { at: hanoi("2026-12-26T16:30"), webgl: true, held: new Set(["day/sun-room.webp"]) });
+  assert.equal(page.asked[0], "still.webp");
+  assert.deepEqual(page.files(), ["still.webp"], "the room is there while its pictures are on their way");
+  assert.equal(page.rooms.length, 0);
+  await page.release("day/sun-room.webp");
+  assert.deepEqual(page.rooms[0].canvas.classes, ["over"]);
+  assert.equal(page.intervals.size, 0, "the painting is left as it is under the picture");
+  assert.deepEqual(page.stills(), ["still.webp"]);
+});
+
+test("a context lost at night brings the night painting, which stays", async (t) => {
   const page = await open(t, { at: hanoi("2026-12-26T16:00"), webgl: true });
   assert.equal(page.rooms.length, 1);
-  assert.deepEqual(page.stills(), [], "no still painting while the picture runs");
-  assert.equal(page.intervals.size, 0);
   page.at = hanoi("2026-12-26T23:01");
   page.rooms[0].events.webglcontextlost();
   await page.settle();
+  await page.after(1100);
   assert.deepEqual(page.files(), ["still-night.webp"]);
   assert.ok(page.classes.has("plain") && page.rooms[0].canvas.removed);
   // the context coming back does not bring the picture back: the still stays until the page is loaded again (ADR-0209 point 30)
@@ -200,6 +220,8 @@ test("reduced motion from the start: one painting and nothing else, no painter, 
 
 test("reduced motion switched on and off while the page is open: the picture gives way to the painting and comes back", async (t) => {
   const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["still-day.webp"]) });
+  await page.after(2000); // the running picture does not wait for the painting for ever
+  await page.after(60);
   await page.reduce(true);
   assert.equal(page.rooms[0].canvas.removed, false, "the last picture stays, still, until the painting is there");
   const drawn = page.draws;
@@ -235,12 +257,12 @@ test("a page opened in a hidden tab asks for nothing until it is seen", async (t
   }
 });
 
-test("hidden while loading: no painting stands in, nothing is painted; seen again, it goes on", async (t) => {
+test("hidden while loading: nothing more is asked for, nothing is painted; seen again, it goes on", async (t) => {
   const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["day/sun-room.webp"]) });
   await page.hide(true);
-  await page.after(10000);
+  const asked = page.asked.length;
   await page.release("day/sun-room.webp");
-  assert.deepEqual(page.stills(), []);
+  assert.equal(page.asked.length, asked);
   assert.equal(page.rooms.length, 0);
   assert.equal(page.draws, 0);
   await page.hide(false);
@@ -306,75 +328,107 @@ test("a page left for good takes the picture down and fetches no painting; one l
   page.fire("pagehide", { persisted: false });
   await page.settle();
   assert.ok(page.rooms[0].disposed);
-  assert.deepEqual(page.stills(), []);
+  assert.deepEqual(page.stills(), ["still-day.webp"], "only the one asked for on opening");
 });
 
 const held = () => { let done, fail; const promise = new Promise((ok, no) => ((done = ok), (fail = no))); return { promise, done, fail }; };
 
-test("hidden while the painter's module is on its way: no picture and no data is asked for until the page is seen", async (t) => {
+test("hidden while the painter's module is on its way: no picture is built or painted until the page is seen", async (t) => {
   const painter = held();
   const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, painter: painter.promise });
   await page.hide(true);
+  const asked = page.asked.length;
   painter.done();
   await page.settle();
-  assert.deepEqual(page.asked, []);
+  assert.equal(page.asked.length, asked);
+  assert.equal(page.rooms.length, 0);
   await page.hide(false);
   assert.equal(page.rooms.length, 1);
-  assert.ok(page.asked.length > 0);
 });
 
 test("a picture of the room that fails while hidden: no painting is asked for until the page is seen", async (t) => {
   const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["day/sun-room.webp"]), broken: new Set(["day/sun-room.webp"]) });
   await page.hide(true);
+  const asked = page.asked.length;
   await page.release("day/sun-room.webp");
-  assert.deepEqual(page.stills(), []);
+  assert.equal(page.asked.length, asked);
   await page.hide(false);
-  assert.deepEqual(page.stills(), ["still-day.webp"]);
+  assert.deepEqual(page.files(), ["still-day.webp"]);
 });
 
-test("the ten seconds count the time the page was seen, across hiding", async (t) => {
-  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["day/sun-room.webp"]) });
-  assert.deepEqual(page.waits(), [10000]);
-  page.perf += 6000;
-  await page.hide(true);
-  assert.deepEqual(page.waits(), []);
-  page.perf += 60_000;
-  await page.hide(false);
-  assert.deepEqual(page.waits(), [4000]);
-});
-
-/** A picture that is built and waits for the weather, then `end`ed some way: it is taken down and the weather is no longer watched. */
+/** A try that waits for the weather, then `end`ed some way: no room is built and the weather is no longer watched. */
 async function waiting(t, end) {
   const weather = held();
   weather.promise.catch(() => {});
   const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, weather: weather.promise });
-  assert.equal(page.rooms.length, 1);
-  assert.equal(page.rooms[0].disposed, false);
+  assert.equal(page.rooms.length, 0);
+  assert.deepEqual(page.stills(), [], "the painting waits a moment to hear of the weather");
   await end(page, weather);
   await page.settle();
-  assert.ok(page.rooms[0].disposed, "the room is given back");
+  await page.after(1000);
+  assert.equal(page.rooms.length, 0);
   assert.ok(page.weatherSignal.aborted, "the weather is no longer watched");
   return page;
 }
-test("waiting for the weather, the page is left for good: all is given back and no painting is fetched", async (t) => {
+test("waiting for the weather, the page is left for good: no painting is fetched", async (t) => {
   const page = await waiting(t, (p) => p.fire("pagehide", { persisted: false }));
   assert.deepEqual(page.stills(), []);
 });
-test("waiting for the weather, which is rejected: all is given back and the painting stands in", async (t) => {
+test("waiting for the weather, which is rejected: the painting stands in", async (t) => {
   const page = await waiting(t, (_p, weather) => weather.fail(new Error("no")));
   assert.deepEqual(page.files(), ["still-day.webp"]);
 });
-test("waiting for the weather, the context is lost: all is given back and the painting stands in", async (t) => {
-  const page = await waiting(t, (p) => p.rooms[0].events.webglcontextlost());
-  assert.deepEqual(page.files(), ["still-day.webp"]);
-});
-test("waiting for the weather, reduced motion is switched on: all is given back and the painting stands in", async (t) => {
+test("waiting for the weather, reduced motion is switched on: the painting stands in", async (t) => {
   const page = await waiting(t, (p) => p.reduce(true));
   assert.deepEqual(page.files(), ["still-day.webp"]);
 });
 
+test("a weather that is slow: the painting of a clear sky after a moment, and the cloudy one in its place if that is what is heard", async (t) => {
+  const weather = held();
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, weather: weather.promise, held: new Set(["day/sun-room.webp"]) });
+  await page.after(1000);
+  assert.deepEqual(page.files(), ["still-day.webp"]);
+  page.claim({ sky: "rain", wind: false });
+  await page.settle();
+  await page.after(1100);
+  assert.deepEqual(page.files(), ["still-cloudy-day.webp"]);
+  weather.done();
+  await page.release("day/sun-room.webp");
+  assert.equal(page.rooms.length, 1);
+});
+
+test("rain heard of only after the picture runs comes over it gently; it does not open dry and jump to rain", async (t) => {
+  const weather = held();
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, weather: weather.promise });
+  await page.after(1000); // waited long enough
+  await page.after(60);
+  assert.equal(page.rooms.length, 1);
+  assert.equal(page.last.wet, 0);
+  page.claim({ sky: "rain", wind: false });
+  await page.settle();
+  assert.ok(page.last.wet < 1, "not all at once");
+});
+
+test("cloud or rain heard of in time: sun is never shown", async (t) => {
+  for (const sky of ["cloudy", "drizzle", "rain"]) {
+    const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, weather: Promise.resolve(), claimed: { sky, wind: false } });
+    assert.deepEqual(page.stills(), ["still-cloudy-day.webp"], sky);
+    assert.equal(page.rooms.length, 1);
+  }
+});
+
+test("without WebGL or with reduced motion the weather is not asked", async (t) => {
+  for (const how of [{ webgl: false }, { webgl: true, calm: true }]) {
+    const page = await open(t, { at: hanoi("2026-12-26T10:00"), weather: Promise.resolve(), ...how });
+    assert.equal(page.weatherSignal, undefined);
+    assert.deepEqual(page.asked, ["still-day.webp"]);
+  }
+});
+
 test("reduced motion takes over while its painting is slow: the picture stays, but nothing fits or paints it any more", async (t) => {
   const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["still-day.webp"]) });
+  await page.after(2000); // the running picture does not wait for the painting for ever
+  await page.after(60);
   page.fire("resize");
   const before = page.fits;
   assert.ok(before > 0);
@@ -402,7 +456,7 @@ test("pictures that did not come are asked for again by the next page load only"
   assert.deepEqual(page.files(), ["still-day.webp"]);
   await page.reduce(true);
   await page.reduce(false);
-  assert.equal(page.asked.filter((f) => f === "day/sun-room.webp").length, 1);
+  assert.equal(page.asked.filter((f) => f === "day/sun-room.webp").length, 2); // asked, once more, and no more
 });
 
 test("with the site's own weather watcher, a try that ends stops the question on its way; unanswered it is given up after two seconds", async (t) => {

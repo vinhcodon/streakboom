@@ -1,0 +1,26 @@
+# ADR-0213: Live, phase 1
+
+- **Status:** proposed (the preview is not yet seen by the author)
+- **Date:** 2026-12-27
+- **Decided by:** Vinh (author) approved the direction and phase 1 of `docs/plans/live-spec.md` in a chat with the coordinator (C1), 2026-12-27 ("Duyệt, làm đợt 1"). The part below is how C6 (website) built it; it is his to accept on the preview.
+
+## Context
+The page showed an empty field of the wall's blue until every picture of the room, the painter and the weather had come: 4 to 6 s on an empty cache in the first measurement, 5 to 8 s in the artist's. ADR-0209 point 21 had removed the still painting from the start because he saw a painting of another hour and then a leap to the real scene.
+
+## Part 1: the room at once (replaces ADR-0209 point 21, and the ten seconds of points 26 and 29)
+1. The still painting of the Hanoi hour is asked for on opening, and the running picture fades in over it in two seconds. Frame, crop and pose are the same.
+2. The weather is asked at the very start, beside the page's script. The painting and the running picture wait up to 1 s for it, so that a page does not open dry and then turn to rain. Under cloud, drizzle or rain the painting is a cloudy one. An answer that comes later than that swaps the painting with the same fade, or comes over the running picture gently, as any change of weather does.
+3. Six paintings are added, rendered by the artist's own painter (`live-light.js`) from the same room: cloudy day, cloudy late afternoon, cloudy nap, cloudy dawn, cloudy dusk, and a clear dusk (the twilight painting is a dawn and was too light for the evening). Night and dark have one painting for any weather. A visitor still fetches one.
+4. A small script in the page's head asks for the weather, the painter and its pictures from the first moment. It does nothing when the page is hidden, when motion is reduced, or without WebGL. The painting is asked at high priority and the room's pictures at low.
+5. A picture of the room that does not arrive is asked once more, unless the page is hidden.
+6. The running picture is built only after the painting has reached the screen (waited for at most 2 s), because building it holds the page for a moment.
+7. Unchanged: nothing is fetched or painted while the page is hidden; reduced motion and no WebGL get the one painting and no weather is asked; a script that never loads gets the day painting after ten seconds by style alone.
+
+A consequence: with reduced motion the painting is the dry, clear one of the hour, as before (ADR-0209 point 30).
+
+## Not in this part
+- The painter still needs every picture before its first frame. The artist (C5) can let it take some later (about half of the pictures are used only in late sun); that is built with Part 2.
+- The fade over the painting stays two seconds: the painting already shows the room, so a shorter fade would only make the change more visible.
+
+## Part 2: wind, clouds, sun, dust, stars
+Not built here. The amount of wind is his to choose on C5's test page.
