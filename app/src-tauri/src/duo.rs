@@ -659,6 +659,14 @@ mod tests {
     fn m2() -> Mon { Mon { id: "m2".into(), x: 1920, y: 0, w: 1280, h: 1024 } }
 
     #[test]
+    fn the_box_goes_out_of_sight_with_peak_but_never_while_the_person_writes_in_it() {
+        assert!(super::box_unseen(true, false, false), "the reading log");
+        assert!(super::box_unseen(true, true, false), "open, but the person is elsewhere");
+        assert!(!super::box_unseen(true, true, true), "the keys would go to a box nobody sees");
+        for (e, k) in [(false, false), (true, false), (true, true)] { assert!(!super::box_unseen(false, e, k), "Peak is in sight"); }
+    }
+
+    #[test]
     fn a_deferred_press_names_the_entry_it_waited_for() {
         // the page binds the press to this entry (`press@g`) and replays it only for that entry (R1 of #28)
         assert_eq!(deferred_payload("double click", 7), "double click@7");
@@ -918,7 +926,7 @@ mod tests {
 // One floating box for the person, at the bottom right of the work area. The tray: one click shows or hides it, a double click sends everyone in
 // or brings the last one out. The box hides when it loses focus unless pinned; it never opens itself.
 
-const BOX_LABEL: &str = "chatbox";
+pub(crate) const BOX_LABEL: &str = "chatbox";
 const BOX_W: f64 = 340.0;
 const BOX_H: f64 = 460.0;
 const BOX_FADE_HEAD: f64 = 0.0; // the clear strip at the top of the window where the scrim fades away: it does not count as the box for the pointer (the page has the same number)
@@ -1129,6 +1137,7 @@ fn show_box(app: &AppHandle, win: &tauri::WebviewWindow) {
     let _ = win.set_ignore_cursor_events(false);
     let _ = app.emit_to(BOX_LABEL, "chatbox-mode", true);
     crate::platform::note_front(win); // macOS: before the box takes the keyboard
+    box_in_sight(win);
     let _ = win.show();
     let _ = win.set_focus();
     take_foreground(win);
@@ -1416,10 +1425,32 @@ fn box_toggle(app: &AppHandle, tray: bool) {
     });
 }
 
+/// The box is out of sight with Peak (macOS, ADR-0214): never true on Windows, where nothing steps aside.
+static BOX_UNSEEN: AtomicBool = AtomicBool::new(false);
+
+/// Is the box out of sight now? With Peak, but never while the person writes in it: the keys would go to a box nobody sees.
+pub(crate) fn box_unseen(aside: bool, engaged: bool, keyboard: bool) -> bool { aside && !(engaged && keyboard) }
+
+/// About once a second (the hit-test loop, with Peak's own stepping aside): the box follows. An unseen box lets the mouse through.
+pub(crate) fn box_follows_aside(app: &AppHandle, aside: bool) {
+    if !aside && !BOX_UNSEEN.load(Ordering::SeqCst) { return; }
+    let Some(win) = app.get_webview_window(BOX_LABEL) else { return };
+    let engaged = BOX_ENGAGED.load(Ordering::SeqCst);
+    let unseen = box_unseen(aside, engaged, has_keyboard(&win));
+    if BOX_UNSEEN.swap(unseen, Ordering::SeqCst) == unseen { return; }
+    crate::platform::set_seen(&win, !unseen);
+    let _ = win.set_ignore_cursor_events(unseen || !engaged);
+}
+
+/// The person opens the box: it is seen, whatever Peak does.
+fn box_in_sight(win: &tauri::WebviewWindow) {
+    if BOX_UNSEEN.swap(false, Ordering::SeqCst) { crate::platform::set_seen(win, true); }
+}
+
 /// The pointer rests on the reading log: the same window starts to take clicks and keys (the scroll, the field) without taking the keyboard from the program
 /// in front; a click in the field then gives it the focus. No move, no `set_focus`.
 fn hover_engage(app: &AppHandle, win: &tauri::WebviewWindow) {
-    if BOX_CLOSING.load(Ordering::SeqCst) { return; }
+    if BOX_CLOSING.load(Ordering::SeqCst) || BOX_UNSEEN.load(Ordering::SeqCst) { return; }
     log(app, "hover_engage");
     BOX_ENGAGED.store(true, Ordering::SeqCst);
     let _ = win.set_focusable(true);
@@ -2428,6 +2459,8 @@ fn make_box(app: &AppHandle, engaged: bool) {
         .build();
     let Ok(win) = built else { BOX_SERIAL.store(serial - 1, Ordering::SeqCst); return }; // no window carries that number; the figures stay at their start values
     log(app, &format!("box built (window {serial})"));
+    BOX_UNSEEN.store(false, Ordering::SeqCst); // a new window is seen; the next look hides it if Peak is out of sight
+    crate::platform::join_full_screen(&win);
     static WATCHER: std::sync::Once = std::sync::Once::new();
     WATCHER.call_once(|| spawn_hover(app.clone()));
     let app2 = app.clone();

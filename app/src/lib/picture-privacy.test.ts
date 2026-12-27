@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { DEFAULT_SETTINGS, defaultData, parse } from "./state.ts";
 import { pictureInUse } from "./picture.ts";
 
-const src = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
+const src = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8").replace(/\r\n/g, "\n"); // a checkout on Windows ends its lines with CRLF
 
 test("the pure modules of the picture and of the clear-place rule touch no storage, network or log", () => {
   for (const file of ["./picture.ts", "./settle.ts"]) {

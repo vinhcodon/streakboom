@@ -39,7 +39,7 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 | Builds and opens, transparent window, Peak drawn as on Windows | yes; a release binary builds and runs (no `.app`) | Same | M0, M-1 |
 | The key in the system store | the Keychain | Same (a throwaway value; a real key not tried) | M-1 |
 | Menu bar item (the tray) | a left or right click opens the menu; Show / Hide is a menu item, also since 0.12.0, where Windows has it on the click only | Different (ADR-0197 point 4) | M-2, M-9 |
-| Paws and the chat box (0.12.0) | shared code, compiled on the Mac; the box is on every Space, but does not join full-screen Spaces and does not step out of sight with Peak | Not yet in part; the flow seen by commands only | M-9 |
+| Paws and the chat box (0.12.0) | shared code, compiled on the Mac; the box is on every Space, full-screen ones too, and steps out of sight with Peak unless the person is typing in it (ADR-0214 point 5) | Same but for ADR-0214; the flow seen by commands only | M-9 |
 | The global shortcut of the chat box | Carbon's `RegisterEventHotKey`, no permission; none until the person sets one; Ctrl, Alt, Win of the file are Control, Option, Command | Same in meaning; a real key press **Not verified** | M-10 |
 | Dock icon and application menu | none (a menu bar companion) | Different (ADR-0197 point 5) | M-3 |
 | Spaces | Peak and the bubble on every Space | Same in spirit (Windows has one desktop per monitor) | M-3 |

@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0216](0216-on-macos-the-chat-boxs-shortcut-accepts-the-same-combinations-as-on-windows.md) | On macOS the chat box's shortcut accepts the same combinations as on Windows: one of Control, Option or Command is enough (number provisional) | accepted | 2026-12-28 |
 | [0214](0214-on-macos-peak-shows-over-full-screen-programs-and-steps-out-of-sight-while-one-keeps-the-display-awake.md) | On macOS Peak shows over full-screen programs, and steps out of sight while one keeps the display awake (replaces point 5 of 0197 for full screen; number provisional) | accepted | 2026-12-12 |
 | [0212](0212-geminis-terms-said-plainly-not-advertised-as-free.md) | Gemini's terms are said plainly (professional or business use, 18+, paid services for apps offered in the EEA, Switzerland and the UK; how this applies to a person's own key is not said), and Gemini is not advertised as free | accepted | 2026-12-27 |
 | [0213](0213-live-phase-1.md) | Live, phase 1: the painting of the Hanoi hour stands at once and the running picture comes over it (replaces ADR-0209 point 21); cloudy and dusk paintings rendered by the artist's painter; the wind of the artist's third room; clouds, light, dust and stars follow | accepted |

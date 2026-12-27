@@ -1556,10 +1556,11 @@ fn spawn_hit_test(app: AppHandle, win: WebviewWindow) {
                 state.focus_busy.store(busy_now(), Ordering::Relaxed);
                 busy_checked = Instant::now();
                 // macOS (ADR-0214): out of sight over a film or a presentation in full screen, back after it
-                for w in ["main", "bubble"].iter().filter_map(|l| app.get_webview_window(l)) {
+                for w in ["main", "bubble", duo::BOX_LABEL].iter().filter_map(|l| app.get_webview_window(l)) {
                     keep_on_space(&w); // macOS: back on the Space in view if a full-screen Space left it out
                 }
                 let aside = stand_aside();
+                duo::box_follows_aside(&app, aside);
                 if state.aside.swap(aside, Ordering::Relaxed) != aside {
                     for w in ["main", "bubble"].iter().filter_map(|l| app.get_webview_window(l)) {
                         set_seen(&w, !aside);

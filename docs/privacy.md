@@ -56,6 +56,16 @@ All of these readings are kept only in memory, never written to a file or sent a
 - **A coarse picture of where windows are** (Settings, Privacy, **on** by default; switch it off there). A grid of 16 by 9 squares, each noted as the bare desktop, the taskbar or some window, with an opaque number that tells which squares belong to the same window. No titles, names or contents. Peak uses it to hop up onto a window's top edge, to climb along a window's side, to find what it lands on when it falls, and to find the ends of the ledge it stands on after a landing. It goes up by itself at most once in five minutes, and only when you are not working and not in Quiet mode; when it falls or lands, it looks at the grid at once.
 - **Covered or not.** When the Start menu or Search is opened over Peak, it asks the system whether something it cannot be raised over is at a few points of its body and, if so, hops to the nearest place where nothing is. Only "covered or not" at those points is used.
 
+## On a Mac (not released yet)
+
+There is no Mac version to download. In the version built from source everything above holds, with these differences:
+
+- **Keys** are in the macOS Keychain instead of the Windows Credential Manager.
+- **Full screen.** Peak and the chat box step out of sight while a program fills the screen and something keeps the display awake, such as a film. For this the app reads one number from macOS: how many programs ask it to keep the display on. Not which ones, nor why.
+- **The program before the chat box.** While the box is open the app keeps the process number of the program that was in front, only to give the keyboard back to it. Its name is not read.
+- **The shortcut** you may set for the chat box is registered with macOS, which tells the app only that this combination was pressed. The app watches no other key and asks for no permission for it.
+- **Screen Recording.** Test builds have an experimental switch for a very small grey picture of the screen (off by default). macOS then asks you for the Screen Recording permission, and only when you turn the switch on. An ordinary build has neither the switch nor the picture.
+
 ## Files on your computer
 
 The app's own files are in `%APPDATA%\com.streakboom.app\` (the WebView2 data that Windows keeps for the app is in `%LOCALAPPDATA%\com.streakboom.app`):
