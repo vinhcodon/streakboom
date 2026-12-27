@@ -471,6 +471,10 @@
     enter("happy");
   }
 
+  // macOS: false when the app runs outside an Applications folder; the question is then not asked (the switch in Settings says why)
+  let startupPossible = true;
+  void invoke<boolean>("autostart_possible").then((v) => (startupPossible = v)).catch(() => {});
+
   async function answerStartup(yes: boolean) {
     closePanel();
     if (!yes) return;
@@ -3911,7 +3915,7 @@
       }
     }
     if (shareNextMark()) return scheduleProactive();
-    if (shouldAskStartup(data, t, mem.days)) {
+    if (startupPossible && shouldAskStartup(data, t, mem.days)) {
       const already = await invoke<boolean>("autostart_get").catch(() => false);
       if (already) {
         data = markStartupDone(data);

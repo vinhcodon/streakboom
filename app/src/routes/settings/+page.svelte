@@ -143,6 +143,7 @@
 
   // Start with Windows (the real setting lives in Windows; this only reads and flips it)
   let autostart = $state(false);
+  let autostartCan = $state(true); // false on a Mac when the app runs outside an Applications folder: it can then only be turned off
   async function setAutostart(on: boolean) {
     autostart = on;
     try {
@@ -491,6 +492,7 @@
       .then((a) => (accessRead = a))
       .catch(() => {});
     invoke<boolean>("autostart_get").then((v) => (autostart = v)).catch(() => {});
+    invoke<boolean>("autostart_possible").then((v) => (autostartCan = v)).catch(() => {});
     invoke<boolean>("update_enabled").then((v) => (updatesOn = v)).catch(() => {});
     (async () => {
       const win = getCurrentWebviewWindow();
@@ -535,10 +537,10 @@
         {/each}
       </div>
       <label class="chk">
-        <input type="checkbox" checked={autostart} onchange={(e) => setAutostart(e.currentTarget.checked)} />
+        <input type="checkbox" checked={autostart} disabled={!autostartCan && !autostart} onchange={(e) => setAutostart(e.currentTarget.checked)} />
         {forSystem(ui.autostart, isMac)}
       </label>
-      <p class="muted">{ui.autostartNote}</p>
+      <p class="muted">{autostartCan ? ui.autostartNote : ui.autostartMove}</p>
       <div class="row">
         <span class="lbl">{ui.updatesLabel}</span>
         {#each [["auto", ui.updatesAuto], ["ask", ui.updatesAsk], ["off", ui.updModeOff]] as [v, label]}

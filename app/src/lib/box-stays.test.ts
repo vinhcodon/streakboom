@@ -337,7 +337,7 @@ test("Codex on #29: an invitation during the autostart read: the start-with-Wind
     invoke: (cmd: string) => (cmd === "autostart_get" ? new Promise<boolean>((r) => { answer = r; }) : Promise.resolve(false)),
     probeFocus: async () => ({ speakAllowed: true }), quiet: false, away: false, isNight: () => false, pose: "idle", isDozing: () => false, panel: null, bubbleOn: false,
     mayChatter: () => true, mode: "", data: { firstSeen: 0, said: {} }, DAY_MS: 1, MIN: 60_000, FOCUS_RETRY_MS: 1, duoOn: true, mem: { days: 9 }, focusOut: { speakAllowed: true },
-    shareNextMark: () => false, shouldAskStartup: () => true, markStartupDone: (d: unknown) => d, scheduleSave: () => {}, scheduleProactive: () => {},
+    shareNextMark: () => false, startupPossible: true, shouldAskStartup: () => true, markStartupDone: (d: unknown) => d, scheduleSave: () => {}, scheduleProactive: () => {},
     recordStartupAsk: (d: unknown) => { got.push("counted"); return d; }, openPanel: (p: string) => got.push(`open ${p}`), setTimeout: () => got.push("later"),
   };
   const api = new Function("env", `with (env) { ${code}; return { fireProactive }; }`)(env);
@@ -347,6 +347,11 @@ test("Codex on #29: an invitation during the autostart read: the start-with-Wind
   answer(false);
   await run;
   assert.deepEqual(got, ["later"]);
+});
+
+test("the start-at-login question is asked only where the login item can be turned on (macOS: from an Applications folder)", () => {
+  assert.match(PAGE, /if \(startupPossible && shouldAskStartup\(data, t, mem\.days\)\) \{/);
+  assert.match(PAGE, /invoke<boolean>\("autostart_possible"\)\.then\(\(v\) => \(startupPossible = v\)\)/);
 });
 
 // ADR-0161 point 3: no bubble of Peak beside the box. Found live on 73aba14: the accept line's bubble stayed for its own time next to the box Paws entered.

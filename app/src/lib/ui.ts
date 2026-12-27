@@ -143,6 +143,7 @@ export interface UiStrings {
   tourReplay: string;
   autostart: string;
   autostartNote: string;
+  autostartMove: string; // macOS only: the app runs outside an Applications folder
   startupAsk: string;
   startupYes: string;
   startupLater: string;
@@ -435,6 +436,7 @@ export const UI: Record<Lang, UiStrings> = {
     tourReplay: "Show the tour again",
     autostart: "Start when I log in to Windows",
     autostartNote: "The pet appears by itself each time you turn on your computer. You can turn this off here any time.",
+    autostartMove: "Move Streakboom to the Applications folder and open it from there to turn this on.",
     startupAsk: "Want me to wake up with your computer? Then I'm already here when you sit down.",
     startupYes: "Yes, start with Windows",
     startupLater: "Not now",
@@ -713,6 +715,7 @@ export const UI: Record<Lang, UiStrings> = {
     tourReplay: "Xem lại hướng dẫn",
     autostart: "Tự chạy khi tôi đăng nhập Windows",
     autostartNote: "Pet tự xuất hiện mỗi lần bạn bật máy. Bạn tắt được ở đây bất cứ lúc nào.",
+    autostartMove: "Hãy chuyển Streakboom vào thư mục Applications rồi mở lại từ đó để bật mục này.",
     startupAsk: "Mình tự thức dậy cùng máy tính của bạn nhé? Bạn ngồi xuống là mình đã ở đây rồi.",
     startupYes: "Có, chạy cùng Windows",
     startupLater: "Để sau",
@@ -991,6 +994,7 @@ export const UI: Record<Lang, UiStrings> = {
     tourReplay: "ツアーをもう一度見る",
     autostart: "Windowsにログインしたら起動する",
     autostartNote: "パソコンをつけるたびに、ペットが自分で出てくるよ。いつでもここでオフにできるよ。",
+    autostartMove: "Streakboomを「アプリケーション」フォルダに移して、そこから開くとオンにできるよ。",
     startupAsk: "パソコンと一緒に起きてもいい？そうすれば、座ったときにもう待ってるよ。",
     startupYes: "うん、Windowsと一緒に起動",
     startupLater: "いまはいいや",

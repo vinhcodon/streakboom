@@ -213,9 +213,28 @@ fn autostart_get(app: AppHandle) -> bool {
 #[tauri::command]
 fn autostart_set(app: AppHandle, on: bool) -> Result<bool, String> {
     use tauri_plugin_autostart::ManagerExt;
+    if on && !autostart_possible() { return Err("the app is not in an Applications folder".into()); }
     let launch = app.autolaunch();
     if on { launch.enable() } else { launch.disable() }.map_err(|e| e.to_string())?;
     Ok(launch.is_enabled().unwrap_or(false))
+}
+
+/// macOS: the login item holds the program's full path. A `.app` opened from its disk image, from Downloads, or from the read-only place
+/// Gatekeeper may run it from would leave a login item whose path goes away, so it can be turned on only from an Applications folder.
+/// A program that is not in a bundle (a developer's build) and every other system: always.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn login_item_lasts(exe: &std::path::Path, home: Option<&std::path::Path>) -> bool {
+    let Some(bundle) = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")) else { return true };
+    bundle.starts_with("/Applications") || home.is_some_and(|h| bundle.starts_with(h.join("Applications")))
+}
+
+/// May the start at login be turned on from where this copy runs? Turning it off is always possible.
+#[tauri::command]
+fn autostart_possible() -> bool {
+    #[cfg(target_os = "macos")]
+    { std::env::current_exe().map_or(true, |e| login_item_lasts(&e, std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref())) }
+    #[cfg(not(target_os = "macos"))]
+    { true }
 }
 
 /// What the pet remembers about the user: its own file, also an opaque JSON string owned by the
@@ -2200,7 +2219,7 @@ fn second_start_show(app: &AppHandle) {
 fn duo_second_start_resume(app: AppHandle) { second_start_show(&app); }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         // ONE Peak per user (ADR-0067): a second start (a click on the program, the start with Windows after a manual start)
         // does not open a second pet. It must be the first plugin. The running Peak is only made visible if it was hidden:
         // whoever starts it again most likely cannot find it.
@@ -2273,11 +2292,6 @@ pub fn run() {
                 picture_retry_at: AtomicU64::new(0),
                 aside: AtomicBool::new(false),
             });
-
-            // macOS (M1 of docs/platform/macos.md): a companion in the menu bar, not an application in the Dock; Peak and its bubble are on
-            // every Space (`visibleOnAllWorkspaces` of the main window in tauri.conf.json, which does nothing on Windows).
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let win = app.get_webview_window("main").expect("main window");
             join_full_screen(&win);
@@ -2403,6 +2417,7 @@ pub fn run() {
             load_memory,
             autostart_get,
             autostart_set,
+            autostart_possible,
             save_memory,
             is_busy,
             brain_status,
@@ -2429,12 +2444,34 @@ pub fn run() {
             brain_forget,
             open_key_page
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running tauri application");
+    // macOS (M1 of docs/platform/macos.md): a companion in the menu bar, not an application in the Dock. Set before the run, because the main
+    // window is made before the setup: a window made while the program was still an ordinary application stayed out of full-screen Spaces
+    // (seen 2026-12-28), whatever its behaviour said. Peak and its bubble are on every Space (`visibleOnAllWorkspaces` in tauri.conf.json).
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        app
+    };
+    app.run(|_, _| {});
 }
 
 #[cfg(test)]
 mod away_tests {
+    #[test]
+    fn the_login_item_is_offered_only_from_an_applications_folder() {
+        let home = std::path::Path::new("/Users/a");
+        let ok = |p: &str| login_item_lasts(std::path::Path::new(p), Some(home));
+        assert!(ok("/Applications/Streakboom.app/Contents/MacOS/streakboom"));
+        assert!(ok("/Users/a/Applications/Streakboom.app/Contents/MacOS/streakboom"));
+        assert!(ok("/Users/a/code/target/debug/streakboom"), "a developer's build is in no bundle");
+        assert!(!ok("/Volumes/Streakboom/Streakboom.app/Contents/MacOS/streakboom"));
+        assert!(!ok("/Users/a/Downloads/Streakboom.app/Contents/MacOS/streakboom"));
+        assert!(!ok("/private/var/folders/x/AppTranslocation/1/d/Streakboom.app/Contents/MacOS/streakboom"));
+    }
+
     #[test]
     fn the_terrain_overlay_is_for_preview_builds_and_developer_builds_only() {
         let minor: u64 = env!("CARGO_PKG_VERSION").split('.').nth(1).and_then(|m| m.parse().ok()).unwrap();
