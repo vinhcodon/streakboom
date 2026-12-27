@@ -890,7 +890,8 @@ mod tests {
     fn print_the_ground_map() {
         let (wins, s) = super::cg::windows();
         let menu = wins.iter().filter(|w| w.layer == 24).map(|w| w.h).fold(0.0, f64::max);
-        let full = wins.iter().filter(|w| w.layer == 20).map(|w| (w.w, w.h)).fold((0.0, 0.0), |a, b| if b.0 > a.0 { b } else { a });
+        let (_, _, sw, sh) = super::cg::screen(); // not the Dock's window: it is not always in the list (2026-12-28, an empty map)
+        let full = (sw, sh);
         let (x, y, w, h) = (0i32, (menu * s) as i32, (full.0 * s) as i32, ((full.1 - menu) * s) as i32);
         let (cols, rows) = (16usize, 9usize);
         let (mut cells, mut ids) = (Vec::new(), Vec::new());
