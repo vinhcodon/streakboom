@@ -53,7 +53,7 @@ The files are grouped here, not in folders (decided at gate 2 of the foundation 
 | File | What | Status |
 |---|---|---|
 | [`vi-lines-0.4.0.md`](vi-lines-0.4.0.md) | The Vietnamese lines changed for 0.4.0, before and after, for the author to read (V-103, V-105) | written 2026-11-12; **read by the author, no change asked** (V-103, V-105) |
-| [`macos-release-proposal.md`](macos-release-proposal.md) | The first macOS release: Developer ID and notarization, the package, one version with two installers, what a signed update keeps, the checks before a public build, costs, seven decisions and a staged plan | proposed 2026-12-28; decides nothing, waits for the author |
+| [`macos-release-proposal.md`](macos-release-proposal.md) | The first macOS release: Developer ID and notarization, the package, one version with two installers, what a signed update keeps, the checks before a public build, costs, seven decisions and a staged plan | proposed 2026-12-28; the author has not joined the Apple Developer Program yet (D1), so signing waits; D2 to D7 open |
 | [`release-0.4.0.md`](release-0.4.0.md) | The alignment release: stories FA-1 to FA-11 from spec 12, their order, tests, risks, what waits for 0.4.1 | **published 2026-11-12**; carried out as planned (the first run of the release script failed on quotes in the notes, nothing was published) |
 | [`release-0.3.2.md`](release-0.3.2.md) | The draft of release 0.3.2: what is in it, the changelog entry, the README change, the version files, what the website is told, the checks | prepared 2026-11-11; the CHANGELOG, README and version files were filled the same day and the release waits for the author's order |
 

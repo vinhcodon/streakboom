@@ -173,6 +173,7 @@ If the membership lapses, installed copies keep running and can still be downloa
 
 **D1. The Apple Developer Program (99 USD a year)?**
 (a) **Join as an individual, after checking which name the certificate shows (recommended).** (b) Do not join: the Mac stays "build it from source". (c) Hand out ad-hoc builds with the Open Anyway steps: not advised, for section 2's reasons.
+**Answered 2026-12-28: "Chưa tham gia" (not joined yet).** Neither (b) nor (c) was chosen. Until the author joins, MR-1 and every stage that needs a signed build (MR-3 to MR-5) wait, and no Mac build is handed out. D2 to D7 are still open.
 
 **D2. Which build comes first?**
 (a) **A Preview for a few adults with a Mac, then a Stable (recommended).** (b) Straight into the next Stable. (c) A signed build for the author alone first, handed to nobody.
@@ -199,7 +200,7 @@ Each stage starts on the author's order. No stage depends on a later one.
 | Stage | Work | Done when |
 |---|---|---|
 | **MR-0** Decide | D1 to D7; ADRs with numbers from the coordinator; `macos-spike` reviewed and merged | the ADRs are accepted and `main` builds on both systems |
-| **MR-1** One signed app | the author joins and makes the certificate **personally; no session sees it**; bundle settings; the `scripts/macos/` script | the `dmg`, downloaded on another Mac, opens without Open Anyway, and Peak, the Keychain and the chat work under the hardened runtime |
+| **MR-1** One signed app (**waits for D1**) | the author joins and makes the certificate **personally; no session sees it**; bundle settings; the `scripts/macos/` script | the `dmg`, downloaded on another Mac, opens without Open Anyway, and Peak, the Keychain and the chat work under the hardened runtime |
 | **MR-2** CI build | `release-macos.yml` by hand, no secrets | the CI app, signed on the Mac, passes the checks of MR-1 |
 | **MR-3** Updates | updates on for macOS; the Mac manifests; `release-finish.ps1`, pruning and their tests; the notice for an app outside Applications | a rehearsal updates one signed build to the next with the key, the permission, the login item and `pet.json` intact, **and** a Windows rehearsal with no Mac files behaves as today |
 | **MR-4** First Preview | the "must" column of section 7; notes in `CHANGELOG-preview.md` | a few adults run it, and one real update has reached them |
