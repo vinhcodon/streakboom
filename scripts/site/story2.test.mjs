@@ -1,14 +1,13 @@
 // Chapter 2 of the story (English and Vietnamese): the pages, the links between the chapters, hreflang and the sitemap, and the words that make it a story.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { STRINGS } from "../../site/strings.mjs";
+import { tmpDir } from "./tmp.mjs";
 
-const b = build({ out: join(mkdtempSync(join(tmpdir(), "sb-s2-")), "_site") });
+const b = build({ out: join(tmpDir("sb-s2-"), "_site") });
 const page = (c, path) => c.pages.find((p) => p.path === path);
 const tryRun = (mutate) => { const c = { ctx: { ...b.ctx }, pages: b.pages.map((p) => ({ ...p })), files: { ...b.files }, out: b.out }; mutate(c); return () => check(c); };
 const text = (h) => h.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, "\n");

@@ -6,8 +6,6 @@ import { buildCatalog, catalogProblems, loadOverrides, loadRules, loadVocabulary
 import { loadStickers } from "./stickers.mjs";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const set = loadStickers();
@@ -146,7 +144,7 @@ test("what the build refuses about the tags", () => {
 });
 
 test("the build keeps the proposal page up to date, and refuses an untagged sticker", () => {
-  const b = build({ out: join(mkdtempSync(join(tmpdir(), "cat-")), "_site") });
+  const b = build({ out: join(tmpDir("cat-"), "_site") });
   const run = (mutate) => { const c = { ctx: { ...b.ctx, catalog: structuredClone(b.ctx.catalog) }, pages: b.pages, files: b.files, out: b.out }; mutate(c.ctx); return () => check(c); };
   assert.doesNotThrow(run(() => {}));
   assert.throws(run((ctx) => { ctx.catalog.stickers[0].edge = 2; }), /sticker-tags-proposed\.md is out of date/);
@@ -157,6 +155,7 @@ test("the build keeps the proposal page up to date, and refuses an untagged stic
 
 // plan v0.8: the editorial row "Peak's picks"
 import { loadPopular, popularProblems } from "./catalog.mjs";
+import { tmpDir } from "./tmp.mjs";
 test("the editorial row is Vinh's list, in its order, on the three sticker pages, and the build refuses a bad list", () => {
   const popular = loadPopular();
   assert.deepEqual(popular.slugs, ["thank-you", "ok", "good-morning", "sorry", "congrats", "haha", "friday", "deadline"]);
@@ -165,7 +164,7 @@ test("the editorial row is Vinh's list, in its order, on the three sticker pages
   assert.match(popularProblems({ slugs: ["thank-you", "ok", "good-morning"] }, cat).join("\n"), /4 to 12 stickers/);
   assert.match(popularProblems({ slugs: ["thank-you", "ok", "good-morning", "sorry", "no-such"] }, cat).join("\n"), /"no-such" is not the address/);
   assert.match(popularProblems({ slugs: ["thank-you", "ok", "good-morning", "sorry", "ok"] }, cat).join("\n"), /listed twice/);
-  const b = build({ out: join(mkdtempSync(join(tmpdir(), "pop-")), "_site") });
+  const b = build({ out: join(tmpDir("pop-"), "_site") });
   for (const [path, title] of [["/stickers/", "Peak's picks"], ["/vi/stickers/", "Peak gợi ý"], ["/ja/stickers/", "Peakのおすすめ"]]) {
     const html = b.pages.find((p) => p.path === path).html;
     const row = html.match(/<div id="sticker-popular"[\s\S]*?<\/ul>/)[0];

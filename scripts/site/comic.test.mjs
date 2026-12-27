@@ -1,15 +1,15 @@
 // The comic version of the story: a comic page per chapter in the languages whose pictures exist (Vietnamese so far), the text/comic switch on both pages, the links, hreflang and the sitemap.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { PATHS } from "./pages.mjs";
 import { COMIC, COMIC_KIND, comicImage } from "../../site/comic.mjs";
+import { tmpDir } from "./tmp.mjs";
 
-const b = build({ out: join(mkdtempSync(join(tmpdir(), "sb-cm-")), "_site") });
+const b = build({ out: join(tmpDir("sb-cm-"), "_site") });
 const page = (c, path) => c.pages.find((p) => p.path === path);
 const tryRun = (mutate) => { const c = { ctx: { ...b.ctx }, pages: b.pages.map((p) => ({ ...p })), files: { ...b.files }, out: b.out }; mutate(c); return () => check(c); };
 const KINDS = ["story", "story2", "story3"];
