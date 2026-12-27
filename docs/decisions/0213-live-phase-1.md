@@ -23,5 +23,10 @@ A consequence: with reduced motion the painting is the dry, clear one of the hou
 - The painter still needs every picture before its first frame. The artist (C5) can let it take some later (about half of the pictures are used only in late sun); that is built with Part 2.
 - The fade over the painting stays two seconds: the painting already shows the room, so a shorter fade would only make the change more visible.
 
-## Part 2: wind, clouds, sun, dust, stars
-Not built here. The amount of wind is his to choose on C5's test page.
+## Part 2: the wind
+The author chose the third of the artist's three test rooms on 2026-12-27 (hem 1.2 %, gusts in three shapes). The artist's (C5) `live-light.js` and `live-air.js` carry it: a puff is .27 to .36 of a gust by day and by night alike (night has half as many), the curtain no longer stops around a gust, and no gust has the shape of the one before. The painter's source in `docs/plans/assets/live` is brought in step with the next part; until then `make-live-art.mjs` must not be run for the painter.
+
+Clouds, light, dust and stars are not built here.
+
+## Known leftover
+Under a clear sky, from 5 to 3.3 minutes before sunset, the running room keeps a very faint patch of sun that the dusk painting does not have (mean difference 9.1 of 255). Accepted by the coordinator and the artist; listed with V-277.
