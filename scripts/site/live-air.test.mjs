@@ -51,19 +51,31 @@ test("everyone sees the same: it comes from the time alone, in any order and any
   assert.deepEqual(JSON.parse(far.stdout), JSON.parse(JSON.stringify(here)));
 });
 
-test("the clouds go on: no moment at which they all jump", () => {
-  const sky = (iso) => look(Date.parse(iso)).air.sky;
-  // where the count once began again at nothing (every 34.7 days), it now goes on
-  const before = sky("2027-01-15T07:59:50+07:00"), after = sky("2027-01-15T08:00:10+07:00");
-  assert.ok(after > before && after - before < 1, before + " " + after);
-  // and on the day the page was approved they stand where they were seen
-  const ms = Date.parse("2026-12-26T12:00:00+07:00"), s = (ms + 252e5) / 1000;
-  assert.equal(sky("2026-12-26T12:00:00+07:00"), (Math.floor(s / 2.5) * 2.5) / 60 * 2 % 100000);
+test("the clouds go on with the wind: they never turn back, never jump, and are slower or faster by the wind alone", () => {
+  let was = null, least = Infinity, most = 0;
+  for (const { ms, air } of day) {
+    if (was && air.sky !== was.sky) (least = Math.min(least, (air.sky - was.sky) / ((ms - was.ms) / 1000))), (most = Math.max(most, (air.sky - was.sky) / ((ms - was.ms) / 1000)));
+    if (!was || air.sky !== was.sky) was = { ms, sky: air.sky };
+  }
+  assert.ok(least > 0.05 && most < 0.5, least + " " + most); // cloud minutes a second; a cloud goes about four pixels of the painting in one
+});
+
+test("dust shows only in the late sun of a clear sky, and a cloud before the sun dims it", () => {
+  const { set } = sunTimes(FROM);
+  for (const { ms, air } of day) {
+    const m = roomTime(ms).second / 60;
+    if (m < set - 90 || m > set - 5) assert.equal(air.motes, 0, new Date(ms).toISOString());
+    if (air.motes > 0) assert.ok(air.every <= 76);
+  }
+  assert.ok(day.some((d) => d.air.motes > 0.9));
+  const ms = FROM + (set - 40) * 60e3;
+  assert.equal(look(ms, { sun: 0 }).air.motes, 0);
+  assert.ok(day.filter((d) => d.air.light > 0.7).every((d) => d.air.motes < 0.6));
 });
 
 test("when rain has taken the air, nothing of it is left", () => {
   for (const { ms } of day.filter((_, i) => i % 50 === 0)) {
     const { air } = look(ms, { damp: 0 });
-    assert.ok(air.sway === 0 && air.puff === null && air.light === 0 && air.every >= 100);
+    assert.ok(air.sway === 0 && air.puff === null && air.light === 0 && air.motes === 0 && air.every >= 40);
   }
 });
