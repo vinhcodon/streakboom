@@ -660,10 +660,12 @@ mod tests {
 
     #[test]
     fn the_box_goes_out_of_sight_with_peak_but_never_while_the_person_writes_in_it() {
-        assert!(super::box_unseen(true, false, false), "the reading log");
-        assert!(super::box_unseen(true, true, false), "open, but the person is elsewhere");
-        assert!(!super::box_unseen(true, true, true), "the keys would go to a box nobody sees");
-        for (e, k) in [(false, false), (true, false), (true, true)] { assert!(!super::box_unseen(false, e, k), "Peak is in sight"); }
+        assert!(super::box_unseen(true, false, false, false), "the reading log");
+        assert!(super::box_unseen(true, true, false, false), "open, but the person is elsewhere");
+        assert!(!super::box_unseen(true, true, true, false), "the keys would go to a box nobody sees");
+        assert!(!super::box_unseen(true, true, false, true), "just opened: the keyboard is still on its way");
+        assert!(super::box_unseen(true, false, false, true), "a line that comes by itself is not an opening");
+        for (e, k) in [(false, false), (true, false), (true, true)] { assert!(!super::box_unseen(false, e, k, false), "Peak is in sight"); }
     }
 
     #[test]
@@ -1120,6 +1122,7 @@ fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
     BOX_ENGAGED.store(false, Ordering::SeqCst);
     let _ = win.set_focusable(false);
     let _ = win.set_ignore_cursor_events(true);
+    box_starts_with_peak(app, win);
     crate::platform::show_without_activating(win);
     let _ = app.emit_to(BOX_LABEL, "chatbox-mode", false);
     peak_yield_to_box(app);
@@ -1425,32 +1428,52 @@ fn box_toggle(app: &AppHandle, tray: bool) {
     });
 }
 
-/// The box is out of sight with Peak (macOS, ADR-0214): never true on Windows, where nothing steps aside.
-static BOX_UNSEEN: AtomicBool = AtomicBool::new(false);
+/// The box is out of sight with Peak (macOS, ADR-0214): never true on Windows, where nothing steps aside. The lock is held while the window is
+/// told, so that this and what the window shows cannot part; nothing that waits for the main thread is called under it.
+static BOX_UNSEEN: Mutex<bool> = Mutex::new(false);
 
-/// Is the box out of sight now? With Peak, but never while the person writes in it: the keys would go to a box nobody sees.
-pub(crate) fn box_unseen(aside: bool, engaged: bool, keyboard: bool) -> bool { aside && !(engaged && keyboard) }
+fn box_is_unseen() -> bool { *BOX_UNSEEN.lock().unwrap() }
+
+/// Is the box out of sight now? With Peak, but never while the person writes in it (the keys would go to a box nobody sees), nor just after it was
+/// opened (`recent`: it does not have the keyboard yet).
+pub(crate) fn box_unseen(aside: bool, engaged: bool, keyboard: bool, recent: bool) -> bool { aside && !(engaged && (keyboard || recent)) }
 
 /// About once a second (the hit-test loop, with Peak's own stepping aside): the box follows. An unseen box lets the mouse through.
 pub(crate) fn box_follows_aside(app: &AppHandle, aside: bool) {
-    if !aside && !BOX_UNSEEN.load(Ordering::SeqCst) { return; }
+    if !aside && !box_is_unseen() { return; }
     let Some(win) = app.get_webview_window(BOX_LABEL) else { return };
+    let keyboard = has_keyboard(&win); // waits for the main thread: before the lock
+    let mut now = BOX_UNSEEN.lock().unwrap();
     let engaged = BOX_ENGAGED.load(Ordering::SeqCst);
-    let unseen = box_unseen(aside, engaged, has_keyboard(&win));
-    if BOX_UNSEEN.swap(unseen, Ordering::SeqCst) == unseen { return; }
+    let recent = now_ms().saturating_sub(BOX_SHOWN_AT.load(Ordering::SeqCst)) < BLUR_GRACE_MS;
+    let unseen = box_unseen(aside, engaged, keyboard, recent);
+    if *now == unseen { return; }
+    *now = unseen;
     crate::platform::set_seen(&win, !unseen);
     let _ = win.set_ignore_cursor_events(unseen || !engaged);
 }
 
-/// The person opens the box: it is seen, whatever Peak does.
+/// The person opens the box: it is seen and takes clicks, whatever Peak does. Told each time, so it also repairs itself.
 fn box_in_sight(win: &tauri::WebviewWindow) {
-    if BOX_UNSEEN.swap(false, Ordering::SeqCst) { crate::platform::set_seen(win, true); }
+    if !cfg!(target_os = "macos") { return; }
+    let mut now = BOX_UNSEEN.lock().unwrap();
+    *now = false;
+    crate::platform::set_seen(win, true);
+    let _ = win.set_ignore_cursor_events(false);
+}
+
+/// The reading log comes up by itself while Peak is out of sight: it starts unseen, not over the film until the next look.
+fn box_starts_with_peak(app: &AppHandle, win: &tauri::WebviewWindow) {
+    if !app.try_state::<crate::AppState>().is_some_and(|s| s.aside.load(Ordering::Relaxed)) { return; }
+    let mut now = BOX_UNSEEN.lock().unwrap();
+    *now = true;
+    crate::platform::set_seen(win, false);
 }
 
 /// The pointer rests on the reading log: the same window starts to take clicks and keys (the scroll, the field) without taking the keyboard from the program
 /// in front; a click in the field then gives it the focus. No move, no `set_focus`.
 fn hover_engage(app: &AppHandle, win: &tauri::WebviewWindow) {
-    if BOX_CLOSING.load(Ordering::SeqCst) || BOX_UNSEEN.load(Ordering::SeqCst) { return; }
+    if BOX_CLOSING.load(Ordering::SeqCst) || box_is_unseen() { return; }
     log(app, "hover_engage");
     BOX_ENGAGED.store(true, Ordering::SeqCst);
     let _ = win.set_focusable(true);
@@ -2441,6 +2464,7 @@ fn make_box(app: &AppHandle, engaged: bool) {
     BOX_SERIAL.store(serial, Ordering::SeqCst);
     forget_box_page(); // also when the old window's end has not arrived yet
     if chat_member() { drop_composition(app); } // a word the old window's page began composing, heard as it was ending, does not hold the new one
+    *BOX_UNSEEN.lock().unwrap() = false; // a new window is seen; before the build, as the next look may already find the window
     let app_load = app.clone();
     let loads = AtomicU64::new(0);
     let built = WebviewWindowBuilder::new(app, BOX_LABEL, WebviewUrl::App(format!("chatbox?w={serial}").into()))
@@ -2459,7 +2483,6 @@ fn make_box(app: &AppHandle, engaged: bool) {
         .build();
     let Ok(win) = built else { BOX_SERIAL.store(serial - 1, Ordering::SeqCst); return }; // no window carries that number; the figures stay at their start values
     log(app, &format!("box built (window {serial})"));
-    BOX_UNSEEN.store(false, Ordering::SeqCst); // a new window is seen; the next look hides it if Peak is out of sight
     crate::platform::join_full_screen(&win);
     static WATCHER: std::sync::Once = std::sync::Once::new();
     WATCHER.call_once(|| spawn_hover(app.clone()));

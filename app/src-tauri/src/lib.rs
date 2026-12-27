@@ -207,7 +207,23 @@ fn save_pet(state: State<AppState>, json: String) -> Result<(), String> {
 #[tauri::command]
 fn autostart_get(app: AppHandle) -> bool {
     use tauri_plugin_autostart::ManagerExt;
-    app.autolaunch().is_enabled().unwrap_or(false)
+    let on = app.autolaunch().is_enabled().unwrap_or(false);
+    // macOS: the library only looks whether the login item's file is there. One that starts another copy (moved since, a developer's build) is
+    // not this copy's; from where it cannot be turned on it is shown as it is, so that it can be turned off.
+    #[cfg(target_os = "macos")]
+    if on && autostart_possible() {
+        let file = std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join("Library/LaunchAgents").join(format!("{}.plist", app.package_info().name)));
+        if let (Some(Ok(plist)), Ok(exe)) = (file.map(fs::read_to_string), std::env::current_exe().and_then(|e| e.canonicalize())) { return login_item_starts(&plist, &exe); }
+    }
+    on
+}
+
+/// Does this login item (the text of its plist) start this program?
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn login_item_starts(plist: &str, exe: &std::path::Path) -> bool {
+    let path = exe.to_string_lossy();
+    let escaped = path.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    [path.as_ref(), escaped.as_str()].iter().any(|p| plist.contains(&format!("<string>{p}</string>")))
 }
 
 #[tauri::command]
@@ -2460,6 +2476,14 @@ pub fn run() {
 
 #[cfg(test)]
 mod away_tests {
+    #[test]
+    fn a_login_item_of_another_copy_is_not_this_ones() {
+        let plist = "<array><string>/Applications/Streakboom.app/Contents/MacOS/streakboom</string></array>";
+        assert!(login_item_starts(plist, std::path::Path::new("/Applications/Streakboom.app/Contents/MacOS/streakboom")));
+        assert!(!login_item_starts(plist, std::path::Path::new("/Users/a/Applications/Streakboom.app/Contents/MacOS/streakboom")));
+        assert!(!login_item_starts(plist, std::path::Path::new("/Applications/Streakboom.app")));
+    }
+
     #[test]
     fn the_login_item_is_offered_only_from_an_applications_folder() {
         let home = std::path::Path::new("/Users/a");
