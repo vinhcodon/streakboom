@@ -27,8 +27,8 @@ test("after a gust, at least 30 seconds with only the hem", () => {
   assert.ok(soonest >= 30, String(soonest));
 });
 
-test("a puff is at most a fifth of a gust, and half that at night", () => {
-  for (const { ms, air } of day) if (air.puff) assert.ok(air.puff.amp <= (roomTime(ms).second / 3600 < 5 ? 0.1 : 0.2), String(air.puff.amp));
+test("a puff is .27 to .36 of a gust, by day and by night alike (the amount the author chose, ADR-0213)", () => {
+  for (const { air } of day) if (air.puff) assert.ok(air.puff.amp >= 0.27 && air.puff.amp <= 0.36, String(air.puff.amp));
 });
 
 test("nothing blinks: the sway and the light move in small steps", () => {

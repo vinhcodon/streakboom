@@ -1,5 +1,6 @@
 // The pages of the website as functions of (language, release facts). Output is plain static HTML that GitHub Pages
 // serves as it is; nothing here runs in the visitor's browser. Text comes from site/strings.mjs, facts from facts.mjs.
+import { ROOM_DATA, ROOM_PICTURES } from "../../site/live-still.js";
 import { STORY_AI_NOTE, STRINGS, FEATURE_IDS, HTML_KEYS, STICKER_UI_KEYS, UI_KEYS, LANGS } from "../../site/strings.mjs";
 import { SCENES } from "../../site/scenes.js";
 import { COMIC, COMIC_KIND, comicImage, hasComic } from "../../site/comic.mjs";
@@ -53,7 +54,7 @@ const json = (o) => JSON.stringify(o).replace(/</g, "\\u003c");
 /** The picture that chat apps and social sites show for a link: the site's own, unless a page brings another (the sticker pages do). */
 const SHARE_IMAGE = { url: `${ORIGIN}/assets/og-image.jpg`, width: 1200, height: 630, alt: "Peak, a golden chibi cat, next to the text Streakboom", card: "summary_large_image" };
 
-function head({ lang, ctx, path, title, description, alternates, jsonld = [], noindex = false, feed = false, uiExtra = [], image = SHARE_IMAGE }) {
+function head({ lang, ctx, path, title, description, alternates, jsonld = [], noindex = false, feed = false, uiExtra = [], image = SHARE_IMAGE, early = "" }) {
   const url = ORIGIN + path;
   const locale = LANG_INFO[lang].locale;
   const alt = (alternates || []).map((a) => `  <link rel="alternate" hreflang="${a.hreflang}" href="${ORIGIN}${a.path}">`).join("\n");
@@ -84,7 +85,7 @@ ${ogAlt ? ogAlt + "\n" : ""}  <meta property="og:image" content="${image.url}">
   <meta name="twitter:title" content="${esc(title)}">
   <meta name="twitter:description" content="${esc(description)}">
   <meta name="twitter:image" content="${image.url}">
-  <link rel="stylesheet" href="${withVersion("/style.css", ctx)}">
+${early}  <link rel="stylesheet" href="${withVersion("/style.css", ctx)}">
   <script>document.documentElement.classList.toggle("not-windows", !(/windows/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.userAgent) && !/phone|mobile/i.test(navigator.userAgent)));</script>
 ${jsonld.map((o) => `  <script type="application/ld+json">${json(o)}</script>`).join("\n")}
   <script type="application/json" id="ui-strings">${json(ui)}</script>
@@ -741,7 +742,14 @@ export function notFoundPage(ctx) {
 /** Live (ADR-0209, proposed): Peak in a room, drawn in the browser. No badge, count, greeting, schedule or clock; the download is below. */
 export function livePage(lang, ctx) {
   const s = (k) => tx(lang, k, ctx);
-  const main = `
+  // What the running picture needs is asked for from the page's first moment, beside its script (ADR-0213): only for a visitor who will see it
+  // (the page seen, motion not reduced, WebGL there). live.js asks for the same addresses and is answered by the same requests.
+  const files = [...ROOM_PICTURES.map(([, f]) => f), ...ROOM_DATA];
+  const modules = ["/live-light.js", "/live-air.js", ...(ctx.weather?.on ? ["/live-weather.js"] : [])].map((f) => withVersion(f, ctx));
+  const ask = `(()=>{if(document.hidden||matchMedia("(prefers-reduced-motion: reduce)").matches||!document.createElement("canvas").getContext("webgl"))return;${ctx.weather?.on ? `fetch(${JSON.stringify(ctx.weather.address)},{mode:"same-origin",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer"}).catch(()=>{});` : ""}for(const m of ${JSON.stringify(modules)}){const l=document.createElement("link");l.rel="modulepreload";l.href=m;document.head.append(l)}for(const f of ${JSON.stringify(files)}){const u="/assets/live/"+f;if(f.endsWith(".json"))fetch(u,{priority:"low"}).catch(()=>{});else{const i=new Image();i.fetchPriority="low";i.src=u}}})()`;
+  // every visit needs these two, so they are asked for with the page's script rather than after it
+  const early = ["/live-day.js", "/live-still.js"].map((f) => `\n    <link rel="modulepreload" href="${withVersion(f, ctx)}">`).join("");
+  const main = `${early}
     <section class="live">
       <h1 class="visually-hidden">${s("nav_live")}</h1>
       <div id="live-canvas" class="live-scene jump"${ctx.weather?.on ? ` data-weather="${ctx.weather.address}"` : ""} role="img" aria-label="${s("live_alt")}">
@@ -754,7 +762,7 @@ export function livePage(lang, ctx) {
 `;
   return htmlDoc({
     lang, ctx, switchTo: Object.fromEntries(LANGS.map((l) => [l, PATHS[l].live])), script: "/live.js", clarity: false, // of the measuring, only the count of visits (Vinh, ADR-0209)
-    headArgs: { path: PATHS[lang].live, title: raw(lang, "live_title", ctx), description: raw(lang, "live_desc", ctx), alternates: alternatesFor("live") },
+    headArgs: { early: `  <script id="live-early">${ask}</script>\n`, path: PATHS[lang].live, title: raw(lang, "live_title", ctx), description: raw(lang, "live_desc", ctx), alternates: alternatesFor("live") },
     main,
   });
 }

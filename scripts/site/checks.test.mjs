@@ -556,8 +556,8 @@ test("the menu fades only under 320 px, and its focus ring stays inside the scro
   assert.match(css, /\.nav nav:has\(:focus-visible\) \{ flex-wrap: wrap;/);
 });
 
-test("Live's pictures have one short fade, none with reduced motion, and no rule keeps a painting hidden", () => {
+test("Live's pictures fade in (the painting quickly, the running picture slowly over it), none with reduced motion, and no rule keeps a painting hidden", () => {
   const css = readFileSync(new URL("../../site/style.css", import.meta.url), "utf8");
-  assert.match(css, /\.live-stage > canvas, \.live-stage > img \{ animation: live-up 1s; \}\r?\n@media \(prefers-reduced-motion: reduce\) \{ \.live-stage > canvas, \.live-stage > img \{ animation: none; \} \}/);
+  assert.match(css, /\.live-stage > \.live-run \{ animation: live-up 1s; \}\r?\n\.live-stage > \.live-run\.over \{ animation-duration: 2s; \}\r?\n\.live-stage > img \{ animation: live-up \.4s; \}\r?\n@media \(prefers-reduced-motion: reduce\) \{ \.live-stage > \.live-run, \.live-stage > img \{ animation: none; \} \}/);
   assert.doesNotMatch(css, /\.live-(scene|stage)[^{\n]*\{[^}]*opacity: *0/);
 });

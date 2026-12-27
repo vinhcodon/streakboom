@@ -464,7 +464,7 @@ export function check({ ctx, pages, files, out }) {
       if (credit !== Boolean(ctx.weather?.on)) bad(`${PATHS[lang].live}: the credit link does not follow the weather switch`);
       if (!ctx.weather?.on) continue;
       if (!privacy.includes('<section id="live">') || !privacy.includes(`<a href="${MET_URL}">MET Norway</a>`) || !privacy.includes(`<a href="${LICENCE_URL}">CC BY 4.0</a>`)) bad(`${PATHS[lang].privacy}: the Live part with the links to MET Norway and CC BY 4.0 is missing`);
-      const said = live.replace(/<script type="application\/json"[\s\S]*?<\/script>/g, "").replace(/ data-weather="[^"]*"/, "").match(/Hanoi|Hà Nội|ハノイ|MET Norway|\bweather\b|thời tiết|天気/i);
+      const said = live.replace(/<script (type="application\/json"|id="live-early")[\s\S]*?<\/script>/g, "").replace(/ data-weather="[^"]*"/, "").match(/Hanoi|Hà Nội|ハノイ|MET Norway|\bweather\b|thời tiết|天気/i);
       if (said) bad(`${PATHS[lang].live}: the Live page says "${said[0]}"`);
     }
     for (const p of pages) {
