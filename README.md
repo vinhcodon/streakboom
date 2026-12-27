@@ -87,7 +87,7 @@ Bug reports, ideas and pull requests are welcome: read [`CONTRIBUTING.md`](CONTR
 
 ## Art and credits
 
-Peak is an original character made for this project. The author chose the "mochi cat" direction from three concept sketches that Claude, an AI assistant made by Anthropic, proposed, and the animation rig was written with Claude's help. In the app, the cat is drawn entirely as vector shapes in code (`app/src/lib/rig/`); the app icon and the website's icons and share image are generated from that code, so they are covered by the same MIT license as the code. The story comics and the pictures of the Live page on the website were made with AI image tools from the author's ideas; they are not generated from the code. The style is inspired by mochi and kawaii illustration in general; Peak is not based on any existing character, brand or mascot and is not affiliated with any.
+Peak is an original character created by Vinh Codon with Claude (Anthropic) and Codex (OpenAI). In the app, the cat is drawn entirely as vector shapes in code (`app/src/lib/rig/`); the app icon and the website's icons and share image are generated from that code, so they are covered by the same MIT license as the code. The story comics and the pictures of the Live page on the website were made with AI image tools from the author's ideas; they are not generated from the code. The style is inspired by mochi and kawaii illustration in general; Peak is not based on any existing character, brand or mascot and is not affiliated with any.
 
 ## License
 
