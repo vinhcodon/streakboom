@@ -75,7 +75,7 @@ async function open(t, { at, webgl = false, broken = new Set(), held = new Set()
     after(next) { put(next, page.shown.indexOf(this) + 1); }
     remove() { take(this); }
   }
-  const stage = { ...element(), prepend: (im) => put(im, 0), querySelector: () => null, append: quiet };
+  const stage = { ...element(), prepend: (im) => put(im, 0), querySelector: () => null, append: (el) => (page.group = el) };
   const scene = { ...element(), dataset: weather ? { weather: "/weather.json" } : {}, clientWidth: 1200, clientHeight: 600, querySelector: () => stage };
   /** The painter: each one built is noted, with whether its canvas is still on the page. */
   globalThis.__still = {
@@ -186,7 +186,7 @@ test("with WebGL the painting of the hour is asked for before any picture of the
   assert.deepEqual(page.files(), ["still.webp"], "the room is there while its pictures are on their way");
   assert.equal(page.rooms.length, 0);
   await page.release("day/sun-room.webp");
-  assert.deepEqual(page.rooms[0].canvas.classes, ["over"]);
+  assert.equal(page.group.className, "live-run over"); // the two canvases, faded as one over the painting
   assert.equal(page.intervals.size, 0, "the painting is left as it is under the picture");
   assert.deepEqual(page.stills(), ["still.webp"]);
 });

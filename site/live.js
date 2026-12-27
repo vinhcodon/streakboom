@@ -351,7 +351,11 @@ async function start(a) {
     wake = () => {};
     room.unwatch?.(); // the picture may stay a while, still; nothing fits or paints it again
   });
+  // The painter's two canvases fade in as one: faded each by itself, their overlap is covered twice and shows as a box round the curtain (C2)
+  const layers = document.createElement("div");
+  layers.className = shown ? "live-run over" : "live-run"; // over the painting: slowly, so that nothing leaps
   a.free = () => {
+    layers.remove();
     for (const el of room.els) el.remove();
     try {
       room.dispose?.();
@@ -437,8 +441,8 @@ async function start(a) {
     repose();
     atRest();
     for (const el of room.els) el.setAttribute("aria-hidden", "true");
-    if (shown) for (const el of room.els) el.classList.add("over"); // over the painting: slowly, so that nothing leaps
-    stage.append(...room.els);
+    layers.append(...room.els);
+    stage.append(layers);
     a.run = { resume, pause };
     clearAway();
     unfollow();

@@ -435,10 +435,11 @@ body:has(.live-scene) { overflow-x: clip; }
 @media (scripting: enabled) { .live-scene:not(.run) .live-stage::before { content: ""; position: absolute; inset: 0; background-size: 100% 100%; animation: live-net 1s 10s forwards; } }
 @keyframes live-net { from { opacity: 0; background-image: url(/assets/live/still-day.webp); } to { opacity: 1; background-image: url(/assets/live/still-day.webp); } }
 @media (prefers-reduced-motion: reduce) { .live-scene:not(.run) .live-stage::before { animation-duration: 0s; } }
-.live-stage > canvas { animation: live-up 1s; }
-.live-stage > canvas.over { animation-duration: 2s; }
+.live-run > * { display: block; max-width: none; }
+.live-stage > .live-run { animation: live-up 1s; }
+.live-stage > .live-run.over { animation-duration: 2s; }
 .live-stage > img { animation: live-up .4s; }
-@media (prefers-reduced-motion: reduce) { .live-stage > canvas, .live-stage > img { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .live-stage > .live-run, .live-stage > img { animation: none; } }
 .live-foot { margin: 10px auto 18px; padding: 0 16px; max-width: 960px; text-align: center; font-size: 13px; color: var(--muted); }
 @media (max-width: 600px) { .live-scene { height: min(125vw, calc(100vh - 190px)); height: min(125vw, calc(100svh - 190px)); } }
 @media (min-width: 640px) { .grid.trio { grid-template-columns: repeat(3, 1fr); } }

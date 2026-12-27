@@ -14,7 +14,8 @@ The page showed an empty field of the wall's blue until every picture of the roo
 4. A small script in the page's head asks for the weather, the painter and its pictures from the first moment. It does nothing when the page is hidden, when motion is reduced, or without WebGL. The painting is asked at high priority and the room's pictures at low.
 5. A picture of the room that does not arrive is asked once more, unless the page is hidden.
 6. The running picture is built only after the painting has reached the screen (waited for at most 2 s), because building it holds the page for a moment.
-7. Unchanged: nothing is fetched or painted while the page is hidden; reduced motion and no WebGL get the one painting and no weather is asked; a script that never loads gets the day painting after ten seconds by style alone.
+7. The painter's two canvases fade in as one group: faded separately, a box showed round the curtain for a second (seen by C2; the published page has it too).
+8. Unchanged: nothing is fetched or painted while the page is hidden; reduced motion and no WebGL get the one painting and no weather is asked; a script that never loads gets the day painting after ten seconds by style alone.
 
 A consequence: with reduced motion the painting is the dry, clear one of the hour, as before (ADR-0209 point 30).
 
