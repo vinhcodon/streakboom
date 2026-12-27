@@ -53,7 +53,7 @@ More in [`docs/development.md`](docs/development.md). A debug build of the Rust 
 6. **Run the audit:** `node scripts/audit-docs.mjs` must report no problems. The CI runs the tests and the audit on every pull request.
 7. **Motion and art** (anything the cat does or looks like): include a short screen recording or a screenshot. The author looks at a test build before it is merged.
 
-AI-assisted contributions are fine (this project is built with Claude); you are responsible for what you submit. The code and art are under the [MIT license](LICENSE), and so are your contributions.
+AI-assisted contributions are fine (this project is built with Claude and Codex); you are responsible for what you submit. The code and art are under the [MIT license](LICENSE), and so are your contributions.
 
 ## Conduct and security
 
