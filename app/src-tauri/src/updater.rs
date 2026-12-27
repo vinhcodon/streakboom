@@ -23,6 +23,30 @@ pub const FALLBACK_URL: &str = "https://raw.githubusercontent.com/vinhcodon/stre
 /// no release-asset address of its own, so the Stable address is its second one: it can only offer a Stable that is newer.
 pub const PREVIEW_URL: &str = "https://raw.githubusercontent.com/vinhcodon/streakboom/main/updates/preview.json";
 
+/// macOS has manifests of its own (ADR-0217), so a missing or wrong Mac entry can never reach a Windows copy, and a Mac copy sees the last Mac
+/// version when a release has none. The same order and the same rules as above.
+const MAC_FALLBACK_URL: &str = "https://raw.githubusercontent.com/vinhcodon/streakboom/main/updates/latest-macos.json";
+const MAC_UPDATE_URL: &str = "https://github.com/vinhcodon/streakboom/releases/latest/download/latest-macos.json";
+const MAC_PREVIEW_URL: &str = "https://raw.githubusercontent.com/vinhcodon/streakboom/main/updates/preview-macos.json";
+/// Is there a Mac release to update to? Turned on with the first one; until then a Mac copy asks nobody (STREAKBOOM_UPDATE_URL, the test
+/// aid, works before that, for the rehearsal of an update).
+const MAC_RELEASED: bool = false;
+
+/// The addresses of the Stable manifest and of the Preview one, on each system.
+const fn manifests(mac: bool) -> ([&'static str; 2], &'static str) {
+    if mac { ([MAC_FALLBACK_URL, MAC_UPDATE_URL], MAC_PREVIEW_URL) } else { ([FALLBACK_URL, UPDATE_URL], PREVIEW_URL) }
+}
+
+/// May this copy look for updates? On Windows always. On a Mac when there are releases (or a test address), and only from an Applications
+/// folder: the updater swaps the app where it stands, and a disk image or Gatekeeper's read-only place cannot be written.
+fn updates_possible(mac: bool, released: bool, overridden: bool, in_applications: bool) -> bool {
+    !mac || ((released || overridden) && in_applications)
+}
+
+fn updates_possible_here() -> bool {
+    updates_possible(cfg!(target_os = "macos"), MAC_RELEASED, override_list().is_some(), crate::autostart_possible())
+}
+
 /// The two release channels (ADR-0090). An even middle number in the version is Stable (0.4.x, 0.6.x), an odd one is Preview
 /// (0.5.x, 0.7.x). `src/lib/channel.ts` has the same rule for the pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,7 +149,7 @@ fn stable_endpoints(over: Option<&str>) -> Vec<Url> {
     match over.map(str::trim).filter(|s| !s.is_empty()) {
         Some(list) => from_list(list),
         None if UPDATE_URL.is_empty() => Vec::new(),
-        None => [FALLBACK_URL, UPDATE_URL].iter().filter_map(|u| Url::parse(u).ok()).collect(),
+        None => manifests(cfg!(target_os = "macos")).0.iter().filter_map(|u| Url::parse(u).ok()).collect(),
     }
 }
 
@@ -134,15 +158,14 @@ fn preview_endpoints(over: Option<&str>) -> Vec<Url> {
     match over.map(str::trim).filter(|s| !s.is_empty()) {
         Some(list) => from_list(list),
         None if UPDATE_URL.is_empty() => Vec::new(),
-        None => Url::parse(PREVIEW_URL).into_iter().collect(),
+        None => Url::parse(manifests(cfg!(target_os = "macos")).1).into_iter().collect(),
     }
 }
 
 /// True when updates are configured.
 #[tauri::command]
 pub fn update_enabled() -> bool {
-    // the macOS spike has no release to update to (docs/platform/macos.md: no auto-update before the first distribution)
-    !cfg!(target_os = "macos") && !stable_endpoints(override_list().as_deref()).is_empty()
+    updates_possible_here() && !stable_endpoints(override_list().as_deref()).is_empty()
 }
 
 /// One manifest, asked once (with one more round after a short pause if every address failed). The updater offers a release
@@ -237,8 +260,8 @@ fn rate_limit_now() -> Option<RateLimit> {
 /// that one list is asked and whatever it offers is taken (a test aid).
 #[tauri::command]
 pub async fn update_check(app: AppHandle, pending: State<'_, PendingUpdate>, scope: Option<String>) -> Result<Option<UpdateInfo>, String> {
-    if cfg!(target_os = "macos") {
-        return Ok(None); // no macOS release yet (the spike)
+    if !updates_possible_here() {
+        return Ok(None);
     }
     let scope = scope_of(scope.as_deref());
     let own = channel_of(env!("CARGO_PKG_VERSION"));
@@ -343,11 +366,29 @@ mod tests {
     }
 
     #[test]
+    fn windows_never_reads_a_mac_manifest_and_a_mac_never_the_windows_one() {
+        let (stable, preview) = manifests(false);
+        assert_eq!((stable, preview), ([FALLBACK_URL, UPDATE_URL], PREVIEW_URL));
+        assert!(stable.iter().chain([&preview]).all(|u| !u.contains("macos")));
+        let (stable, preview) = manifests(true);
+        assert!(stable.iter().chain([&preview]).all(|u| u.ends_with("-macos.json")));
+    }
+
+    #[test]
+    fn a_mac_copy_asks_only_with_a_release_or_a_test_address_and_from_an_applications_folder() {
+        assert!(updates_possible(false, false, false, false), "Windows is untouched");
+        assert!(!updates_possible(true, false, false, true), "no Mac release yet");
+        assert!(updates_possible(true, true, false, true));
+        assert!(updates_possible(true, false, true, true), "the rehearsal of an update");
+        assert!(!updates_possible(true, true, true, false), "opened from the disk image");
+    }
+
+    #[test]
     fn the_built_in_addresses_are_the_repository_copy_first_then_the_release_asset() {
         let v = stable_endpoints(None);
         assert_eq!(v.len(), 2);
         assert_eq!(v[0].host_str(), Some("raw.githubusercontent.com"));
-        assert!(v[0].path().ends_with("/updates/latest.json"));
+        assert!(v[0].path().ends_with(if cfg!(target_os = "macos") { "/updates/latest-macos.json" } else { "/updates/latest.json" }));
         assert_eq!(v[1].host_str(), Some("github.com"));
         assert_eq!(stable_endpoints(Some("   ")).len(), 2); // blank means "not set"
     }
@@ -395,9 +436,9 @@ mod tests {
         let v = preview_endpoints(None);
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].host_str(), Some("raw.githubusercontent.com"));
-        assert!(v[0].path().ends_with("/updates/preview.json"));
+        assert!(v[0].path().ends_with(if cfg!(target_os = "macos") { "/updates/preview-macos.json" } else { "/updates/preview.json" }));
         // the Stable manifest is never the Preview one
-        assert!(!stable_endpoints(None).iter().any(|u| u.path().ends_with("preview.json")));
+        assert!(!stable_endpoints(None).iter().any(|u| u.path().contains("/preview")));
         let o = preview_endpoints(Some("https://example.com/x.json"));
         assert_eq!(o.len(), 1);
         assert_eq!(stable_endpoints(Some("https://example.com/x.json")).len(), 1);

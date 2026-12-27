@@ -173,19 +173,22 @@ If the membership lapses, installed copies keep running and can still be downloa
 
 **D1. The Apple Developer Program (99 USD a year)?**
 (a) **Join as an individual, after checking which name the certificate shows (recommended).** (b) Do not join: the Mac stays "build it from source". (c) Hand out ad-hoc builds with the Open Anyway steps: not advised, for section 2's reasons.
-**Answered 2026-12-28: "Chưa tham gia" (not joined yet).** Neither (b) nor (c) was chosen. Until the author joins, MR-1 and every stage that needs a signed build (MR-3 to MR-5) wait, and no Mac build is handed out. D2 to D7 are still open.
+**Answered 2026-12-28: "Chưa tham gia" (not joined yet).** Neither (b) nor (c) was chosen. Until the author joins, MR-1 and every stage that needs a signed build (MR-3 to MR-5) wait, and no Mac build is handed out. D2, D6 and D7 are still open.
 
 **D2. Which build comes first?**
 (a) **A Preview for a few adults with a Mac, then a Stable (recommended).** (b) Straight into the next Stable. (c) A signed build for the author alone first, handed to nobody.
 
 **D3. The package?**
 (a) **`dmg`, Apple Silicon (recommended; ADR-0197 stays).** (b) `zip`, Apple Silicon. (c) `dmg`, universal.
+**Answered 2026-12-28:** `dmg`, Apple Silicon (a), ADR-0217.
 
 **D4. Where is it signed?**
 (a) **On the author's Mac, from the app CI built (recommended until a few releases have gone well).** (b) In CI, with secrets in an environment the author approves each time. (c) Built and signed on the Mac: simplest, but it breaks the rule at `CODE_SIGNING.md:19`.
+**Answered 2026-12-28:** on the author's Mac (a), ADR-0217.
 
 **D5. The update manifest?**
 (a) **Separate files for the Mac (recommended; amends ADR-0132 point 2).** (b) One file with both entries, plus a strict check of the file before publishing and an app that reads "no entry" as "no update".
+**Answered 2026-12-28:** separate files for the Mac (a), ADR-0217.
 
 **D6. When the Mac build fails on release day?**
 (a) **Windows is published on time, the notes say "Windows only", and the Mac joins the same version later or waits for the next (recommended; ADR-0132 already leans this way).** (b) Both wait.

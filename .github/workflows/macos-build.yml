@@ -6,6 +6,11 @@ name: macOS app (unsigned)
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "The version of a Preview, e.g. 0.13.0 (empty: the version in tauri.conf.json)"
+        required: false
+        default: ""
   pull_request:
     branches: [main]
     paths:
@@ -47,12 +52,24 @@ jobs:
         with:
           workspaces: app/src-tauri
 
+      - name: Script tests
+        run: node --test "scripts/macos/*.test.mjs"
+
+      - name: Write the version of a Preview (in this build folder only)
+        if: github.event_name == 'workflow_dispatch' && inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node scripts/macos/set-version.mjs "$VERSION"
+
       - name: Build the app
         working-directory: app
         run: npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
       - name: Check the bundle
         run: bash scripts/macos/check-app.sh app/src-tauri/target/release/bundle/macos/Streakboom.app
+
+      - name: Rehearse the signing script (ad hoc, nothing is sent to Apple)
+        run: bash scripts/macos/sign-app.sh app/src-tauri/target/release/bundle/macos/Streakboom.app --version "$(node -p 'require("./app/src-tauri/tauri.conf.json").version')" --rehearse
 
       # a tar, because an artifact does not keep the permission to run a file
       - name: Pack
