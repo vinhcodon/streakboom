@@ -19,3 +19,7 @@ ADR-0129 puts four stickers of a new character, Paws (a black-and-white dog), wi
 - The English and Japanese lines of the four are AI-written and unread (`reviewed` false), as set-v2 (V-99, V-122): the pages keep their note.
 - The page lists 38 stickers; `docs/plans/sticker-tags-proposed.md` is regenerated.
 - **Not verified:** the pages in a real browser and on a phone (only the built-in browser was used); the legibility of D1's chestnuts and D2's stamp at 32 px; the counter Worker with the four new slugs (V-159); that the tags suit the pictures (the author can change them in `overrides.json`).
+
+## Addendum (2026-12-26): Paws is "a dog who visits Peak"
+
+Vinh decided (relayed by the coordinator, C1, in c1-c4-text-4) that Paws is named "Paws, a dog who visits Peak" / "Paws, chú chó ghé chơi với Peak" / 「Peakのところに遊びに来る犬のPaws」 everywhere the project describes it, replacing point 4's "Paws, Peak's dog" on the sticker pages and in llms.txt. Why: in the app Paws is a guest who comes only when invited (`app/src-tauri/persona/paws-voice.md`: "a small, eager dog who drops by the user's screen when invited, to visit a cat named Peak"); "Peak's dog" reads as if Paws belonged to Peak. Peak's own introduction in the app ("I have a dog") stays: it is the character's joke, not the narrator's description. The rest of this record stands. Released notes (CHANGELOG, earlier ADRs, handoffs) are history and are not rewritten.

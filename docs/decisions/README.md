@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0212](0212-geminis-terms-said-plainly-not-advertised-as-free.md) | Gemini's terms are said plainly (professional or business use, 18+, paid services for apps offered in the EEA, Switzerland and the UK; how this applies to a person's own key is not said), and Gemini is not advertised as free | accepted | 2026-12-27 |
 | [0209](0209-the-live-page-the-menu-and-a-script-budget-of-its-own.md) | A page called Live (Peak in a painted room, in Hanoi’s light and weather), first in the menu; How it works leaves the header; a 30 KB script budget for that page alone | accepted | 2026-12-26 |
 | [0207](0207-what-stable-0-12-0-carries-from-the-previews-no-screen-picture-the-right-click-steps-aside-groq-in-the-notes.md) | What Stable 0.12.0 carries from the Previews: no screen picture (amends ADR-0128), the right click steps aside and there is no push, Groq's end is told in the release notes | accepted, released in 0.12.0 | 2026-12-25, for 0.12.0 |
 | [0206](0206-a-failed-request-while-paws-is-in-the-chat-says-so-in-words.md) | A failed request while Paws is in the chat says so in one line (amends ADR-0167 row 14d) | accepted, released in 0.12.0 | 2026-12-25, for 0.12.0 |
