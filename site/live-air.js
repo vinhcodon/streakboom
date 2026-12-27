@@ -5,7 +5,10 @@ import { GUST, gustOf, nightAt } from "./live-day.js";
 const clamp = (v) => Math.min(1, Math.max(0, v)), ease = (a, b, v) => (1 - Math.cos(Math.PI * clamp((v - a) / (b - a)))) / 2;
 const dice = (n, salt) => { let r = Math.imul(n ^ salt, 0x9e3779b1); r ^= r >>> 15; r = Math.imul(r, 0x85ebca6b); r ^= r >>> 13; let t = r >>> 0; return () => { t = (t + 0x6d2b79f5) >>> 0; let q = Math.imul(t ^ (t >>> 15), 1 | t); q ^= q + Math.imul(q ^ (q >>> 7), 61 | q); return ((q ^ (q >>> 14)) >>> 0) / 4294967296; }; };
 // The clouds go on for ever, each round its own road in the painter; counting from here keeps them where they were when the page was approved
-const SKY_FROM = 59_900_000;
+const SKY_FROM = 1_964_999_300; // seconds of cloud time, taken off so that the numbers stay small
+/** One wind for the room and the sky: its strength now, about 1, and how far it has blown (its integral, so that clouds neither jump nor turn back). A gust carries them on. */
+export const windAt = (s) => 1 + .3 * Math.sin(.071 * s + 1) + .14 * Math.sin(.173 * s);
+const blown = (s) => { const n = Math.floor(s / GUST.every), g = gustOf(n); return s - .3 / .071 * Math.cos(.071 * s + 1) - .14 / .173 * Math.cos(.173 * s) + 14 * (n + ease(g + 1, g + GUST.length, s)); };
 /** swing: the hem's sway in pixels of the painting to each side; puff: how much of a gust a puff is, from and to; gust: the size of a gust, from and to. */
 export const AMOUNT = { swing: 5, puff: [.27, .36], gust: [.7, 1] };
 /** The gust of a slot: its size and its kind, never the kind of the one before. */
@@ -18,7 +21,7 @@ export function planOf(slot) {
   if (kept[slot]) return kept[slot];
   const d = dice(slot, 0x51ed27), here = gustOf(slot), next = gustOf(slot + 1), night = nightAt(slot * GUST.every);
   const from = here + GUST.length + 32, to = next - 6;
-  const puff = { len: 7 + 3 * d(), amp: AMOUNT.puff[0] + (AMOUNT.puff[1] - AMOUNT.puff[0]) * d() }, light = { len: 30 + 14 * d(), amp: .6 + .4 * d() }, still = { len: 10 + 10 * d() };
+  const puff = { len: 7 + 3 * d(), amp: AMOUNT.puff[0] + (AMOUNT.puff[1] - AMOUNT.puff[0]) * d() }, light = { len: 30 + 14 * d(), amp: .75 + .25 * d() }, still = { len: 10 + 10 * d() };
   const cloud = d() < .6 && !night, second = cloud ? light : still, list = d() < .5 ? [puff, second] : [second, puff];
   if (night && slot % 2 === 0) list.splice(list.indexOf(puff), 1); // at night half as many puffs
   const long = (e) => e.len + (e === puff ? TAIL : e === still ? 10 : 0); let spare = to - from - list.reduce((n, e) => n + long(e) + 3, 0), at = from;
@@ -37,7 +40,9 @@ export function airAt(ms, { minute, rise, set, gust = false, damp = 1, sun = 1 }
   const q = p.still, still = q ? ease(q.start, q.start + 5, s) * (1 - ease(q.start + 5 + q.len, q.start + 10 + q.len, s)) : 0;
   let sway = (1 - still) * damp; if (sway < .004) sway = 0;
   let puff = null; if (p.puff && !gust && damp > 0) { const age = s - p.puff.start; if (age > 0 && age < p.puff.len + TAIL) puff = { age, len: p.puff.len, amp: p.puff.amp * damp }; }
-  let light = 0; if (p.light && sun === 1) { const sec = Math.floor(s * 2) / 2, a = (sec - p.light.start) / p.light.len; if (a > 0 && a < 1) light = p.light.amp * ease(0, .45, a) * (1 - ease(.55, 1, a)) * ease(rise + 40, rise + 50, minute) * (1 - ease(set - 14, set - 4, minute)) * damp; }
-  const TICK = damp ? 2.5 : 5; // the clouds move on, twice as fast as they did
-  return { s, sway, swing: AMOUNT.swing, blow: blowOf(slot), puff, light, sky: Math.floor(s / TICK) * TICK / 60 * 2 - SKY_FROM, every: puff ? 32 : sway ? 76 : light ? 500 - (s * 1000) % 500 : Math.min(TICK - s % TICK, 1) * 1000 };
+  let light = 0; if (p.light && sun === 1) { const a = (s - p.light.start) / p.light.len; if (a > 0 && a < 1) light = p.light.amp * ease(0, .45, a) * (1 - ease(.55, 1, a)) * ease(rise + 40, rise + 50, minute) * (1 - ease(set - 14, set - 4, minute)) * damp; }
+  // dust shows only while the late sun shines in; a gust stirs it, and it settles again over half a minute
+  const beam = sun * damp * ease(set - 90, set - 60, minute) * (1 - ease(set - 16, set - 5, minute)), G = s >= here ? here : last, stir = ease(2, 7, s - G) * (1 - ease(9, 42, s - G));
+  const TICK = 1; // the clouds move on once a second, by half a pixel
+  return { s, sway, swing: AMOUNT.swing, blow: blowOf(slot), wind: windAt(s), puff, light, motes: beam * (1 - .7 * light), stir, since: s - G, sky: (blown(Math.floor(s / TICK) * TICK) - SKY_FROM) / 60 * 8, every: puff ? 32 : sway || light || beam ? 76 : Math.max(40, (TICK - s % TICK) * 1000) };
 }

@@ -36,9 +36,11 @@ scene?.addEventListener("live:control", ({ detail }) => {
 /* Where nothing can move, the painting of the hour in Hanoi stands in, and changes with the hour while the page stays open. */
 // the wall as each painting of live-still.js has it (measured on the paintings, ADR-0209)
 const WALLS = { "still-cloudy-day.webp": "#2c4a5f", "still-cloudy-late.webp": "#274156", "still-late-early.webp": "#284051", "still-late-end.webp": "#233a4d", "still-cloudy-nap.webp": "#2e4d61", "still-cloudy-dawn.webp": "#233c53", "still-cloudy-dusk.webp": "#1a2e46", "still-dusk.webp": "#1d314a", "still-night.webp": "#0e233e", "still-dark.webp": "#0e233e", "still-twilight.webp": "#253c54", "still.webp": "#243a4c", "still-day.webp": "#324f60", "still-nap.webp": "#385363" };
-const FOLLOW_MS = 60_000, SLOW_MS = 10_000, FADE_MS = 1100; // how often the hour is looked at; how long the style's net waits for this script; a painting's fade is done
+const FOLLOW_MS = 60_000, FADE_MS = 1100; // how often the hour is looked at; a painting's fade is done
 const WEATHER_WAIT_MS = 1000; // how long the first painting and the running picture wait to hear of the weather
-const STAND_WAIT_MS = 2000, SEEN_MS = 60; // how long the running picture waits for the painting to be on the page; long enough to reach the screen
+const STAND_WAIT_MS = 2000, SEEN_MS = 60; // how long the running picture waits for the painting to stand on the page; long enough to reach the screen
+const PAINTING_FADE_MS = 450, PICTURE_FADE_MS = 2100; // as the style fades them: a painting, the running picture over it
+const PICTURE_MS = 20_000; // a picture of the room that has not answered by then is given up
 let dull = false; // the sky is known to be cloudy or wet
 const RETRY_MS = 45_000; // a painting asked for longer ago than this is asked for again
 let shown = null, coming = null, askedAt = 0; // the painting on the page; the one on its way, and since when
@@ -75,7 +77,8 @@ function still() {
       setTimeout(() => before.remove(), FADE_MS);
     } else stage.prepend(next); // under the running picture, if one is still there
     arrived();
-    attempt?.stood?.();
+    // on the page is not yet seen: it stands once it has faded in
+    setTimeout(() => ((next.dataset.faded = "1"), attempt?.stood?.()), PAINTING_FADE_MS);
   };
   next.onerror = () => coming === next && ((coming = null), attempt?.stood?.());
   coming = next;
@@ -150,6 +153,7 @@ function fail() {
   failed = true;
   end(false);
   clearAway();
+  if (!shown) scene.classList.remove("run"); // the picture that covered is gone and no painting has landed: the style's net again
   plain();
 }
 function choose() {
@@ -178,7 +182,7 @@ function run() {
   const stand = () => {
     if (attempt !== a || a.run) return;
     plain();
-    if (shown && !coming) a.stood(); // it is on the page already
+    if (shown?.dataset.faded && !coming) a.stood(); // it stands there already
   };
   if (!a.soon || following) stand();
   else a.soon.then(stand, stand);
@@ -209,9 +213,8 @@ function visit() {
   size(stage);
   addEventListener("resize", () => size(stage));
   motion = matchMedia("(prefers-reduced-motion: reduce)");
-  // the style's net is for a script that never comes. One that comes in time takes it over; one that comes after it has shown the day painting
-  // leaves it there until its own picture is up
-  if (performance.now() < SLOW_MS) scene.classList.add("run");
+  // the style's net (the day painting, after ten seconds) lies under whatever this script puts up, and is let go (`run`) only once a painting or
+  // the running picture covers it
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) return choose();
     attempt?.run?.pause();
@@ -246,11 +249,25 @@ const pictures = () => (gathered ||= gather().catch((error) => {
 }));
 function gather() {
   const DIR = "/assets/live/";
-  const load = (path) => picture(path).catch((e) => (document.hidden ? Promise.reject(e) : picture(path))); // once more: one lost picture would otherwise cost the whole visit
-  const picture = (path) => new Promise((ok, no) => { const i = new Image(); i.fetchPriority = "low"; i.onload = () => ok(i); i.onerror = no; i.src = DIR + path; });
+  // once more, while somebody can see a picture that is still wanted: one lost picture would otherwise cost the whole visit. One that never
+  // answered is asked for at another address, or the browser would only go on waiting for the first
+  const load = (path) => picture(path).catch((e) => (document.hidden || !attempt ? Promise.reject(e) : picture(e.silent ? path + "?again=1" : path)));
+  const picture = (path) => new Promise((ok, no) => {
+    const i = new Image();
+    const patience = setTimeout(() => ((i.onload = i.onerror = null), (i.src = ""), no(Object.assign(new Error("no answer"), { silent: true }))), PICTURE_MS);
+    i.fetchPriority = "low";
+    i.onload = () => (clearTimeout(patience), ok(i));
+    i.onerror = () => (clearTimeout(patience), no(new Error("lost: " + path)));
+    i.src = DIR + path;
+  });
+  // a limit of its own: AbortSignal.timeout is not everywhere
+  const data = (address) => {
+    const limit = new AbortController(), patience = setTimeout(() => limit.abort(), PICTURE_MS);
+    return fetch(address, { signal: limit.signal }).then((r) => r.json()).finally(() => clearTimeout(patience));
+  };
   return Promise.all([
     Promise.all(ROOM_PICTURES.map(async ([n, path]) => [n, await load(path)])).then(Object.fromEntries),
-    ...ROOM_DATA.map((path) => fetch(DIR + path).then((r) => r.json())),
+    ...ROOM_DATA.map((path) => data(DIR + path)),
   ]);
 }
 
@@ -265,7 +282,7 @@ async function start(a) {
   const pics = { ...shared }; // this try's own list: it empties it when it gives the room back
   if (!(await seen())) return;
   // building the room holds the page for a moment: let the painting reach the screen first
-  if (!shown) {
+  if (!shown?.dataset.faded) {
     await Promise.race([a.standing, new Promise((ok) => setTimeout(ok, STAND_WAIT_MS))]);
     await new Promise((ok) => setTimeout(ok, SEEN_MS));
     if (!(await seen())) return;
@@ -446,7 +463,8 @@ async function start(a) {
     a.run = { resume, pause };
     clearAway();
     unfollow();
-    scene.classList.add("run");
+    // the style's net stays underneath until this picture covers the frame
+    setTimeout(() => attempt === a && scene.classList.add("run"), PICTURE_FADE_MS);
     room.fit(() => over() || fail()); // painted at the size shown, on the screen's own pixels; it follows resizes itself and says if that fails
     if (over()) return;
     wake = wait;

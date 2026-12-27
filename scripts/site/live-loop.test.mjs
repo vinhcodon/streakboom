@@ -75,7 +75,11 @@ test("a clock that steps, sleeps or runs into rain never leaves the gust drawing
   writeFileSync(join(dir, "live-weather.js"), "export const watch = (...a) => globalThis.__live.watch(...a);\n");
   clock.wall = start(0) - 2000;
   await import(pathToFileURL(join(dir, "live.js")).href);
-  for (let i = 0; i < 2000 && !draws.length; i++) await new Promise((ok) => setImmediate(ok));
+  // the clock moves a little as it waits: the running picture waits for the painting to fade in
+  for (let i = 0; i < 2000 && !draws.length; i++) {
+    await new Promise((ok) => setImmediate(ok));
+    if (i % 50 === 49) pass(100);
+  }
   assert.ok(draws.length, "the loop runs");
 
   const into = (seconds) => {
