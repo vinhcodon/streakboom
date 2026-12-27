@@ -39,7 +39,8 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 | Builds and opens, transparent window, Peak drawn as on Windows | yes; a release binary builds and runs (no `.app`) | Same | M0, M-1 |
 | The key in the system store | the Keychain | Same (a throwaway value; a real key not tried) | M-1 |
 | Menu bar item (the tray) | a left or right click opens the menu; Show / Hide is a menu item, also since 0.12.0, where Windows has it on the click only | Different (ADR-0197 point 4) | M-2, M-9 |
-| Paws and the chat box (0.12.0) | shared code, compiled on the Mac; the box is on every Space, but does not join full-screen Spaces and does not step out of sight with Peak; the global shortcut has no Mac part on this branch | Not yet in part; the flow seen by commands only | M-9 |
+| Paws and the chat box (0.12.0) | shared code, compiled on the Mac; the box is on every Space, but does not join full-screen Spaces and does not step out of sight with Peak | Not yet in part; the flow seen by commands only | M-9 |
+| The global shortcut of the chat box | Carbon's `RegisterEventHotKey`, no permission; none until the person sets one; Ctrl, Alt, Win of the file are Control, Option, Command | Same in meaning; a real key press **Not verified** | M-10 |
 | Dock icon and application menu | none (a menu bar companion) | Different (ADR-0197 point 5) | M-3 |
 | Spaces | Peak and the bubble on every Space | Same in spirit (Windows has one desktop per monitor) | M-3 |
 | Full-screen programs | Peak shows in a full-screen Space, still and quiet, and steps out of sight while a full-screen program keeps the display awake (a film, a presentation); on Windows it always stays, still and quiet | Different over films and presentations (ADR-0214) | M-8 |
@@ -126,7 +127,7 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 ### 2026-12-28: 0.12.0 merged into the branch (the same session)
 **Changed for the Mac while merging `main` (0.12.0, Paws and the chat box):** the menu keeps Show / Hide on macOS (0.12.0 takes it out of the menu because a click on the Windows icon does it; here a click only opens the menu) and routes it as that click; the screen picture's switch follows `picture_available` (never in a Stable build, ADR-0207), and a build without the picture leaves the saved choice as it is, also when the Mac's permission is missing; `own_handle` keeps its real macOS version instead of `main`'s stub; the chat box's pointer watcher reads the pointer through `pointer_pos` (it got nothing off Windows, so by the code a box that had lost the keyboard would have let every click through).
 
-**What 0.12.0 has no Mac part for (read in the code, not tried):** the global shortcut that opens the chat box (`duo_keys.rs` says "Only Windows has it"). `take_keyboard` asks for the keyboard and never reports it as taken.
+**What 0.12.0 has no full Mac part for (read in the code, not tried):** `take_keyboard` asks for the keyboard and never reports it as taken.
 
 **Not verified (M-9):** everything of Paws and the chat box on the Mac.
 
@@ -138,3 +139,5 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 - A slideshow on a display to the left no longer counts as one on the main display; an unseen bubble takes no click; the privacy test now fails if Settings asks for Screen Recording by itself.
 
 **Seen by the agent**, in the duo test build (its own data folder) through its command file, no mouse or key: Paws invited and seen out, the box built, shown and closed; with Finder in front, the front program after closing the box was Finder three times of three; a hidden Peak called out while the box had the keyboard, and the box kept it four times of four with the program in front watched. **One earlier time, without that watch, the box lost the keyboard** as Peak came out; the author was using the Mac then and may have clicked elsewhere, so the cause is not known.
+
+**The global shortcut (the same day, a session of its own):** `duo_keys/mac.rs` registers it with Carbon's `RegisterEventHotKey`, without a permission. Combinations of macOS itself (`CopySymbolicHotKeys`) and those another program holds exclusively are refused with the reason. One that another program holds the ordinary way cannot be detected: both hear it. The registration is never exclusive, because by Apple's header that silences the other program. In WebKit a click does not focus a button, so Settings asks for the focus.
