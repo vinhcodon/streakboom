@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { CLARITY_KEY, CLARITY_SRC, clarityDecision, loaderScript } from "./clarity.mjs";
-import { clarityProblems, loadMeasurement, siteParagraph } from "./counting.mjs";
+import { clarityProblems, loadMeasurement, siteTexts } from "./counting.mjs";
+const siteText = (lang, ctx) => siteTexts(lang, ctx).join(" ");
 import { liveProblems } from "./livecheck.mjs";
 
 const ID = "abcd1234ef";
@@ -100,8 +101,8 @@ test("Clarity off: no loader, no notice, no word of it on any page; Clarity on: 
   }
   for (const [lang, path, word] of [["en", "/privacy/", "Microsoft Clarity records"], ["vi", "/vi/privacy/", "Microsoft Clarity ghi lại"], ["ja", "/ja/privacy/", "Microsoft Clarityは"]]) {
     assert.ok(on.pages.find((p) => p.path === path).html.includes(word), path);
-    assert.ok(siteParagraph(lang, on.ctx).includes("_clck"), lang + ": names its cookies");
-    assert.ok(!siteParagraph(lang, on.ctx).includes(lang === "en" ? "This website sets no cookies." : "\u0000"), lang + ": no longer says it sets no cookies at all");
+    assert.ok(siteText(lang, on.ctx).includes("_clck"), lang + ": names its cookies");
+    assert.ok(!siteText(lang, on.ctx).includes(lang === "en" ? "This website sets no cookies." : "\u0000"), lang + ": no longer says it sets no cookies at all");
   }
   assert.match(on.pages.find((p) => p.path === "/stickers/").html, /data-clarity-mask="True"/);
   assert.match(on.pages.find((p) => p.path === "/stickers/").html, /Microsoft Clarity runs/);

@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { FACEBOOK_URL, ORIGIN, RELEASES_URL, ROOT, fmtDate } from "./facts.mjs";
 import { HIDDEN_WORDS } from "./facts.mjs";
 import { DEFAULT_TAGLINE, FORBIDDEN_IN_SCRIPT, MAX_TAGLINE_LENGTH, TAGLINE_KEYS } from "./taglines.mjs";
-import { BEACON_SRC, clarityOn, clarityProblems, countingOn, countingProblems, measurementProblems, siteParagraph, stickerNote, webAnalyticsManual, webAnalyticsOn, LICENCE_URL, MET_URL } from "./counting.mjs";
+import { BEACON_SRC, clarityOn, clarityProblems, countingOn, countingProblems, measurementProblems, siteTexts, stickerNote, webAnalyticsManual, webAnalyticsOn, LICENCE_URL, MET_URL } from "./counting.mjs";
 import { CLARITY_SRC } from "./clarity.mjs";
 import { KEY_RE, indexNowOn, indexNowProblems } from "./indexnow.mjs";
 import { catalogProblems, loadOverrides, loadPopular, loadVocabulary, normalize, popularProblems, proposalMarkdown } from "./catalog.mjs";
@@ -14,7 +14,7 @@ import { STICKER_DIR } from "./stickers.mjs";
 import { formatCount } from "./downloads.mjs";
 import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 import { pageList } from "./files.mjs";
-import { CHARTER_URL, CODE_SIGNING_URL, RESEARCH_URL, HOME_FAQ, HOW_FAQ, PROMISES, PATHS, CHAPTERS, esc } from "./pages.mjs";
+import { CHARTER_URL, CODE_SIGNING_URL, PRIVACY_DOC_URL, HOME_FAQ, HOW_FAQ, PROMISES, PATHS, CHAPTERS, esc } from "./pages.mjs";
 import { STORY_AI_NOTE, STRINGS, EN_ONLY, FEATURE_IDS, HTML_KEYS, LANGS, UI_KEYS } from "../../site/strings.mjs";
 import { SCENES } from "../../site/scenes.js";
 import { COMIC, COMIC_KIND, hasComic } from "../../site/comic.mjs";
@@ -293,7 +293,7 @@ export function check({ ctx, pages, files, out }) {
     }
   }
 
-  // the promises: each is on the home page and the privacy page in every language, and each is backed by a sentence of the README
+  // the promises: each is on the home page in every language and backed by a sentence of the README; the privacy page keeps the first (ADR-0210)
   const BACKING = {
     pr1: [/never reads what you type/i, "README.md: 'never reads what you type'"],
     pr2: [/absence costs nothing/i, "README.md: 'Your absence costs nothing'"],
@@ -308,15 +308,15 @@ export function check({ ctx, pages, files, out }) {
   }
   if (!existsSync(join(ROOT, "docs", "charter.md"))) bad("docs/charter.md does not exist: the promises link to it");
   for (const lang of LANGS) {
-    for (const path of [PATHS[lang].home, PATHS[lang].privacy]) {
+    for (const [path, wanted] of [[PATHS[lang].home, PROMISES], [PATHS[lang].privacy, PROMISES.slice(0, 1)]]) {
       const html = byPath.get(path).html;
-      for (const k of PROMISES) {
+      for (const k of wanted) {
         const text = HTML_KEYS.has(k) ? STRINGS[lang][k] : esc(STRINGS[lang][k]);
         if (!html.includes(text)) bad(`${path}: the promise ${k} is not on the page`);
       }
-      if (!html.includes(`href="${CHARTER_URL}"`)) bad(`${path}: there is no link to the charter`);
-      if (path === PATHS[lang].privacy && !html.includes(`href="${RESEARCH_URL}"`)) bad(`${path}: there is no link to the research (ADR-0062: a link, not a page)`);
     }
+    if (!byPath.get(PATHS[lang].home).html.includes(`href="${CHARTER_URL}"`)) bad(`${PATHS[lang].home}: there is no link to the charter`);
+    if (!byPath.get(PATHS[lang].privacy).html.includes(`href="${PRIVACY_DOC_URL}"`)) bad(`${PATHS[lang].privacy}: there is no link to docs/privacy.md, which has the long version`);
   }
 
   // the download buttons are the installer itself, not the release page (ADR-0065); the release page is one small link away
@@ -477,7 +477,8 @@ export function check({ ctx, pages, files, out }) {
     }
     for (const lang of LANGS) {
       const pv = byPath.get(PATHS[lang].privacy).html;
-      if (!pv.includes(esc(siteParagraph(lang, ctx)))) bad(PATHS[lang].privacy + ": the paragraph about this website is not the one composed from what the build does");
+      const words = pv.replace(/<\/?a\b[^>]*>/g, "");
+      if (siteTexts(lang, ctx).some((t) => !words.includes(esc(t)))) bad(PATHS[lang].privacy + ": the part about this website is not the one composed from what the build does");
       if (!byPath.get(PATHS[lang].stickers).html.includes(esc(stickerNote(lang, ctx)))) bad(PATHS[lang].stickers + ": the note about what is sent is not the one composed from what the build does");
       if (!webAnalyticsOn(ctx) && /Web Analytics/.test(pv)) bad(PATHS[lang].privacy + ": the page names Cloudflare Web Analytics while it is off");
       if (webAnalyticsOn(ctx) && /no analytics|không có công cụ phân tích|アクセス解析も行いません/.test(pv)) bad(PATHS[lang].privacy + ": the visit count is on but the page says there is no analytics");
@@ -614,7 +615,7 @@ export function check({ ctx, pages, files, out }) {
   if (!files["llms.txt"].includes(PATHS.feed)) bad("llms.txt does not mention the changelog feed");
 
   for (const f of ["llms.txt", "llms-full.txt"]) {
-    for (const word of ["Japanese", "Gemini, Claude, OpenAI", "Free tiers with limits: Gemini. Paid"]) {
+    for (const word of ["Japanese", "Gemini, Claude, OpenAI", "Gemini has an unpaid tier (with limits); Claude and OpenAI are paid"]) {
       if (!files[f].includes(word)) bad(`${f}: does not state "${word}"`);
     }
   }

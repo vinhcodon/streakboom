@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
-import { BEACON_SRC, allowsBotScript, loadMeasurement, measurementProblems, siteParagraph, webAnalyticsOn } from "./counting.mjs";
+import { BEACON_SRC, allowsBotScript, loadMeasurement, measurementProblems, siteTexts, webAnalyticsOn } from "./counting.mjs";
+const siteText = (lang, ctx) => siteTexts(lang, ctx).join(" ");
 
 const TOKEN = "0123456789abcdef0123456789abcdef";
 const OFF = { webAnalytics: "off" }, AUTO = { webAnalytics: "auto", excludeEu: true }, MANUAL = { webAnalytics: "manual", webAnalyticsToken: TOKEN };
@@ -46,22 +47,22 @@ test("off: no script from a third party on any page, and the words say so; Cloud
     const html = b.pages.find((p) => p.path === path).html;
     assert.doesNotMatch(html, /Web Analytics/, path);
     assert.match(html, /Cloudflare/, `${path} says Cloudflare delivers the site`);
-    assert.equal(siteParagraph(lang, b.ctx).includes("Web Analytics"), false);
+    assert.equal(siteText(lang, b.ctx).includes("Web Analytics"), false);
   }
-  assert.match(siteParagraph("en", b.ctx), /^This website sets no cookies\. It has no analytics\./);
+  assert.match(siteText("en", b.ctx), /^This website sets no cookies\. Who receives what:.* It has no analytics\./);
 });
 
 test("auto: the build adds no script (Cloudflare does), the words name Web Analytics and say the EU is not counted; the build refuses a script of its own", () => {
   const b = withSwitch(AUTO);
   for (const p of b.pages) assert.doesNotMatch(p.html, /cloudflareinsights|cdn-cgi/, p.path);
-  for (const lang of ["en", "vi", "ja"]) assert.match(siteParagraph(lang, b.ctx), /Web Analytics/);
-  assert.match(siteParagraph("en", b.ctx), /EU are not counted/);
+  for (const lang of ["en", "vi", "ja"]) assert.match(siteText(lang, b.ctx), /Web Analytics/);
+  assert.match(siteText("en", b.ctx), /EU are not counted/);
   assert.match(b.pages.find((p) => p.path === "/stickers/").html, /counted as a visit by Cloudflare Web Analytics/);
   assert.doesNotThrow(tryRun(b, () => {}));
   assert.throws(tryRun(b, (c) => { const p = home(c); p.html = p.html.replace("</body>", `<script type="module" src="${BEACON_SRC}" data-cf-beacon='{"token": "${TOKEN}"}'></script></body>`); }), /a script from a third party/);
   // without the EU statement the paragraph does not say it
   const noEu = withSwitch({ webAnalytics: "auto", excludeEu: false });
-  assert.doesNotMatch(siteParagraph("en", noEu.ctx), /EU are not counted/);
+  assert.doesNotMatch(siteText("en", noEu.ctx), /EU are not counted/);
 });
 
 test("manual: every page has exactly one script of the visit count, with the token, and the words name it", () => {
@@ -71,8 +72,8 @@ test("manual: every page has exactly one script of the visit count, with the tok
     assert.equal(tags.length, 1, p.path);
     assert.ok(tags[0].includes(`src="${BEACON_SRC}"`) && tags[0].includes(`"token": "${TOKEN}"`), p.path);
   }
-  for (const lang of ["en", "vi", "ja"]) assert.match(siteParagraph(lang, b.ctx), /Web Analytics/);
-  assert.doesNotMatch(siteParagraph("en", b.ctx), /no analytics|EU are not counted/);
+  for (const lang of ["en", "vi", "ja"]) assert.match(siteText(lang, b.ctx), /Web Analytics/);
+  assert.doesNotMatch(siteText("en", b.ctx), /no analytics|EU are not counted/);
   assert.doesNotThrow(tryRun(b, () => {}));
 });
 
@@ -92,8 +93,8 @@ test("the privacy words name Cloudflare's bot protection only when it is allowed
   const off = withSwitch({ webAnalytics: "off" }), bot = withSwitch({ webAnalytics: "auto", excludeEu: true, allowBotScript: true });
   assert.equal(allowsBotScript(off.ctx), false);
   assert.equal(allowsBotScript(bot.ctx), true);
-  assert.doesNotMatch(siteParagraph("en", off.ctx), /bot protection/);
-  assert.match(siteParagraph("en", bot.ctx), /^This website sets no cookies\. The one exception is Cloudflare's bot protection/);
-  for (const lang of ["vi", "ja"]) assert.ok(siteParagraph(lang, bot.ctx).length > siteParagraph(lang, off.ctx).length, lang);
+  assert.doesNotMatch(siteText("en", off.ctx), /bot protection/);
+  assert.match(siteText("en", bot.ctx), /^This website sets no cookies\. The one exception is Cloudflare's bot protection/);
+  for (const lang of ["vi", "ja"]) assert.ok(siteText(lang, bot.ctx).length > siteText(lang, off.ctx).length, lang);
   assert.doesNotThrow(tryRun(bot, () => {}));
 });

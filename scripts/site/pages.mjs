@@ -184,8 +184,8 @@ const faqNode = (lang, ctx, path, ids) => ({
 /** The code signing policy of the repository (ADR-0076): the site links to it and says, honestly, that nothing is signed yet. */
 export const CODE_SIGNING_URL = `${REPO_URL}/blob/main/CODE_SIGNING.md`;
 export const CHARTER_URL = `${REPO_URL}/blob/main/docs/charter.md`;
-/** The research behind the design (ADR-0057, ADR-0062): a link to the folder on GitHub, no page and no figures on the site. */
-export const RESEARCH_URL = `${REPO_URL}/tree/main/docs/foundation`;
+/** The long version of the privacy page, about the app (English). */
+export const PRIVACY_DOC_URL = `${REPO_URL}/blob/main/docs/privacy.md`;
 /** The four promises of the home page and the privacy page (keys pr1 to pr4); the build checks each against the README. */
 export const PROMISES = ["pr1", "pr5", "pr2", "pr3", "pr4"]; // the order of the charter and the README; pr5 was added in 0.3.2
 
@@ -375,7 +375,7 @@ export function howPage(lang, ctx) {
   const sections = STRINGS[lang].hw_sections
     .map((sec) => `      <section>
         <h2>${esc(sec.h)}</h2>
-${sec.p.map((p) => `        <p>${esc(p)}</p>`).join("\n")}
+${sec.p.map((p) => `        <p>${linked(esc(p), sec.links)}</p>`).join("\n")}
       </section>`).join("\n");
   const main = `
     <article class="section prose">
@@ -665,21 +665,28 @@ export function privacyPage(lang, ctx) {
   const s = (k) => tx(lang, k, ctx);
   const S = STRINGS[lang];
   const path = PATHS[lang].privacy;
+  const paragraph = (text, links) => `<p>${linked(esc(text), links)}</p>`;
+  const bullets = (items, links) => `<ul>\n${items.map((t) => `            <li>${linked(esc(t), links)}</li>`).join("\n")}\n          </ul>`;
+  const fold = (items, links) => (items?.length ? `        <details>\n          <summary>${s("pv_more")}</summary>\n          ${bullets(items, links)}\n        </details>\n` : "");
+  const table = ({ cols, rows }) => `        <table class="who">\n          <thead><tr>${cols.map((c) => `<th scope="col">${esc(c)}</th>`).join("")}</tr></thead>\n          <tbody>\n${rows.map((r) => `            <tr>${r.map((c, i) => (i ? `<td>${esc(c)}</td>` : `<th scope="row">${esc(c)}</th>`)).join("")}</tr>`).join("\n")}\n          </tbody>\n        </table>\n`;
   const sections = privacySections(lang, ctx)
-    .map((sec) => `      <section${sec.links ? ` id="${sec.id}"` : ""}>\n        <h2>${esc(sec.h)}</h2>\n${sec.p.map((p) => `        <p>${linked(esc(p), sec.links)}</p>`).join("\n")}\n      </section>`).join("\n");
+    .map((sec) => {
+      const body = sec.web
+        ? `        ${paragraph(sec.web.lead)}\n${table(sec.web)}${fold(sec.web.more, sec.web.links)}`
+        : `${sec.p.map((p) => `        ${paragraph(p, sec.links)}\n`).join("")}${fold(sec.more, sec.moreLinks)}`;
+      return `      <section id="${sec.id}">\n        <h2>${esc(sec.h)}</h2>\n${body}      </section>`;
+    }).join("\n");
+  // two layers on one page (ADR-0210): the first promise stays in sight, the four about character are on the home page and in the charter
   const main = `
     <article class="section prose">
       <h1>${s("pv_title")}</h1>
       <p class="lead">${s("pv_lead")}</p>
-      <section>
-        <h2>${s("promise_title")}</h2>
-        <ul class="checks">
-${PROMISES.map((k) => `          <li>${s(k)}</li>`).join("\n")}
-        </ul>
-        <p><a href="${CHARTER_URL}">${s("charter_link")}</a></p>
-        <p><a href="${RESEARCH_URL}">${s("research_link")}</a></p>
+      <section id="promises">
+        <h2>${s("pv_promises_h")}</h2>
+        <p>${s(PROMISES[0])}</p>
       </section>
 ${sections}
+      <p>${s("pv_doc")}${lang === "ja" ? "" : " "}<a href="${PRIVACY_DOC_URL}">${s("pv_doc_link")}</a></p>
       <p><a href="${PATHS[lang].home}">${s("pv_back")}</a></p>
     </article>
 `;

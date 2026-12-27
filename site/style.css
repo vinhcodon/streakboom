@@ -150,6 +150,12 @@ code { background: var(--bg-alt); padding: 1px 6px; border-radius: 6px; font-siz
 .prose h2 { margin-top: 1.6em; font-size: 1.35rem; }
 .prose .lead { margin-bottom: 1.2em; }
 .checks li { margin: .5em 0; }
+/* the privacy page (ADR-0210): who receives what; on a narrow screen each row is read downwards */
+.who { width: 100%; border-collapse: collapse; margin: 0 0 14px; font-size: .95rem; }
+.who th, .who td { text-align: left; vertical-align: top; padding: 8px 10px 8px 0; border-top: 1px solid rgba(128, 128, 128, .3); }
+@media (max-width: 600px) { .who thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } .who tr { display: block; border-top: 1px solid rgba(128, 128, 128, .3); padding: 8px 0; } .who th, .who td { display: block; border: 0; padding: 2px 0; } }
+details ul { margin: 0 0 12px; padding-left: 20px; color: var(--muted); }
+details li { margin: .4em 0; overflow-wrap: anywhere; }
 
 details { background: var(--card); border-radius: var(--radius); padding: 4px 20px; margin: 10px 0; max-width: 760px; }
 summary { cursor: pointer; font-weight: 600; padding: 10px 0; }

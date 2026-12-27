@@ -250,7 +250,7 @@ test("a privacy page that lacks the sense under Peak's feet (README says it has 
 }, /under its feet/));
 test("the new sense is on the privacy pages in three languages", () => {
   const c = clone();
-  for (const [path, word] of [["/privacy/", "just under its feet"], ["/vi/privacy/", "dưới chân nó"], ["/ja/privacy/", "足元"]]) {
+  for (const [path, word] of [["/privacy/", "under its feet"], ["/vi/privacy/", "dưới chân nó"], ["/ja/privacy/", "足元"]]) {
     assert.ok(page(c, path).html.includes(word), `${path} mentions it`);
   }
 });
@@ -302,10 +302,10 @@ test("a promise that is missing from the home page", () => fails((c) => {
   const p = page(c, "/ja/");
   p.html = p.html.replace("入力した内容も、画面に映っているものも、決して読みません。", "入力した内容は読みません。");
 }, /the promise pr1 is not on the page/));
-test("a promise that is missing from the top of the privacy page", () => fails((c) => {
+test("the first promise missing from the privacy page", () => fails((c) => {
   const p = page(c, "/privacy/");
-  p.html = p.html.replace("It works without AI, and if you add a brain the key is yours.", "It works.");
-}, /the promise pr3 is not on the page/));
+  p.html = p.html.replaceAll("It never reads what you type or what is on your screen.", "It reads little.");
+}, /the promise pr1 is not on the page/));
 test("a home page without the link to the charter", () => fails((c) => {
   const p = page(c, "/vi/");
   p.html = p.html.replace(/<a href="https:\/\/github\.com\/[^"]*\/docs\/charter\.md">/, '<a href="#">');
@@ -319,11 +319,12 @@ test("a FAQ answer that is not short", () => fails((c) => {
 }, /keep FAQ answers short/));
 
 // ADR-0054: the site follows 0.3.2
-test("the fifth promise is on the home page, the top of the privacy page and in llms-full.txt, in every language", () => {
+test("the fifth promise is on the home page and in llms-full.txt, in every language; the privacy page leaves it (ADR-0210)", () => {
   const c = clone();
-  for (const [path, word] of [["/", "keeps still and quiet"], ["/privacy/", "keeps still and quiet"], ["/vi/", "đứng yên và im lặng"], ["/vi/privacy/", "đứng yên và im lặng"], ["/ja/", "じっとして静かにしています。自分から"], ["/ja/privacy/", "じっとして静かにしています。自分から"]]) {
+  for (const [path, word] of [["/", "keeps still and quiet"], ["/vi/", "đứng yên và im lặng"], ["/ja/", "じっとして静かにしています。自分から"]]) {
     assert.ok(page(c, path).html.includes(word), `${path} has the promise`);
   }
+  assert.doesNotMatch(page(c, "/privacy/").html, /keeps still and quiet|absence costs nothing|not an assistant/);
   assert.match(page(c, "/").html, /Five things you can count on/);
   assert.match(c.files["llms-full.txt"], /## What Peak promises[\s\S]*keeps still and quiet[\s\S]*## What Streakboom is not/);
   // the promise is second, in the order of the charter
@@ -389,7 +390,7 @@ test("a lonely Peak, a streak, the pet's own menu and health claims cannot come 
 });
 test("the absence promise says it costs nothing, and the page says Made for adults (18+) under the download", () => {
   const c = clone();
-  for (const [path, word] of [["/", "Your absence costs nothing"], ["/privacy/", "Your absence costs nothing"], ["/vi/", "Bạn vắng mặt cũng không mất gì"], ["/ja/", "離れていても何も失いません"]]) {
+  for (const [path, word] of [["/", "Your absence costs nothing"], ["/vi/", "Bạn vắng mặt cũng không mất gì"], ["/ja/", "離れていても何も失いません"]]) {
     assert.ok(page(c, path).html.includes(word), `${path}: ${word}`);
   }
   for (const [path, word] of [["/", "Made for adults (18+)"], ["/vi/", "Dành cho người lớn (18+)"], ["/ja/", "大人（18歳以上）向け"]]) {
@@ -403,14 +404,6 @@ test("the right click asks to step aside, the left click pokes, and the tray ico
   assert.match(how, /<th>Left-click once<\/th>/);
   assert.match(how, /<th>Right-click it<\/th><td>It looks at the pointer/);
   assert.match(how, /<th>The tray icon<\/th><td>A click shows or hides Peak/);
-});
-test("the research is a link to GitHub on the privacy pages, labelled as evidence, with no page of its own", () => {
-  const c = clone();
-  for (const path of ["/privacy/", "/vi/privacy/", "/ja/privacy/"]) assert.ok(page(c, path).html.includes("/tree/main/docs/foundation"), path);
-  assert.match(page(c, "/privacy/").html, /not claims about Peak/);
-  assert.match(c.files["llms-full.txt"], /evidence, not claims about Peak/);
-  assert.ok(!c.pages.some((p) => /research/.test(p.path)), "no research page");
-  fails((c2) => { const p = page(c2, "/vi/privacy/"); p.html = p.html.replaceAll("/tree/main/docs/foundation", "/x"); }, /no link to the research/);
 });
 test("the demo Peak shows a fright on a right click and says what the app does", () => {
   const js = readFileSync(join(ROOT, "site", "peak.js"), "utf8");

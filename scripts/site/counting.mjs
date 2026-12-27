@@ -55,19 +55,33 @@ export function clarityProblems(m) {
 /** The one script tag of the visit count in manual mode, or "" otherwise. */
 export const beaconTag = (ctx) => (webAnalyticsManual(ctx) ? `<script type="module" src="${BEACON_SRC}" data-cf-beacon='{"token": "${ctx.measurement.webAnalyticsToken}"}'></script>` : "");
 
-/** The paragraph "This website" of the privacy page, composed from what the build really does: cookies, the visit count, the copy counter, Cloudflare. */
-export function siteParagraph(lang, ctx) {
+/**
+ * The part "This website" of the privacy page, composed from what the build really does (the visit count, Clarity, the copy counter, the bot
+ * script): who receives what, as a table, and the details under it (ADR-0210). `lead` and `rows` are seen at once; `more` is folded.
+ */
+export function siteBlock(lang, ctx) {
   const S = STRINGS[lang];
-  const parts = [clarityOn(ctx) ? S.pv_site_nocookie_clarity : S.pv_site_nocookie];
-  if (allowsBotScript(ctx)) parts.push(S.pv_site_bot);
-  if (webAnalyticsOn(ctx)) parts.push(S.pv_site_wa);
-  else if (!clarityOn(ctx)) parts.push(countingOn(ctx) ? S.pv_site_pv_none : S.pv_site_none);
-  if (clarityOn(ctx)) parts.push(S.pv_site_clarity, S.pv_site_clarity_live);
-  if (excludesEu(ctx)) parts.push(S.pv_site_wa_eu);
-  if (countingOn(ctx)) parts.push(S.pv_site_cnt);
-  parts.push(S.pv_site_cf, S.pv_site_tail);
-  return parts.join(lang === "ja" ? "" : " ");
+  const sep = lang === "ja" ? "" : " ";
+  const clarity = clarityOn(ctx), wa = webAnalyticsOn(ctx), counted = countingOn(ctx);
+  const lead = [clarity ? S.pv_web_own : S.pv_site_nocookie, allowsBotScript(ctx) && S.pv_site_bot, S.pv_web_who].filter(Boolean).join(sep);
+  const [who, what, when] = S.pv_web_cf;
+  // where EU visitors are not counted, the row is about the requests alone, which every visitor makes; the fold says who is counted
+  const rows = [[who, wa && !excludesEu(ctx) ? what : S.pv_web_cf_plain, when], S.pv_web_gh, clarity && S.pv_web_ms, counted && S.pv_web_cnt].filter(Boolean);
+  const more = [];
+  if (excludesEu(ctx)) more.push([S.pv_site_wa, S.pv_site_wa_eu].join(sep));
+  else if (wa) more.push(S.pv_web_wa);
+  else if (!clarity) more.push(counted ? S.pv_site_pv_none : S.pv_site_none);
+  more.push(S.pv_web_github);
+  if (clarity) more.push(S.pv_web_clarity);
+  if (counted) more.push(S.pv_web_counter);
+  more.push(clarity ? S.pv_web_browser : S.pv_web_browser_plain, S.pv_web_fonts);
+  return { lead, cols: S.pv_web_cols, rows, more, links: clarity ? [[S.pv_web_clarity_link, CLARITY_COOKIES_URL]] : [] };
 }
+/** Every text of that part, in the order of the page: the build and the tests look each one up. */
+export const siteTexts = (lang, ctx) => {
+  const { lead, cols, rows, more } = siteBlock(lang, ctx);
+  return [lead, ...cols, ...rows.flat(), ...more];
+};
 
 /** The note of the sticker page about what is sent: the copy counter or nothing, and the visit count when it is on. */
 export function stickerNote(lang, ctx) {
@@ -94,16 +108,18 @@ export function countingProblems(counting) {
   return problems;
 }
 
-/** The sections of the privacy page, with the paragraph about this website composed from what the build does (siteParagraph). */
+/**
+ * The sections of the privacy page in their order, each with what is seen at once (`p`) and what is folded (`more`); the part about this
+ * website is composed from what the build does (siteBlock).
+ */
 export function privacySections(lang, ctx) {
-  const sections = STRINGS[lang].pv_sections;
-  const i = sections.findIndex((s) => s.id === "website" || /^(This website|Trang web này|このウェブサイトについて)$/.test(s.h));
-  if (i < 0) throw new Error("the privacy section about this website was not found, so the counting text cannot replace it");
-  const out = sections.map((s, k) => (k === i ? { ...s, p: [siteParagraph(lang, ctx)] } : s));
+  const S = STRINGS[lang];
+  const out = [...S.pv_sections, { id: "website", h: S.pv_web_h, web: siteBlock(lang, ctx) }];
   // the Live page's weather (ADR-0209): said, and MET Norway credited, only while the switch is on
-  if (ctx.weather?.on) out.splice(i + 1, 0, { id: "live", h: STRINGS[lang].pv_live_h, p: [STRINGS[lang].pv_live], links: [["MET Norway", MET_URL], ["CC BY 4.0", LICENCE_URL]] });
+  if (ctx.weather?.on) out.push({ id: "live", h: S.pv_live_h, p: [S.pv_live], links: [["MET Norway", MET_URL], ["CC BY 4.0", LICENCE_URL]] });
   return out;
 }
 
 export const MET_URL = "https://www.met.no/en";
 export const LICENCE_URL = "https://creativecommons.org/licenses/by/4.0/";
+export const CLARITY_COOKIES_URL = "https://learn.microsoft.com/en-us/clarity/cookie-list";
