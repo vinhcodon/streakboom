@@ -35,7 +35,7 @@ scene?.addEventListener("live:control", ({ detail }) => {
 });
 /* Where nothing can move, the painting of the hour in Hanoi stands in, and changes with the hour while the page stays open. */
 // the wall as each painting of live-still.js has it (measured on the paintings, ADR-0209)
-const WALLS = { "still-cloudy-day.webp": "#2c4a5f", "still-cloudy-late.webp": "#274156", "still-cloudy-nap.webp": "#2e4d61", "still-cloudy-dawn.webp": "#233c53", "still-cloudy-dusk.webp": "#1a2e46", "still-dusk.webp": "#1d314a", "still-night.webp": "#0e233e", "still-dark.webp": "#0e233e", "still-twilight.webp": "#253c54", "still.webp": "#243a4c", "still-day.webp": "#324f60", "still-nap.webp": "#385363" };
+const WALLS = { "still-cloudy-day.webp": "#2c4a5f", "still-cloudy-late.webp": "#274156", "still-late-early.webp": "#284051", "still-late-end.webp": "#233a4d", "still-cloudy-nap.webp": "#2e4d61", "still-cloudy-dawn.webp": "#233c53", "still-cloudy-dusk.webp": "#1a2e46", "still-dusk.webp": "#1d314a", "still-night.webp": "#0e233e", "still-dark.webp": "#0e233e", "still-twilight.webp": "#253c54", "still.webp": "#243a4c", "still-day.webp": "#324f60", "still-nap.webp": "#385363" };
 const FOLLOW_MS = 60_000, SLOW_MS = 10_000, FADE_MS = 1100; // how often the hour is looked at; how long the style's net waits for this script; a painting's fade is done
 const WEATHER_WAIT_MS = 1000; // how long the first painting and the running picture wait to hear of the weather
 const STAND_WAIT_MS = 2000, SEEN_MS = 60; // how long the running picture waits for the painting to be on the page; long enough to reach the screen

@@ -17,7 +17,7 @@ test("the painting of a moment follows that date's sunrise and sunset and the po
     const at = (minute) => stillAt(hanoi(date + "T00:00") + Math.round(minute * 60) * 1000);
     for (const [minute, file] of [
       [0, "still-night"], [rise - 41, "still-night"], [rise - 39, "still-dark"], [rise - 19, "still-twilight"], [rise + 59, "still-twilight"], [rise + 61, "still-day"],
-      [12 * 60 + 46, "still-nap"], [14 * 60 + 16, "still-day"], [set - 73, "still-day"], [set - 71, "still"], [set - 2, "still-dusk"],
+      [12 * 60 + 46, "still-nap"], [14 * 60 + 16, "still-day"], [set - 85, "still-day"], [set - 83, "still-late-early"], [set - 54, "still"], [set - 15, "still"], [set - 13, "still-late-end"], [set - 2, "still-dusk"],
       [set + 28, "still-dark"], [22 * 60 + 29, "still-dark"], [22 * 60 + 31, "still-night"],
     ]) assert.equal(at(minute), file + ".webp", date + " at minute " + Math.round(minute));
   }

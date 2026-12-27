@@ -25,5 +25,8 @@ export function stillAt(ms, dull = false) {
   if (minute >= set - 3) return `still-${cloud}dusk.webp`;
   if (minute < rise + 60) return dull ? "still-cloudy-dawn.webp" : "still-twilight.webp";
   if (dull) return minute >= set - 72 ? "still-cloudy-late.webp" : "still-cloudy-day.webp";
-  return minute >= set - 72 ? "still.webp" : "still-day.webp"; // still.webp: the late sun
+  // clear: still.webp is the late sun while its disc and full gold stand; the light coming up and going down have a painting each
+  if (minute >= set - 14) return "still-late-end.webp";
+  if (minute >= set - 55) return "still.webp";
+  return minute >= set - 84 ? "still-late-early.webp" : "still-day.webp";
 }
