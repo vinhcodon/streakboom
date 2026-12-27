@@ -2,15 +2,12 @@
 // has no AbortSignal.timeout.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
+import { tmpDir } from "./tmp.mjs";
 
-test("every early read has its own limit, without AbortSignal.timeout: the weather two seconds, the room's data twenty", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "sb-le-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const { pages } = build({ out: join(dir, "_site") });
+test("every early read has its own limit, without AbortSignal.timeout: the weather two seconds, the room's data twenty", async () => {
+  const { pages } = build({ out: join(tmpDir("sb-le-"), "_site") });
   const script = pages.find((p) => p.path === "/live/").html.match(/<script id="live-early">([\s\S]*?)<\/script>/)[1];
   assert.ok(!script.includes("AbortSignal.timeout"));
   const timers = [], asked = [];
