@@ -1,12 +1,11 @@
 // Tests of the words the site does not say: Preview and the test builds (ADR-0101). Run: node --test scripts/site/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HIDDEN_WORDS, changelog, parseChangelog, publicEntries } from "./facts.mjs";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
+import { tmpDir } from "./tmp.mjs";
 
 test("the words are Preview and the test builds, as words, in any case", () => {
   for (const t of ["A Preview build", "preview", "the Test builds... link", "test build", "shared early as test builds", "a small file, leave-trace.log, in its data folder"]) assert.match(t, HIDDEN_WORDS, t);
@@ -27,7 +26,7 @@ test("the real changelog as the site shows it has none of the words", () => {
 });
 
 test("the build says none of them in a page or in a generated file, and refuses a page or a file that does", () => {
-  const b = build({ out: join(mkdtempSync(join(tmpdir(), "sb-hid-")), "_site") });
+  const b = build({ out: join(tmpDir("sb-hid-"), "_site") });
   const run = (mutate) => { const c = { ctx: { ...b.ctx }, pages: b.pages.map((p) => ({ ...p })), files: { ...b.files }, out: b.out }; mutate(c); return () => check(c); };
   assert.doesNotThrow(run(() => {}));
   assert.throws(run((c) => { const p = c.pages.find((x) => x.path === "/"); p.html = p.html.replace("</main>", "<p>Try the Preview build.</p></main>"); }), /the page says "Preview"/);

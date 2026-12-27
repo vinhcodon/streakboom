@@ -43,15 +43,18 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const out = path.join("app", "src", "lib", "fixtures", "upgrade");
   for (const tag of VERSIONS) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sb-upgrade-"));
-    const lib = extract(tag, tmp);
-    const { pet, memory } = await makeOld(lib);
     const dir = path.join(out, tag.slice(1));
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "pet.json"), pet + "\n");
-    fs.writeFileSync(path.join(dir, "memory.json"), memory + "\n");
-    const sha = execFileSync("git", ["rev-list", "-n", "1", tag]).toString().trim();
-    fs.writeFileSync(path.join(dir, "source.json"), JSON.stringify({ tag, commit: sha, made: "scripts/upgrade/make-old-data.mjs", now: new Date(NOW).toISOString(), synthetic: true }, null, 2) + "\n");
-    fs.rmSync(tmp, { recursive: true, force: true });
+    try {
+      const lib = extract(tag, tmp);
+      const { pet, memory } = await makeOld(lib);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "pet.json"), pet + "\n");
+      fs.writeFileSync(path.join(dir, "memory.json"), memory + "\n");
+      const sha = execFileSync("git", ["rev-list", "-n", "1", tag]).toString().trim();
+      fs.writeFileSync(path.join(dir, "source.json"), JSON.stringify({ tag, commit: sha, made: "scripts/upgrade/make-old-data.mjs", now: new Date(NOW).toISOString(), synthetic: true }, null, 2) + "\n");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
     console.log(`${tag}: ${dir}`);
   }
 }

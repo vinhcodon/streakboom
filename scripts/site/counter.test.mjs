@@ -1,13 +1,13 @@
 // Tests of the counter of sticker copies and of its switch (ADR-0092). Run: node --test scripts/site/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import worker, { MAX_STICKERS_PER_DAY } from "./worker/count.mjs";
 import { countingOn, countingProblems, loadCounting } from "./counting.mjs";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
+import { tmpDir } from "./tmp.mjs";
 
 // a fake of the D1 calls the Worker makes: the table is a Map of "day|slug|lang" to a number
 const fakeDb = () => {
@@ -97,7 +97,7 @@ test("the switch: off by default; an endpoint must be a plain https address of t
 
 test("counting on: the pages carry the address and the text that says a copy is counted; the checks refuse the page and the text apart", () => {
   // the pages with counting off are built from an empty switch, whatever the repository has now
-  const offDir = mkdtempSync(join(tmpdir(), "sb-cnt-"));
+  const offDir = tmpDir("sb-cnt-");
   writeFileSync(join(offDir, "counting.json"), JSON.stringify({ endpoint: "" }));
   process.env.STREAKBOOM_COUNTING_FILE = join(offDir, "counting.json");
   let off;
@@ -106,7 +106,7 @@ test("counting on: the pages carry the address and the text that says a copy is 
   assert.doesNotMatch(off.files["llms-full.txt"], /It keeps the day, the sticker.s name, the language and a count/);
   const on = () => ({ ...off.ctx, counting: { endpoint: "https://streakboom-count.x.workers.dev" } });
   // build the pages again with counting on, through the same function the build uses
-  const dir = mkdtempSync(join(tmpdir(), "sb-cnt2-"));
+  const dir = tmpDir("sb-cnt2-");
   const cfg = join(dir, "counting.json");
   writeFileSync(cfg, JSON.stringify({ endpoint: "https://streakboom-count.x.workers.dev" }));
   process.env.STREAKBOOM_COUNTING_FILE = cfg;

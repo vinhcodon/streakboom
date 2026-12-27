@@ -2,8 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
@@ -11,6 +10,7 @@ import { CLARITY_KEY, CLARITY_SRC, clarityDecision, loaderScript } from "./clari
 import { clarityProblems, loadMeasurement, siteTexts } from "./counting.mjs";
 const siteText = (lang, ctx) => siteTexts(lang, ctx).join(" ");
 import { liveProblems } from "./livecheck.mjs";
+import { tmpDir } from "./tmp.mjs";
 
 const ID = "abcd1234ef";
 
@@ -71,7 +71,7 @@ test("the loader: Do Not Track and Global Privacy Control mean nothing loads and
 });
 
 const withClarity = (projectId) => {
-  const dir = mkdtempSync(join(tmpdir(), "sb-cl-"));
+  const dir = tmpDir("sb-cl-");
   const m = { ...loadMeasurement(), clarity: { projectId } };
   writeFileSync(join(dir, "measurement.json"), JSON.stringify(m));
   process.env.STREAKBOOM_MEASUREMENT_FILE = join(dir, "measurement.json");

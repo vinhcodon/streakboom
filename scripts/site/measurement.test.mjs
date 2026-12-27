@@ -1,18 +1,18 @@
 // Tests of the visit count of Cloudflare Web Analytics and of what the pages say about it (ADR-0096): three modes, off, auto and manual. Run: node --test scripts/site/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { BEACON_SRC, allowsBotScript, loadMeasurement, measurementProblems, siteTexts, webAnalyticsOn } from "./counting.mjs";
+import { tmpDir } from "./tmp.mjs";
 const siteText = (lang, ctx) => siteTexts(lang, ctx).join(" ");
 
 const TOKEN = "0123456789abcdef0123456789abcdef";
 const OFF = { webAnalytics: "off" }, AUTO = { webAnalytics: "auto", excludeEu: true }, MANUAL = { webAnalytics: "manual", webAnalyticsToken: TOKEN };
 const withSwitch = (m, c) => {
-  const dir = mkdtempSync(join(tmpdir(), "sb-wa-"));
+  const dir = tmpDir("sb-wa-");
   writeFileSync(join(dir, "measurement.json"), JSON.stringify(m));
   writeFileSync(join(dir, "counting.json"), JSON.stringify(c ?? { endpoint: "" }));
   process.env.STREAKBOOM_MEASUREMENT_FILE = join(dir, "measurement.json");
