@@ -62,7 +62,7 @@ H18 and H19 are the ones to settle first; the plan orders the work so that they 
 6. **Execution** with poses and movement that exist.
 7. **Undo**: one word ("quay lại đi") or one click (the tray), always.
 
-A tier-1 hit makes no API call. A tier-2 skill is one ordinary chat turn and counts as one toward the 60 a day. (Vinh confirms: Q7.)
+A tier-1 hit makes no API call. A tier-2 skill is one ordinary chat turn and counts as one toward the daily chat cap (60, or 120 on a day Paws has joined; ADR-0205). (Vinh confirms: Q7.)
 
 ## 6. The safety gate (every skill, no exceptions)
 
@@ -157,7 +157,7 @@ Replaces the voice item of `requirements-draft-v0.4.md` (E1); the wake word move
 |---|---|---|
 | AP-01 | The intent table for the closed skill list, in the languages Vinh orders (Q6) | the module has no I/O; a test fails when a phrase is in two skills; the survey halves give the coverage and the negative set the false-positive rate, both reported |
 | AP-02 | "Lượn đi" with the whole life of section 5 | leave, away, call back, return and undo each seen by Vinh in a test build; Quiet, hide and away do not mix |
-| AP-03 | A model skill through a tag, closed list, client check, fall back to tier 1 | a harness result for each provider; no skill without a name on the list; no change to the 60 a day |
+| AP-03 | A model skill through a tag, closed list, client check, fall back to tier 1 | a harness result for each provider; no skill without a name on the list; no change to the daily chat cap |
 | AP-04 | The safety gate for every skill | a test per condition of section 6 |
 | AP-05 | The hotkey, hold to talk | the spike answers repeat and release; the key can be changed; no focus is taken from the app being typed in |
 | AP-06 | A short recording to the brain | format and limit checked on the day; the mic closed at release; indicator seen |

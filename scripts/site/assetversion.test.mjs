@@ -1,14 +1,14 @@
 // Tests of the version in the addresses of the stylesheet, the scripts and the search indexes (ADR-0087). Run: node --test scripts/site/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { VERSION_LENGTH, versionOf, versionScripts, withVersion } from "./assetversion.mjs";
+import { tmpDir } from "./tmp.mjs";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "sb-av-"));
+const tmp = () => tmpDir("sb-av-");
 const folder = (css = "a{}") => {
   const d = tmp();
   mkdirSync(join(d, "peak"));

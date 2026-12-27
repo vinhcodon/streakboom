@@ -1,6 +1,6 @@
 # ADR-0005: About 120 MB total memory; WebView2 runs with --disable-gpu
 
-- **Status:** accepted
+- **Status:** accepted; the memory target is read as settled, after the first minute, and amended for the duo, by ADR-0204 (2026-12-25)
 - **Date:** alpha 1.0 spikes (measured)
 - **Decided by:** Vinh (author), with Claude
 

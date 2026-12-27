@@ -2,11 +2,11 @@
 // deploy does not happen, so the site on the Pages host is always the last site that passed.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { FACEBOOK_URL, ORIGIN, RELEASES_URL, ROOT, fmtDate } from "./facts.mjs";
 import { HIDDEN_WORDS } from "./facts.mjs";
 import { DEFAULT_TAGLINE, FORBIDDEN_IN_SCRIPT, MAX_TAGLINE_LENGTH, TAGLINE_KEYS } from "./taglines.mjs";
-import { BEACON_SRC, clarityOn, clarityProblems, countingOn, countingProblems, measurementProblems, siteParagraph, stickerNote, webAnalyticsManual, webAnalyticsOn } from "./counting.mjs";
+import { BEACON_SRC, clarityOn, clarityProblems, countingOn, countingProblems, measurementProblems, siteTexts, stickerNote, webAnalyticsManual, webAnalyticsOn, LICENCE_URL, MET_URL } from "./counting.mjs";
 import { CLARITY_SRC } from "./clarity.mjs";
 import { KEY_RE, indexNowOn, indexNowProblems } from "./indexnow.mjs";
 import { catalogProblems, loadOverrides, loadPopular, loadVocabulary, normalize, popularProblems, proposalMarkdown } from "./catalog.mjs";
@@ -14,13 +14,127 @@ import { STICKER_DIR } from "./stickers.mjs";
 import { formatCount } from "./downloads.mjs";
 import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 import { pageList } from "./files.mjs";
-import { CHARTER_URL, CODE_SIGNING_URL, RESEARCH_URL, HOME_FAQ, HOW_FAQ, PROMISES, PATHS, CHAPTERS, esc } from "./pages.mjs";
+import { CHARTER_URL, CODE_SIGNING_URL, PRIVACY_DOC_URL, HOME_FAQ, HOW_FAQ, PROMISES, PATHS, CHAPTERS, esc } from "./pages.mjs";
 import { STORY_AI_NOTE, STRINGS, EN_ONLY, FEATURE_IDS, HTML_KEYS, LANGS, UI_KEYS } from "../../site/strings.mjs";
 import { SCENES } from "../../site/scenes.js";
 import { COMIC, COMIC_KIND, hasComic } from "../../site/comic.mjs";
 
 /** The size budget (ADR-0040 N5): what the browser must download to show a page stays small. Limits are in bytes. */
-export const BUDGET = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024 };
+export const BUDGET = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024, liveGzip: 30 * 1024 };
+/**
+ * A script with its comments, strings and regular expressions taken out, so that a word in one of them is not read as an import: a comment
+ * leaves "¤", a string "§n" (its quote and text are kept in the list). Not a parser: what the check below cannot read, it refuses, and so it
+ * does with what does not end where it should (`unsure`): a string, comment, template or regular expression.
+ */
+function codeOnly(src) {
+  const strings = [], unsure = [], holes = []; // holes: the braces open inside each ${ } of a template
+  const odd = (at) => unsure.push(src.slice(at, at + 40).split(/[\r\n]/)[0]);
+  let code = "", i = 0, control = false; // control: the last ")" closed the head of an if, while, for or with
+  const parens = [];
+  // does a "/" here open a regular expression? Only where no value stands before it
+  const regexHere = () => {
+    const before = code.slice(-40).replace(/[\s¤]+$/, "");
+    if (before.endsWith(")")) return control;
+    if (before.endsWith("++") || before.endsWith("--")) return false;
+    return before === "" || /[(,=:[!&|?{};+\-*%<>^~}]$/.test(before) || /(?<![.\w$])(return|typeof|case|of|in|instanceof|delete|void|throw|new|else|do|yield|await)$/.test(before);
+  };
+  const until = (end, from) => {
+    let j = from;
+    while (j < src.length && !src.startsWith(end, j) && !(end === "`" && src.startsWith("${", j))) j += src[j] === "\\" ? 2 : 1;
+    return j;
+  };
+  const keep = (q, from, to) => (code += "§" + (strings.push({ q, text: src.slice(from, to) }) - 1) + " ");
+  while (i < src.length) {
+    const c = src[i];
+    if (c === "/" && (src[i + 1] === "/" || src[i + 1] === "*")) {
+      // a line ends at CR too: a build on Windows leaves lines ending in CR alone
+      const line = src[i + 1] === "/", found = line ? src.slice(i + 2).search(/[\r\n]/) : src.indexOf("*/", i + 2);
+      if (found < 0 && !line) odd(i);
+      i = found < 0 ? src.length : line ? i + 2 + found : found + 2;
+      code += "¤";
+    } else if (c === '"' || c === "'") {
+      const j = until(c, i + 1);
+      if (src[j] !== c || /(?<!\\)[\r\n]/.test(src.slice(i + 1, j))) odd(i);
+      keep(c, i + 1, j);
+      i = j + 1;
+    } else if (c === "`" || (c === "}" && holes.length && holes.at(-1) === 0)) {
+      if (c === "}") holes.pop();
+      const j = until("`", i + 1);
+      if (j >= src.length) odd(i);
+      if (src[j] === "$") (holes.push(0), (code += " {"), (i = j + 2));
+      else (keep("`", i + 1, j), (i = j + 1));
+    } else if (c === "/" && regexHere()) {
+      let j = i + 1, set = false;
+      for (; j < src.length && !/[\r\n]/.test(src[j]) && (set || src[j] !== "/"); j++) {
+        if (src[j] === "\\") j++;
+        else if (src[j] === "[") set = true;
+        else if (src[j] === "]") set = false;
+      }
+      if (src[j] !== "/") odd(i);
+      code += " 0 ";
+      i = j + 1;
+    } else {
+      if (c === "(") parens.push(/(?<![.\w$])(if|while|with|for(\s+await)?)[\s¤]*$/.test(code.slice(-40)));
+      if (c === ")") control = parens.pop() === true;
+      if (holes.length && c === "{") holes[holes.length - 1]++;
+      if (holes.length && c === "}") holes[holes.length - 1]--;
+      code += c;
+      i++;
+    }
+  }
+  return { code, strings, unsure };
+}
+
+/** The paths a script of the Live page imports, and what in it cannot be followed. Only a plain quoted relative path counts. */
+function importsOf(src) {
+  const { code, strings, unsure } = codeOnly(src), paths = [], refused = [...unsure];
+  if (/[\u2028\u2029]/.test(src)) refused.push("a U+2028 or U+2029 character, which ends a line unseen");
+  const take = (n, what) => {
+    const s = n === undefined ? null : strings[Number(n)];
+    const m = s && s.q !== "`" && /^(\.{1,2}\/[^?#\\]+)(\?v=[0-9a-f]{10})?$/.exec(s.text); // the query is the build's own version mark
+    if (m) paths.push([m[1], m[2] ?? ""]);
+    else refused.push(what);
+  };
+  for (const m of code.matchAll(/(?<![\w$]|(?<!\.\.)\.)(import|export)(?![\w$])/g)) {
+    const rest = code.slice(m.index, m.index + 400), what = rest.split(/[;\r\n]/)[0].replace(/§(\d+) ?/g, (_, n) => strings[n].q + strings[n].text + strings[n].q).slice(0, 80);
+    if (m[1] === "import") {
+      if (/^import\s*\./.test(rest)) continue; // import.meta
+      if (/^import[\s¤]*\(/.test(rest)) take(/^import\s*\(\s*§(\d+) \s*\)/.exec(rest)?.[1], what);
+      else take(/^import\s*(?:[\w$\s,{}*]*?\bfrom\s*)?§(\d+)/.exec(rest)?.[1], what);
+    } else if (/^export[\s¤]*[{*]/.test(rest)) {
+      const list = /^export\s*(\{[\w$\s,]*\}|\*(?:\s*as\s+[\w$]+)?)/.exec(rest);
+      if (!list) refused.push(what);
+      else if (list[1][0] === "*" || /^[\s¤]*from(?![\w$])/.test(rest.slice(list[0].length))) take(/^\s*from\s*§(\d+)/.exec(rest.slice(list[0].length))?.[1], what);
+    }
+  }
+  return { paths, refused };
+}
+
+/**
+ * The scripts the Live page loads have their own budget (ADR-0209): everything its one script reaches by imports, the weather's included. An
+ * import that cannot be followed, a file that is not there, or one file asked for under two addresses (two fetches) is a problem and not a
+ * smaller sum; only the weather's script may be missing, while its switch is off. Cloudflare's visit script comes from Cloudflare and is in neither budget.
+ */
+export function liveScripts(out, { weather = true } = {}) {
+  const files = [], problems = [], seen = new Map(); // file: the query it was first asked with
+  const walk = (file, query) => {
+    if (seen.has(file)) {
+      if (seen.get(file) !== query) problems.push(`size: ${file.slice(out.length + 1)} is imported under two addresses, so it is fetched twice`);
+      return;
+    }
+    seen.set(file, query);
+    if (!existsSync(file)) {
+      if (weather || file !== join(out, "live-weather.js")) problems.push(`size: the Live page imports a script that is not built: ${file.slice(out.length + 1)}`);
+      return;
+    }
+    files.push(file);
+    const { paths, refused } = importsOf(readFileSync(file, "utf8"));
+    for (const what of refused) problems.push(`size: ${file.slice(out.length + 1)} has an import the budget cannot follow: ${what}`);
+    for (const [path, asked] of paths) walk(join(dirname(file), path), asked);
+  };
+  walk(join(out, "live.js"), null); // the page names the entry: a script that imports it back is reported too
+  return { files, problems };
+}
 
 /** All .js files under a directory (the scripts a page loads: the page script, the rig and the tour). */
 function jsFiles(dir) {
@@ -28,9 +142,13 @@ function jsFiles(dir) {
 }
 
 /** Problems with the size budget: the scripts together (gzipped) and the largest home page (as sent, not gzipped). */
-export function sizeProblems({ pages, out }, limits = BUDGET) {
-  const problems = [];
-  const scripts = jsFiles(out).reduce((n, file) => n + gzipSync(readFileSync(file)).length, 0);
+export function sizeProblems({ pages, out, weather }, limits = BUDGET) {
+  const size = (files) => files.reduce((n, file) => n + gzipSync(readFileSync(file)).length, 0);
+  const { files: reached, problems } = liveScripts(out, { weather });
+  // a script Live shares with other pages counts in both
+  const scripts = size(jsFiles(out).filter((f) => !(reached.includes(f) && /[\\/]live[\w-]*\.js$/.test(f))));
+  const live = size(reached);
+  if (live > limits.liveGzip) problems.push(`size: the scripts of the Live page are ${(live / 1024).toFixed(1)} KB gzipped, over the budget of ${(limits.liveGzip / 1024).toFixed(0)} KB`);
   if (scripts > limits.scriptsGzip) problems.push(`size: the scripts are ${(scripts / 1024).toFixed(1)} KB gzipped, over the budget of ${(limits.scriptsGzip / 1024).toFixed(0)} KB`);
   for (const p of pages) {
     if (!LANGS.some((l) => PATHS[l].home === p.path)) continue;
@@ -66,7 +184,7 @@ const OUTDATED = [
   [/the left mouse button|nút trái chuột|マウスの左ボタン/, "'the left mouse button' (since 0.3.0 the app reads the primary button, the one you click with)"],
   [/(are|is) in English and Vietnamese\b(?! and)|are in English and Vietnamese only|bằng tiếng Anh và tiếng Việt\.|英語とベトナム語です/, "'English and Vietnamese only' (the app has spoken Japanese since 0.3.0)"],
   [/quiet hours|chattiness|giờ yên tĩnh|mức nói nhiều|静かな時間帯|おしゃべり度/i, "'quiet hours' or 'chattiness' (0.3.2 removed both settings: Peak decides, and it is quiet at night)"],
-  [/(Gemini, Claude (or|and) OpenAI)|(Gemini、Claude、OpenAI)|(Gemini, Claude hoặc OpenAI)|(three (AI )?brains)/i, "three brains (Groq is the fourth since 0.3.0)"],
+  [/Gemini(, |、)Groq|(four (AI )?brains)/i, "Groq as a brain (0.12.0 removed it)"],
   // 0.4.0 (ADR-0056, ADR-0057, ADR-0059): Peak is not a character who needs you, and nothing here is a health claim
   [/\blonel(y|iness)\b|cô đơn|さみし|寂し|さびし/i, "'lonely' (0.4.0: your absence costs nothing; there is no lonely state; no claim about loneliness)"],
   [/\bstreaks?\b|chuỗi ngày|連続/i, "a streak (0.4.0 removed streaks and the counting of days)"],
@@ -175,7 +293,7 @@ export function check({ ctx, pages, files, out }) {
     }
   }
 
-  // the promises: each is on the home page and the privacy page in every language, and each is backed by a sentence of the README
+  // the promises: each is on the home page in every language and backed by a sentence of the README; the privacy page keeps the first (ADR-0210)
   const BACKING = {
     pr1: [/never reads what you type/i, "README.md: 'never reads what you type'"],
     pr2: [/absence costs nothing/i, "README.md: 'Your absence costs nothing'"],
@@ -190,15 +308,15 @@ export function check({ ctx, pages, files, out }) {
   }
   if (!existsSync(join(ROOT, "docs", "charter.md"))) bad("docs/charter.md does not exist: the promises link to it");
   for (const lang of LANGS) {
-    for (const path of [PATHS[lang].home, PATHS[lang].privacy]) {
+    for (const [path, wanted] of [[PATHS[lang].home, PROMISES], [PATHS[lang].privacy, PROMISES.slice(0, 1)]]) {
       const html = byPath.get(path).html;
-      for (const k of PROMISES) {
+      for (const k of wanted) {
         const text = HTML_KEYS.has(k) ? STRINGS[lang][k] : esc(STRINGS[lang][k]);
         if (!html.includes(text)) bad(`${path}: the promise ${k} is not on the page`);
       }
-      if (!html.includes(`href="${CHARTER_URL}"`)) bad(`${path}: there is no link to the charter`);
-      if (path === PATHS[lang].privacy && !html.includes(`href="${RESEARCH_URL}"`)) bad(`${path}: there is no link to the research (ADR-0062: a link, not a page)`);
     }
+    if (!byPath.get(PATHS[lang].home).html.includes(`href="${CHARTER_URL}"`)) bad(`${PATHS[lang].home}: there is no link to the charter`);
+    if (!byPath.get(PATHS[lang].privacy).html.includes(`href="${PRIVACY_DOC_URL}"`)) bad(`${PATHS[lang].privacy}: there is no link to docs/privacy.md, which has the long version`);
   }
 
   // the download buttons are the installer itself, not the release page (ADR-0065); the release page is one small link away
@@ -321,8 +439,11 @@ export function check({ ctx, pages, files, out }) {
   if (ctx.measurement) {
     for (const p of [...measurementProblems(ctx.measurement), ...clarityProblems(ctx.measurement)]) bad(p);
     // Microsoft Clarity (ADR-0118): one loader per page when it is on, with the id of measurement.json and no other address; nothing of it when it is off
+    const livePaths = new Set(LANGS.map((l) => PATHS[l].live));
     for (const p of pages) {
       const loaders = [...p.html.matchAll(/<script id="clarity-loader">([\s\S]*?)<\/script>/g)];
+      // the Live pages carry the count of visits alone, whatever the switch says (the author, ADR-0209)
+      if (livePaths.has(p.path)) { if (loaders.length || /clarity\.ms|clarity-loader|consent-strip/.test(p.html.replace(/<style[\s\S]*?<\/style>/g, ""))) bad(`${p.path}: a Live page carries something of Microsoft Clarity`); continue; }
       if (clarityOn(ctx)) {
         if (loaders.length !== 1) { bad(`${p.path}: Clarity is on but the page has ${loaders.length} loaders (one is needed)`); continue; }
         const code = loaders[0][1];
@@ -335,6 +456,17 @@ export function check({ ctx, pages, files, out }) {
       } else if (loaders.length || /clarity\.ms|clarity-loader|consent-strip/.test(p.html.replace(/<style[\s\S]*?<\/style>/g, ""))) bad(`${p.path}: Clarity is off in measurement.json but the page carries something of it`);
     }
     for (const lang of LANGS) if (!clarityOn(ctx) && /Clarity/.test(byPath.get(PATHS[lang].privacy).html)) bad(PATHS[lang].privacy + ": the page names Microsoft Clarity while it is off");
+    // the weather (ADR-0209): while it is on, each Live page links its credit, the privacy page of that language says what is asked and links
+    // MET Norway and the licence, and the Live page still names neither the place nor the weather; while it is off, there is no credit link
+    for (const lang of LANGS) {
+      const live = byPath.get(PATHS[lang].live).html, privacy = byPath.get(PATHS[lang].privacy).html;
+      const credit = live.includes(`href="${PATHS[lang].privacy}#live"`);
+      if (credit !== Boolean(ctx.weather?.on)) bad(`${PATHS[lang].live}: the credit link does not follow the weather switch`);
+      if (!ctx.weather?.on) continue;
+      if (!privacy.includes('<section id="live">') || !privacy.includes(`<a href="${MET_URL}">MET Norway</a>`) || !privacy.includes(`<a href="${LICENCE_URL}">CC BY 4.0</a>`)) bad(`${PATHS[lang].privacy}: the Live part with the links to MET Norway and CC BY 4.0 is missing`);
+      const said = live.replace(/<script (type="application\/json"|id="live-early")[\s\S]*?<\/script>/g, "").replace(/ data-weather="[^"]*"/, "").match(/Hanoi|Hà Nội|ハノイ|MET Norway|\bweather\b|thời tiết|天気/i);
+      if (said) bad(`${PATHS[lang].live}: the Live page says "${said[0]}"`);
+    }
     for (const p of pages) {
       const tags = [...p.html.matchAll(/<script[^>]*\ssrc="(https?:[^"]*)"[^>]*>/g)];
       for (const t of tags) if (!(webAnalyticsManual(ctx) && t[1] === BEACON_SRC)) bad(`${p.path}: a script from a third party: ${t[1]} (ADR-0096 lists the only one allowed)`);
@@ -345,7 +477,8 @@ export function check({ ctx, pages, files, out }) {
     }
     for (const lang of LANGS) {
       const pv = byPath.get(PATHS[lang].privacy).html;
-      if (!pv.includes(esc(siteParagraph(lang, ctx)))) bad(PATHS[lang].privacy + ": the paragraph about this website is not the one composed from what the build does");
+      const words = pv.replace(/<\/?a\b[^>]*>/g, "");
+      if (siteTexts(lang, ctx).some((t) => !words.includes(esc(t)))) bad(PATHS[lang].privacy + ": the part about this website is not the one composed from what the build does");
       if (!byPath.get(PATHS[lang].stickers).html.includes(esc(stickerNote(lang, ctx)))) bad(PATHS[lang].stickers + ": the note about what is sent is not the one composed from what the build does");
       if (!webAnalyticsOn(ctx) && /Web Analytics/.test(pv)) bad(PATHS[lang].privacy + ": the page names Cloudflare Web Analytics while it is off");
       if (webAnalyticsOn(ctx) && /no analytics|không có công cụ phân tích|アクセス解析も行いません/.test(pv)) bad(PATHS[lang].privacy + ": the visit count is on but the page says there is no analytics");
@@ -482,7 +615,7 @@ export function check({ ctx, pages, files, out }) {
   if (!files["llms.txt"].includes(PATHS.feed)) bad("llms.txt does not mention the changelog feed");
 
   for (const f of ["llms.txt", "llms-full.txt"]) {
-    for (const word of ["Japanese", "Gemini, Groq, Claude, OpenAI", "Free tiers with limits: Gemini and Groq"]) {
+    for (const word of ["Japanese", "Gemini, Claude, OpenAI", "Gemini has an unpaid tier (with limits); Claude and OpenAI are paid"]) {
       if (!files[f].includes(word)) bad(`${f}: does not state "${word}"`);
     }
   }
@@ -761,7 +894,7 @@ export function check({ ctx, pages, files, out }) {
   for (const f of ["sitemap.xml", "robots.txt", "llms.txt", "llms-full.txt"]) if (!files[f] || files[f].length < 50) bad(`${f} is missing or empty`);
   if (!existsSync(join(out, "404.html"))) bad("404.html is missing");
 
-  problems.push(...sizeProblems({ pages, out }));
+  problems.push(...sizeProblems({ pages, out, weather: ctx.weather.on }));
   if (problems.length) {
     throw new Error(`The site did not pass its checks (${problems.length}):\n  - ${problems.join("\n  - ")}`);
   }

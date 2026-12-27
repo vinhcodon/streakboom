@@ -80,3 +80,5 @@ Order proposed: T0a, T0b, T1, T2d, T2a, T2b, T2c, T3a, T3b, T3c, then T4-T6. T2d
 
 ## Consequences
 - **Not verified (V-213):** nothing is built or run. Observed by source and unconfirmed in use: the solo bubble input sends on Enter with no composition guard (also on `main`); the return of waiting messages to the box is sent once and a failure is ignored. Unknown: whether a window's showing can be gated before it takes focus; what destroying a window during a composition does; whether an input method delivers that Enter.
+
+**Author's note, 2026-12-23 ("Dậy và né ra", Vinh):** row 29: nothing wakes Peak for Paws, except that Peak yields when the box would cover it (ADR-0161 point 2).

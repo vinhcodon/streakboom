@@ -1,14 +1,14 @@
 // Tests of the sticker pages and the short menu (ADR-0051, ADR-0053). Run: node --test scripts/site/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { STICKER_DIR, fontNames, loadStickers, needsReviewNote, stickerUrl } from "./stickers.mjs";
+import { tmpDir } from "./tmp.mjs";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "sb-st-"));
+const tmp = () => tmpDir("sb-st-");
 const real = loadStickers();
 const out = join(tmp(), "_site");
 const r = build({ out });
@@ -208,7 +208,7 @@ test("the duo stickers (ADR-0129) follow set-v2 as normal stickers: the next num
 
 test("a duo set that is not right stops the build with the reason: a slug that is not an address, a file that is not the slug, a missing picture, a text missing in a language, another licence", async () => {
   const { EXTRA_SETS } = await import("./stickers.mjs");
-  const dir = mkdtempSync(join(tmpdir(), "sb-duo-"));
+  const dir = tmpDir("sb-duo-");
   cpSync(EXTRA_SETS[0], dir, { recursive: true });
   const file = join(dir, "manifest.json");
   const orig = readFileSync(file, "utf8");
@@ -227,7 +227,7 @@ test("a duo set that is not right stops the build with the reason: a slug that i
 });
 
 test("the build serves the four duo pictures in the three languages under their numbers, lists them on every sticker page and in the sitemap, and says the English and Japanese lines are unread", () => {
-  const b = build({ out: join(mkdtempSync(join(tmpdir(), "sb-duo-b-")), "_site") });
+  const b = build({ out: join(tmpDir("sb-duo-b-"), "_site") });
   for (const lang of ["vi", "en", "ja"]) for (const n of ["35", "36", "37", "38"]) assert.ok(existsSync(join(b.out, "assets", "stickers", lang, n + ".png")), lang + " " + n);
   for (const path of ["/stickers/", "/vi/stickers/", "/ja/stickers/"]) {
     const h = b.pages.find((p) => p.path === path).html;

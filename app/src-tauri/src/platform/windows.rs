@@ -113,8 +113,54 @@ pub fn precise_sleep(ms: u64) {
     });
 }
 
+/// The system handle (the HWND) of one of the program's own windows, as the number the functions below take; None if Tauri cannot give it.
+pub fn own_handle(win: &WebviewWindow) -> Option<isize> {
+    win.hwnd().ok().map(|h| h.0 as isize)
+}
+
 /// Show a window without making it the active one (`SW_SHOWNOACTIVATE`), so that Peak reappearing by itself never takes
 /// the keyboard focus. If the call fails, it is an ordinary `show`.
+/// Hide a window with the system call (`SW_HIDE`). A window shown by `show_without_activating` is shown behind the back of the window library, whose own
+/// flag still says hidden, so its `hide` does nothing (found in DU-12: Peak was sent in and stayed on the screen). The pair must be the same kind of call.
+pub fn hide_window(win: &WebviewWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+    if let Ok(hwnd) = win.hwnd() {
+        // SAFETY: a plain call with the window handle of our own window; no pointers are passed.
+        unsafe { ShowWindow(hwnd.0 as _, SW_HIDE) };
+        return;
+    }
+    let _ = win.hide();
+}
+
+/// Show an interactive window with the system call and ask for the keyboard (B1, ADR-0173). The answer is read back, never assumed from the
+/// call: `Ok` only when the window is shown and is the foreground window afterwards, `Err` with what failed otherwise.
+pub fn show_taking_keyboard(win: &WebviewWindow) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOW};
+    let Ok(hwnd) = win.hwnd() else { return Err("no window handle".into()) };
+    // SAFETY: a plain call with the window handle of our own window; no pointers are passed.
+    unsafe { ShowWindow(hwnd.0 as _, SW_SHOW) };
+    take_keyboard(win)
+}
+
+/// Ask Windows to give a shown window of ours the keyboard (the foreground), and read back whether it did. Windows may refuse when another
+/// program is in front and the person did not act on ours: that is an `Err`, not a success.
+pub fn take_keyboard(win: &WebviewWindow) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindowVisible, SetForegroundWindow};
+    let Ok(hwnd) = win.hwnd() else { return Err("no window handle".into()) };
+    let h = hwnd.0 as _;
+    // SAFETY: plain calls with the window handle of our own window; no pointers are passed.
+    unsafe {
+        if IsWindowVisible(h) == 0 {
+            return Err("the window is not shown".into());
+        }
+        if GetForegroundWindow() == h {
+            return Ok(());
+        }
+        SetForegroundWindow(h);
+        if GetForegroundWindow() == h { Ok(()) } else { Err("refused: another window keeps the keyboard".into()) }
+    }
+}
+
 pub fn show_without_activating(win: &WebviewWindow) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
     if let Ok(hwnd) = win.hwnd() {
@@ -133,7 +179,7 @@ fn hit_window(x: i32, y: i32) -> isize {
     hit_window_past(x, y, false)
 }
 
-/// The same, and with `past_own` Peak's own windows are looked through too (ADR-0199): the ground is what lies under Peak, as
+/// The same, and with `past_own` Peak's own windows are looked through too (ADR-0215): the ground is what lies under Peak, as
 /// on the Mac, where the list of windows leaves ours out. Without it a ground map taken while Peak covered a window's top edge
 /// put that edge a cell too low (the coordinator's run on Windows, 2026-12-10: `edge at 417` for a top at 375). A skipped
 /// window is followed by the next window down the stacking order that holds the point (shown, enabled, not click-through,
@@ -185,7 +231,7 @@ fn hit_window_past(x: i32, y: i32, past_own: bool) -> isize {
     }
 }
 
-/// The kind of thing at a physical point of the screen; Peak's own windows are looked through (ADR-0199).
+/// The kind of thing at a physical point of the screen; Peak's own windows are looked through (ADR-0215).
 pub fn ground_of_point(x: i32, y: i32) -> Ground {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;

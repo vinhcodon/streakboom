@@ -1,6 +1,6 @@
 # Onboarding Flow: Naive Pet to Brained Pet
 
-How a new user goes from a pet that only says scripted lines to one that talks with the user's own key (Gemini, Groq, Claude or OpenAI). Everything here is implemented unless marked otherwise. Decisions behind it: ADR-0002, ADR-0007, ADR-0008, ADR-0009, ADR-0018, ADR-0019 in [`../docs/decisions/`](../docs/decisions/README.md).
+How a new user goes from a pet that only says scripted lines to one that talks with the user's own key (Gemini, Claude or OpenAI; Groq was retired by ADR-0150). Everything here is implemented unless marked otherwise. Decisions behind it: ADR-0002, ADR-0007, ADR-0008, ADR-0009, ADR-0018, ADR-0019 in [`../docs/decisions/`](../docs/decisions/README.md).
 
 ## Principles
 1. The pet is alive and charming before any key is requested.
@@ -30,9 +30,9 @@ How a new user goes from a pet that only says scripted lines to one that talks w
 - "Later" snoozes the request for 2 days, after which a single gentle re-ask is allowed; at most 3 asks in total. The card also closes itself after a few seconds if ignored.
 
 ### S3. Brain page of the settings window
-- A choice of brain at the top: **Gemini (Google)**, **Groq**, **Claude (Anthropic)**, **OpenAI (ChatGPT API)**, each with a small tag (free tier or paid). A tick marks the one in use, and a fixed line shows "Answering with: brain, model" and today's use against the daily caps.
+- A choice of brain at the top: **Gemini (Google)**, **Claude (Anthropic)**, **OpenAI (ChatGPT API)**, each with a small tag (free tier or paid). A tick marks the one in use, and a fixed line shows "Answering with: brain, model" and today's use against the daily caps.
 - For the chosen brain, three steps: open the provider's console in the browser (a button), create an API key (Claude and OpenAI first need credit or a payment method), paste it below.
-- A cost note (Gemini and Groq: a free tier, Gemini with no card to start; Claude and OpenAI: billed per use, with a tip to set a low monthly spend limit), an "I am 18 or older" checkbox, and a data note that names the right company, sit above the key field. If another brain is already in use, a checkbox "Use this brain right after connecting" decides whether the new key takes over.
+- A cost note (Gemini: a free tier, with no card to start; Claude and OpenAI: billed per use, with a tip to set a low monthly spend limit), an "I am 18 or older" checkbox, and a data note that names the right company, sit above the key field. If another brain is already in use, a checkbox "Use this brain right after connecting" decides whether the new key takes over.
 - Privacy note: "Your key stays on this computer and is only sent to [the provider]." Tip: create a key just for the pet, so it is easy to revoke.
 - Optional: choose a model from the list the key can use (once a plausible key is typed); "Automatic" is the default and prefers small, fast models.
 - A stored but unused brain shows "Use this brain" and can be removed on its own.
@@ -53,7 +53,7 @@ How a new user goes from a pet that only says scripted lines to one that talks w
 - Free-text chat in one bubble that morphs: type; then the user's line small above and animated dots while the pet thinks; then the answer appears word by word. An idle chat closes by itself after 12 seconds (20 after an answer) but never while there is text in the box.
 - The chat answers in the language the user writes in (ADR-0015). Each answer carries a feeling, and the pet acts it out for 1.4 to 2.8 seconds: happy, warm, sassy (not in the Gentle tone), surprised, curious or sad, otherwise a small nod (ADR-0016).
 - Every 4 chat messages a small request notes up to 3 short lasting facts about the user (on by default, with an off switch; they go to the active provider with chats; the user can edit or delete each one). Memory is used in chats the user starts, never in the pet's unprompted lines.
-- Proactive lines: about half are written by the model, within a daily cap (60 typed chat turns and 6 proactive lines per local day, plus a separate cap of 20 background fact-noting requests, ADR-0027). When the chat cap is reached the pet says so in character (several variations, no numbers); any failure silently falls back to a scripted line.
+- Proactive lines: about half are written by the model, within a daily cap (60 typed chat turns, or 120 on a day Paws has joined (ADR-0205), and 6 proactive lines per local day, plus a separate cap of 20 background fact-noting requests, ADR-0027). When the chat cap is reached the pet says so in character (several variations, no numbers); any failure silently falls back to a scripted line.
 - Settings (tray menu), six pages: General (language, start with Windows, update mode: install automatically, ask first (default) or do not check), Personality (Gentle tone), Brain, Memory ("What the pet remembers"), Privacy (usage stats, Copy stats) and About (version, a link that opens streakboom.com in the default browser, update check, the tour).
 - If the key is later rejected, the text box turns off with "My brain needs a new key" (clicking it opens the settings window on the Brain page) and the pet goes back to scripted lines instead of showing errors.
 

@@ -1,15 +1,15 @@
 // The comic version of the story: a comic page per chapter in the languages whose pictures exist (Vietnamese so far), the text/comic switch on both pages, the links, hreflang and the sitemap.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { PATHS } from "./pages.mjs";
 import { COMIC, COMIC_KIND, comicImage } from "../../site/comic.mjs";
+import { tmpDir } from "./tmp.mjs";
 
-const b = build({ out: join(mkdtempSync(join(tmpdir(), "sb-cm-")), "_site") });
+const b = build({ out: join(tmpDir("sb-cm-"), "_site") });
 const page = (c, path) => c.pages.find((p) => p.path === path);
 const tryRun = (mutate) => { const c = { ctx: { ...b.ctx }, pages: b.pages.map((p) => ({ ...p })), files: { ...b.files }, out: b.out }; mutate(c); return () => check(c); };
 const KINDS = ["story", "story2", "story3"];
@@ -59,7 +59,7 @@ test("on a comic page the chapter list and the next and back links lead to the o
   assert.deepEqual(next(page(b, PATHS.vi.comic3).html), [PATHS.vi.comic2]);
 });
 
-test("honest and safe: every comic page says the pictures are AI-made; Chapter 2's comic carries the note that it is a story and Peak is the only desktop character; no promise, no download", () => {
+test("honest and safe: every comic page says the pictures are AI-made; Chapter 2's comic carries the note that it is a story and that Paws visits only when invited; no promise, no download", () => {
   for (const kind of KINDS) {
     const h = page(b, PATHS.vi[COMIC_KIND[kind]]).html, art = text(h.match(/<article[\s\S]*?<\/article>/)[0]);
     assert.match(art, /do AI vẽ, theo ý tưởng và lời của Vinh Codon/);
@@ -67,7 +67,7 @@ test("honest and safe: every comic page says the pictures are AI-made; Chapter 2
     assert.doesNotMatch(art, /sắp ra mắt|sẽ có|coming soon|tải về|download|chữa lành|healing|therapy/i);
     assert.equal(h.includes('class="story-note"'), kind === "story2");
   }
-  assert.match(text(page(b, PATHS.vi.comic2).html), /Peak vẫn là nhân vật duy nhất trên màn hình máy tính/);
+  assert.match(text(page(b, PATHS.vi.comic2).html), /không phải mô tả ứng dụng; từ bản 0\.12\.0, Paws có thể ghé khung chat khi bạn mời/);
 });
 
 test("hreflang: Vietnamese and x-default on the same page; in the sitemap with its pictures; in llms.txt; the style serves full-bleed pictures on a phone", () => {

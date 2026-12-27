@@ -2,12 +2,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { build } from "../build-site.mjs";
+import { loadWeather } from "./weather.mjs";
 import { check } from "./checks.mjs";
 import { ROOT, parseChangelog } from "./facts.mjs";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { FEATURE_IDS, STRINGS } from "../../site/strings.mjs";
 import { HOW_FAQ } from "./pages.mjs";
+import { BEACON_SRC } from "./counting.mjs";
 
 const PATHS_HOME = { en: "/", vi: "/vi/", ja: "/ja/" };
 const r = build();
@@ -122,9 +125,9 @@ test("outdated wording in Japanese (the app is not in Japanese)", () => fails((c
   const p = page(c, "/ja/");
   p.html = p.html.replace("</main>", "<p>アプリの画面とPeakのセリフは英語とベトナム語です。</p></main>");
 }, /English and Vietnamese only/));
-test("three brains in llms.txt", () => fails((c) => {
-  c.files["llms.txt"] += "\nAn optional AI brain (Gemini, Claude or OpenAI).\n";
-}, /Groq is the fourth/));
+test("Groq as a brain in llms.txt", () => fails((c) => {
+  c.files["llms.txt"] += "\nAn optional AI brain (Gemini, Groq, Claude or OpenAI).\n";
+}, /0\.12\.0 removed it/));
 test("old wording may stay in the release notes of the changelog page", () => {
   const c = clone();
   const p = page(c, "/changelog/");
@@ -189,6 +192,54 @@ test("the size budget passes on the real site and fails when exceeded", async ()
   assert.ok(BUDGET.scriptsGzip === 30 * 1024 && BUDGET.homeHtml === 60 * 1024);
 });
 
+test("the Live budget counts what Live's script reaches by imports, and only that", async (t) => {
+  const { sizeProblems, liveScripts } = await import("./checks.mjs");
+  const out = mkdtempSync(join(tmpdir(), "live-budget-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  cpSync(r.out, out, { recursive: true });
+  const names = () => liveScripts(out).files.map((f) => basename(f)).sort();
+  const without = ["live-air.js", "live-day.js", "live-light.js", "live-still.js", "live.js"];
+  assert.deepEqual(names().filter((n) => n !== "live-weather.js"), without, "no cat rig: the painted page does not load it");
+  const limit = { scriptsGzip: 30 * 1024, homeHtml: 60 * 1024, liveGzip: 25 * 1024 }; // tighter than the real 30 KB, so that the rig alone would pass it
+  assert.deepEqual(sizeProblems({ pages: r.pages, out }, limit), []);
+  appendFileSync(join(out, "live.js"), 'import "./peak/draw.js?v=0123456789";\nimport { x } from "./peak/engine.js";\n');
+  assert.ok(names().includes("draw.js") && names().includes("engine.js") && names().includes("keys.js"), "an added import is counted, and what it imports");
+  assert.ok(sizeProblems({ pages: r.pages, out }, limit).some((m) => /Live page are/.test(m)), "and raises the sum");
+});
+
+test("an import the Live budget cannot follow fails the build, and so does a script that is not there", async (t) => {
+  const { liveScripts } = await import("./checks.mjs");
+  const out = mkdtempSync(join(tmpdir(), "live-imports-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  writeFileSync(join(out, "x.js"), "export const x = 1;\n");
+  const of = (body, options) => (writeFileSync(join(out, "live.js"), body), liveScripts(out, options));
+  for (const plain of ['import "./x.js";', "import { x } from './x.js';", 'import * as y from "./x.js?v=0123456789";', 'export * from "./x.js";', 'export { x } from "./x.js";', 'const y = await import("./x.js");']) {
+    const got = of(plain);
+    assert.deepEqual([got.problems, got.files.length], [[], 2], plain);
+  }
+  const bad = ["import(`./x.js`)", "import(path)", 'import(/* note */ "./x.js")', 'import("./x.js#v1")', 'import("./x.js?v=1")', 'import("./" + name)', 'import("/x.js")', 'import "x";', 'import x from /* c */ "./x.js";', 'export * from "./x.js#a";', "const s = `${await import(path)}`;"];
+  for (const body of bad) assert.match(of(body).problems.join(), /cannot follow/, body);
+  const quiet = [
+    '// import(path)\n/* import "x" from nowhere */',
+    'const a = "import(path)", b = ' + "'export * from x'" + ', c = `import(${a}) from "y"`;',
+    'const r = /["\']import\\(/g, half = a.length / 2; // import(path)\nconst url = "https://example.com/*";',
+    "export const from = 1; export function f(x) { return x.import(x) }",
+  ];
+  for (const body of quiet) assert.deepEqual(of(body).problems, [], body);
+  for (const end of ["\n", "\r\n", "\r"]) assert.match(of(['const a = 1; // note', "import(path)", ""].join(end)).problems.join(), /cannot follow/, "what follows a comment is still read, with " + JSON.stringify(end));
+  for (const end of ["\u2028", "\u2029"]) assert.match(of(`const a = 1; // note${end}import("./x.js");`).problems.join(), /U\+2028 or U\+2029/, "a line that ends with " + end.codePointAt(0).toString(16));
+  const two = of('import "./x.js?v=0123456789";\nimport "./x.js?v=1123456789";');
+  assert.match(two.problems.join(), /x\.js is imported under two addresses/);
+  assert.match(of('import "./x.js";\nawait import("./x.js?v=0123456789");').problems.join(), /two addresses/);
+  assert.deepEqual(of('import "./x.js?v=0123456789";\nawait import("./x.js?v=0123456789");').problems, []);
+  assert.match(of('import "./live.js";').problems.join(), /two addresses/);
+  // what was skipped without a word before, or could be read wrongly, is reported
+  for (const body of ['const all = [...import(path)];', 'const s = "open\nimport(path);', "if (a) /[/*]/.test(s); import(path);", 'if (a) /"/.test(s), x / 2; import(path);', "x++ / 2; import(path) / 3;", "const n = a.of / 2; import(path) / 3;", "/* never closed"]) assert.ok(of(body).problems.length, body);
+  assert.match(of('import "./gone.js";').problems.join(), /not built: gone\.js/);
+  assert.match(of('await import("./live-weather.js");', { weather: true }).problems.join(), /not built: live-weather\.js/);
+  assert.deepEqual(of('await import("./live-weather.js");', { weather: false }).problems, []);
+});
+
 test("a number of hand-written lines that differs from the README", () => fails((c) => {
   const p = page(c, "/ja/how-it-works/");
   p.html = p.html.replaceAll("265個", "182個");
@@ -199,7 +250,7 @@ test("a privacy page that lacks the sense under Peak's feet (README says it has 
 }, /under its feet/));
 test("the new sense is on the privacy pages in three languages", () => {
   const c = clone();
-  for (const [path, word] of [["/privacy/", "just under its feet"], ["/vi/privacy/", "dưới chân nó"], ["/ja/privacy/", "足元"]]) {
+  for (const [path, word] of [["/privacy/", "under its feet"], ["/vi/privacy/", "dưới chân nó"], ["/ja/privacy/", "足元"]]) {
     assert.ok(page(c, path).html.includes(word), `${path} mentions it`);
   }
 });
@@ -227,9 +278,10 @@ test("a memory number on the Japanese How it works page that differs from the RE
 // ADR-0048: the short home page, the promises, the split FAQ
 test("the home page is short: four feature lines, five questions, one update, no long blocks", () => {
   const c = clone();
-  for (const [path, words] of [["/", 920], ["/vi/", 1080]]) { // was 2,862 and 3,198 words before ADR-0048; English 800 to 920 and Vietnamese 950 to 1,080 for the Code signing policy (ADR-0076); Vietnamese 900 to 950 in 0.4.0 (ADR-0062: the mission lead, the adults line, the longer first sentence of the newest update)
+  for (const [path, words] of [["/", 960], ["/vi/", 1120]]) { // +40 each for the Peak's world section (ADR-0209, proposed); before that: was 2,862 and 3,198 words before ADR-0048; English 800 to 920 and Vietnamese 950 to 1,080 for the Code signing policy (ADR-0076); Vietnamese 900 to 950 in 0.4.0 (ADR-0062: the mission lead, the adults line, the longer first sentence of the newest update)
     const h = page(c, path).html;
-    assert.equal((h.match(/<article class="card">/g) || []).length, 4, `${path}: four feature lines`);
+    assert.equal((h.match(/<section id="features"[\s\S]*?<\/section>/)[0].match(/<article class="card">/g) || []).length, 4, `${path}: four feature lines`);
+    assert.equal((h.match(/<article class="card">/g) || []).length, 7, `${path}: and the three of Peak's world (ADR-0209), no other cards`);
     assert.equal((h.match(/<details>/g) || []).length, 5, `${path}: five questions`);
     assert.equal((h.match(/<li><h3>Streakboom /g) || []).length, 1, `${path}: the newest update only`);
     for (const id of ["glance", "not", "privacy"]) assert.ok(!h.includes(`<section id="${id}"`), `${path}: no ${id} block`);
@@ -250,10 +302,10 @@ test("a promise that is missing from the home page", () => fails((c) => {
   const p = page(c, "/ja/");
   p.html = p.html.replace("入力した内容も、画面に映っているものも、決して読みません。", "入力した内容は読みません。");
 }, /the promise pr1 is not on the page/));
-test("a promise that is missing from the top of the privacy page", () => fails((c) => {
+test("the first promise missing from the privacy page", () => fails((c) => {
   const p = page(c, "/privacy/");
-  p.html = p.html.replace("It works without AI, and if you add a brain the key is yours.", "It works.");
-}, /the promise pr3 is not on the page/));
+  p.html = p.html.replaceAll("It never reads what you type or what is on your screen.", "It reads little.");
+}, /the promise pr1 is not on the page/));
 test("a home page without the link to the charter", () => fails((c) => {
   const p = page(c, "/vi/");
   p.html = p.html.replace(/<a href="https:\/\/github\.com\/[^"]*\/docs\/charter\.md">/, '<a href="#">');
@@ -267,11 +319,12 @@ test("a FAQ answer that is not short", () => fails((c) => {
 }, /keep FAQ answers short/));
 
 // ADR-0054: the site follows 0.3.2
-test("the fifth promise is on the home page, the top of the privacy page and in llms-full.txt, in every language", () => {
+test("the fifth promise is on the home page and in llms-full.txt, in every language; the privacy page leaves it (ADR-0210)", () => {
   const c = clone();
-  for (const [path, word] of [["/", "keeps still and quiet"], ["/privacy/", "keeps still and quiet"], ["/vi/", "đứng yên và im lặng"], ["/vi/privacy/", "đứng yên và im lặng"], ["/ja/", "じっとして静かにしています。自分から"], ["/ja/privacy/", "じっとして静かにしています。自分から"]]) {
+  for (const [path, word] of [["/", "keeps still and quiet"], ["/vi/", "đứng yên và im lặng"], ["/ja/", "じっとして静かにしています。自分から"]]) {
     assert.ok(page(c, path).html.includes(word), `${path} has the promise`);
   }
+  assert.doesNotMatch(page(c, "/privacy/").html, /keeps still and quiet|absence costs nothing|not an assistant/);
   assert.match(page(c, "/").html, /Five things you can count on/);
   assert.match(c.files["llms-full.txt"], /## What Peak promises[\s\S]*keeps still and quiet[\s\S]*## What Streakboom is not/);
   // the promise is second, in the order of the charter
@@ -337,7 +390,7 @@ test("a lonely Peak, a streak, the pet's own menu and health claims cannot come 
 });
 test("the absence promise says it costs nothing, and the page says Made for adults (18+) under the download", () => {
   const c = clone();
-  for (const [path, word] of [["/", "Your absence costs nothing"], ["/privacy/", "Your absence costs nothing"], ["/vi/", "Bạn vắng mặt cũng không mất gì"], ["/ja/", "離れていても何も失いません"]]) {
+  for (const [path, word] of [["/", "Your absence costs nothing"], ["/vi/", "Bạn vắng mặt cũng không mất gì"], ["/ja/", "離れていても何も失いません"]]) {
     assert.ok(page(c, path).html.includes(word), `${path}: ${word}`);
   }
   for (const [path, word] of [["/", "Made for adults (18+)"], ["/vi/", "Dành cho người lớn (18+)"], ["/ja/", "大人（18歳以上）向け"]]) {
@@ -346,19 +399,11 @@ test("the absence promise says it costs nothing, and the page says Made for adul
   assert.match(page(c, "/how-it-works/").html, /Who is Streakboom for\?/);
   assert.match(c.files["llms-full.txt"], /made for adults \(18\+\)/i);
 });
-test("the right click pushes, the left click pokes, and the tray icon holds the menu", () => {
+test("the right click asks to step aside, the left click pokes, and the tray icon holds the menu", () => {
   const how = page(clone(), "/how-it-works/").html;
   assert.match(how, /<th>Left-click once<\/th>/);
-  assert.match(how, /<th>Right-click it<\/th><td>A push away from the pointer/);
+  assert.match(how, /<th>Right-click it<\/th><td>It looks at the pointer/);
   assert.match(how, /<th>The tray icon<\/th><td>A click shows or hides Peak/);
-});
-test("the research is a link to GitHub on the privacy pages, labelled as evidence, with no page of its own", () => {
-  const c = clone();
-  for (const path of ["/privacy/", "/vi/privacy/", "/ja/privacy/"]) assert.ok(page(c, path).html.includes("/tree/main/docs/foundation"), path);
-  assert.match(page(c, "/privacy/").html, /not claims about Peak/);
-  assert.match(c.files["llms-full.txt"], /evidence, not claims about Peak/);
-  assert.ok(!c.pages.some((p) => /research/.test(p.path)), "no research page");
-  fails((c2) => { const p = page(c2, "/vi/privacy/"); p.html = p.html.replaceAll("/tree/main/docs/foundation", "/x"); }, /no link to the research/);
 });
 test("the demo Peak shows a fright on a right click and says what the app does", () => {
   const js = readFileSync(join(ROOT, "site", "peak.js"), "utf8");
@@ -409,7 +454,7 @@ test("the Code signing policy is on every home page, says nothing is signed, and
   fails((c2) => { const p = page(c2, "/"); p.html = p.html.replace("Windows SmartScreen warns", "The installer is verified and Windows SmartScreen warns"); }, /claims more than is true/);
 });
 
-test("the story of Peak (ADR-0110): three pages, five voices each, the dialogue as a blockquote with its labels, the menu has four items with Story last, Install is in the footer", () => {
+test("the story of Peak (ADR-0110): three pages, five voices each, the dialogue as a blockquote with its labels, the menu has four items, Live first and Privacy last, Install is in the footer", () => {
   const c = clone();
   for (const [path, title, labels] of [["/story/", "I'm Peak", ["Him:", "Me:"]], ["/vi/story/", "Tôi là Peak", ["Anh ấy:", "Tôi:"]], ["/ja/story/", "わたしはPeak", ["彼：", "わたし："]]]) {
     const h = page(c, path).html;
@@ -419,7 +464,7 @@ test("the story of Peak (ADR-0110): three pages, five voices each, the dialogue 
     assert.match(h, /<blockquote>/, path + ": the dialogue");
     for (const l of labels) assert.ok(h.includes(`<strong>${l}</strong>`), path + ": label " + l);
     assert.equal((h.match(/<nav aria-label="Main">[\s\S]*?<\/nav>/)[0].match(/<a /g) || []).length, 4, path + ": four menu items");
-    assert.match(h, /<nav aria-label="Main">[\s\S]*href="\/(vi\/|ja\/)?story\/"[^>]*>[^<]*<\/a>\s*<\/nav>/, path + ": Story is the last item");
+    // ADR-0209 (proposed): Live first, then Story, Stickers, then Privacy, evenly spaced; How it works is in the footer    assert.match(h, /<nav aria-label="Main">\s*<a href="[^"]*live\/">[^<]*<\/a>\s*<a href="[^"]*story\/">[^<]*<\/a>\s*<a href="[^"]*stickers\/">[^<]*<\/a>\s*<a href="[^"]*privacy\/">/, path + ": the order of the menu");    assert.ok(/<footer[\s\S]*how-it-works\/[\s\S]*<\/footer>/.test(h), path + ": How it works is in the footer");
     assert.ok(!/<nav aria-label="Main">[\s\S]*#install[\s\S]*<\/nav>/.test(h), path + ": Install is not in the menu");
     assert.ok(/<footer[\s\S]*#install[\s\S]*<\/footer>/.test(h), path + ": Install is in the footer");
     assert.ok(!h.includes("/app.js"), path + ": no page script of the site");
@@ -446,4 +491,73 @@ test("the step-aside feature card and its gesture row are on the home, how-it-wo
     assert.ok(p(how).includes(title) && p(how).includes(row), lang + ": the card and the row on the how-it-works page");
   }
   assert.ok(c.files["llms-full.txt"].includes("Steps aside when asked"));
+});
+test("the home page has one section for Peak's world, right after the top: Live, Story, Stickers in the menu's order (ADR-0209)", () => {
+  const c = clone();
+  for (const base of ["/", "/vi/", "/ja/"]) {
+    const h = page(c, base).html;
+    const world = h.match(/<section id="world"[\s\S]*?<\/section>/)[0];
+    assert.deepEqual([...world.matchAll(/href="([^"]*)"/g)].map((m) => m[1]), [`${base}live/`, `${base}story/`, `${base}stickers/`], base);
+    assert.ok(h.indexOf('id="world"') < h.indexOf('id="promises"'), base + ": right after the top");
+  }
+});
+
+test("Live has one page a language, and under the picture only the credit and the download (ADR-0209)", () => {
+  for (const path of ["/live/", "/vi/live/", "/ja/live/"]) {
+    const foot = page(clone(), path).html.match(/<p class="live-foot">([\s\S]*?)<\/p>/)[1];
+    assert.match(foot, /^(<a [^>]*>[^<]*<\/a>( · )?){1,2}$/, path);
+    assert.ok(!clone().pages.some((p) => p.path === path + "still/"), path);
+  }
+});
+
+test("the weather on: credit link on each Live page, the privacy words with both links; off: none of it", () => {
+  try {
+    const off = build({ weather: false });
+    assert.ok(!page(off, "/vi/live/").html.includes("#live"));
+    assert.ok(!page(off, "/vi/privacy/").html.includes('id="live"'));
+    const on = build({ weather: true }); // build() runs the checks
+    for (const [lang, base, word] of [["en", "/", "Credits"], ["vi", "/vi/", "Nguồn"], ["ja", "/ja/", "出典"]]) {
+      assert.ok(page(on, base + "live/").html.includes(`<a href="${base}privacy/#live">${word}</a>`), lang);
+      assert.ok(page(on, base + "privacy/").html.includes('<section id="live">'), lang);
+    }
+    assert.throws(() => check({ ...on, pages: on.pages.map((p) => (p.path === "/vi/live/" ? { ...p, html: p.html.replace("</main>", "<p>Hà Nội</p></main>") } : p)) }), /says "Hà Nội"/);
+  } finally {
+    build(); // leave _site as the switch of the site says
+  }
+});
+
+test("the switch of the site is the file alone: no variable of the environment turns the weather on", () => {
+  const set = loadWeather().on;
+  process.env.STREAKBOOM_WEATHER = set ? "off" : "on"; // the opposite of the file
+  try {
+    const built = build();
+    assert.equal(built.ctx.weather.on, set);
+    assert.equal(page(built, "/vi/live/").html.includes("data-weather"), set);
+  } finally {
+    delete process.env.STREAKBOOM_WEATHER;
+  }
+});
+
+test("the menu's Live has a still dot, by style alone, and nothing else has it (ADR-0209)", () => {
+  const css = readFileSync(new URL("../../site/style.css", import.meta.url), "utf8");
+  const rules = css.match(/^[^\n{]*\/live\/"\]::after[^\n]*$/gm);
+  assert.equal(rules.length, 1);
+  assert.ok(rules[0].startsWith('.nav nav a[href$="/live/"]::after { content: "";'), "the header menu only, no text");
+  assert.ok(!/animation|transition/.test(rules[0]), "still");
+  for (const path of ["/", "/vi/", "/ja/"]) assert.ok(page(clone(), path).html.match(/<nav aria-label="Main">[\s\S]*?<\/nav>/)[0].includes('href="' + path + 'live/"'), path);
+});
+
+test("the menu fades only under 320 px, and its focus ring stays inside the scrolling row", () => {
+  const css = readFileSync(new URL("../../site/style.css", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+  const faded = [...css.matchAll(/\.nav nav \{[^}]*mask-image/g)];
+  assert.equal(faded.length, 1);
+  assert.ok(css.slice(0, faded[0].index).trimEnd().endsWith("@media (max-width: 319px) {"));
+  assert.match(css, /\.nav nav a:focus-visible \{ outline-offset: -3px; \}/);
+  assert.match(css, /\.nav nav:has\(:focus-visible\) \{ flex-wrap: wrap;/);
+});
+
+test("Live's pictures fade in (the painting quickly, the running picture slowly over it), none with reduced motion, and no rule keeps a painting hidden", () => {
+  const css = readFileSync(new URL("../../site/style.css", import.meta.url), "utf8");
+  assert.match(css, /\.live-stage > \.live-run \{ animation: live-up 1s; \}\r?\n\.live-stage > \.live-run\.over \{ animation-duration: 2s; \}\r?\n\.live-stage > img \{ animation: live-up \.4s; \}\r?\n@media \(prefers-reduced-motion: reduce\) \{ \.live-stage > \.live-run, \.live-stage > img \{ animation: none; \} \}/);
+  assert.doesNotMatch(css, /\.live-(scene|stage)[^{\n]*\{[^}]*opacity: *0/);
 });

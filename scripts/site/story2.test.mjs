@@ -1,14 +1,13 @@
 // Chapter 2 of the story (English and Vietnamese): the pages, the links between the chapters, hreflang and the sitemap, and the words that make it a story.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { STRINGS } from "../../site/strings.mjs";
+import { tmpDir } from "./tmp.mjs";
 
-const b = build({ out: join(mkdtempSync(join(tmpdir(), "sb-s2-")), "_site") });
+const b = build({ out: join(tmpDir("sb-s2-"), "_site") });
 const page = (c, path) => c.pages.find((p) => p.path === path);
 const tryRun = (mutate) => { const c = { ctx: { ...b.ctx }, pages: b.pages.map((p) => ({ ...p })), files: { ...b.files }, out: b.out }; mutate(c); return () => check(c); };
 const text = (h) => h.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, "\n");
@@ -34,11 +33,11 @@ test("Chapter 2 exists in English, Vietnamese and Japanese; the scene's own word
   }
 });
 
-test("it says it is a story and not a feature, and Peak the only desktop character; no promise of Paws in the app, no illustration claimed", () => {
+test("it says it is a story from an experiment, and that since 0.12.0 Paws can visit the chat when invited; no illustration claimed", () => {
   const en = text(page(b, "/story/chapter-2/").html), vi = text(page(b, "/vi/story/chapter-2/").html), ja = text(page(b, "/ja/story/chapter-2/").html);
-  assert.match(ja, /お知らせではなく、物語です。Pawsはアプリには入っていませんし、デスクトップにいるキャラクターは今もPeakだけです/);
-  assert.match(en, /not an announcement: Paws is not part of the app, and Peak is still the only desktop character/);
-  assert.match(vi, /không phải thông báo: Paws không nằm trong ứng dụng, và Peak vẫn là nhân vật duy nhất/);
+  assert.match(ja, /アプリの説明ではなく、物語です。0\.12\.0からは、招くとPawsがチャットに遊びに来ます/);
+  assert.match(en, /not a description of the app; since version 0\.12\.0, Paws can visit the chat when you invite it/);
+  assert.match(vi, /không phải mô tả ứng dụng; từ bản 0\.12\.0, Paws có thể ghé khung chat khi bạn mời/);
   // C4 gate G4: Paws never judges the person's speed; the old line about the same paragraph is gone
   assert.doesNotMatch(en, /same paragraph as last time|It was\. I finished/); assert.doesNotMatch(vi, /vẫn là cái đoạn lần trước|Đúng là cái đoạn lần trước|mình tới đúng lúc/);
   // Vinh's rewrite of Peak's two sections: Peak teases Paws and the bug, never the person; the old lines are gone
@@ -78,4 +77,10 @@ test("the build refuses: a missing link either way (also in Japanese), a wrong h
   assert.throws(tryRun((c) => { page(c, "/ja/story/").html = page(c, "/ja/story/").html.replace('<p class="story-next"><a href="/ja/story/chapter-2/">', '<p><a href="/ja/story/chapter-2/">'); }), /does not link to Chapter 2/);
   assert.throws(tryRun((c) => { const p = page(c, "/ja/story/chapter-2/"); p.html = p.html.replace('<link rel="alternate" hreflang="ja"', '<link rel="alternate" hreflang="zz"'); }), /hreflang is/);
   assert.throws(tryRun((c) => { const p = page(c, "/story/chapter-2/"); p.html = p.html.replace('class="story-note"', 'class="x"'); }), /note that this is a story/);
+});
+test("How it works links the sentence about Paws to Chapter 2, in each language", () => {
+  for (const [how, chapter] of [["/how-it-works/", "/story/chapter-2/"], ["/vi/how-it-works/", "/vi/story/chapter-2/"], ["/ja/how-it-works/", "/ja/story/chapter-2/"]]) {
+    const feature = page(b, how).html.split('<section id="features">')[1].split("<h3>")[3];
+    assert.ok(feature.includes(`<a href="${chapter}">`), how);
+  }
 });

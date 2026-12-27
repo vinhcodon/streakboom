@@ -150,6 +150,12 @@ code { background: var(--bg-alt); padding: 1px 6px; border-radius: 6px; font-siz
 .prose h2 { margin-top: 1.6em; font-size: 1.35rem; }
 .prose .lead { margin-bottom: 1.2em; }
 .checks li { margin: .5em 0; }
+/* the privacy page (ADR-0210): who receives what; on a narrow screen each row is read downwards */
+.who { width: 100%; border-collapse: collapse; margin: 0 0 14px; font-size: .95rem; }
+.who th, .who td { text-align: left; vertical-align: top; padding: 8px 10px 8px 0; border-top: 1px solid rgba(128, 128, 128, .3); }
+@media (max-width: 600px) { .who thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } .who tr { display: block; border-top: 1px solid rgba(128, 128, 128, .3); padding: 8px 0; } .who th, .who td { display: block; border: 0; padding: 2px 0; } }
+details ul { margin: 0 0 12px; padding-left: 20px; color: var(--muted); }
+details li { margin: .4em 0; overflow-wrap: anywhere; }
 
 details { background: var(--card); border-radius: var(--radius); padding: 4px 20px; margin: 10px 0; max-width: 760px; }
 summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
@@ -170,16 +176,15 @@ summary h3 { display: inline; font-size: inherit; font-weight: 600; margin: 0; }
 }
 
 /* The header: below 1000px the link row moves under the brand and the language links and scrolls sideways instead of
-   squeezing (the Japanese labels are long); the fade hints that there is more. */
+   squeezing (the Japanese labels are long). */
 .nav nav a { white-space: nowrap; }
+.nav nav a:focus-visible { outline-offset: -3px; } /* inside the link: the scrolling row would cut a ring around it */
 @media (max-width: 1000px) {
   .nav { flex-wrap: wrap; }
   .langs { margin-left: auto; }
   .nav nav {
     order: 3; flex-basis: 100%; margin-left: -10px; overflow-x: auto;
     scrollbar-width: none; -webkit-overflow-scrolling: touch;
-    -webkit-mask-image: linear-gradient(to right, #000 88%, transparent);
-    mask-image: linear-gradient(to right, #000 88%, transparent);
   }
   .nav nav::-webkit-scrollbar { display: none; }
 }
@@ -316,11 +321,11 @@ html[data-want="en"] a.lang[hreflang="en"], html[data-want="vi"] a.lang[hreflang
   .sticker-search-status { margin-top: 2px; }
   .sticker-recent, .sticker-popular { margin-bottom: 20px; }
 }
-/* the four menu links fit a phone from 360 px in the three languages, with no fade at the right edge (ADR-0053, amended); the fade and the swipe stay only for a window under 360 px */
+/* the four menu links fit a phone from 320 px in the three languages; only a window under that gets the fade at the right edge and the swipe (ADR-0053, ADR-0209) */
 @media (max-width: 760px) {
-  .nav nav { gap: 0; -webkit-mask-image: none; mask-image: none; }
+  .nav nav { gap: 0; }
 }
-@media (max-width: 359px) {
+@media (max-width: 319px) {
   .nav nav { -webkit-mask-image: linear-gradient(to right, #000 88%, transparent); mask-image: linear-gradient(to right, #000 88%, transparent); }
 }
 /* the tagline under the title of the home page: a fixed place of two lines, so a longer or shorter one moves nothing; no transition (ADR-0104) */
@@ -406,3 +411,35 @@ html[data-want="en"] a.lang[hreflang="en"], html[data-want="vi"] a.lang[hreflang
   .chapters-wide a:hover, .chapters-wide a:focus-visible { color: var(--ink); text-decoration: underline; }
   .chapters-wide a[aria-current="page"] { color: var(--ink); }
 }
+
+/* a row too narrow for the four links: with the keyboard in it, it wraps, so the link in focus is never half hidden or faded */
+@media (max-width: 359px) {
+  .nav nav:has(:focus-visible) { flex-wrap: wrap; -webkit-mask-image: none; mask-image: none; }
+}
+
+/* the Live page is one wide picture (ADR-0209) */
+/* the dot at Live's upper corner (ADR-0209): a mark of place, still, not of broadcasting. It takes its own room, so the space to the next item is measured from its halo */
+.nav nav a[href$="/live/"]::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 3px; vertical-align: .62em; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 3px rgba(245, 184, 61, .32); }
+/* The Live page: the painting fills the first screen under the header; the line and the link are small and quiet below it. */
+body:has(.live-scene) { overflow-x: clip; }
+.live-scene { position: relative; overflow: hidden; width: 100vw; margin-left: calc(50% - 50vw); height: calc(100vh - 124px); height: calc(100svh - 124px); min-height: 300px; background: #1f3a4c; }
+.live-stage { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 1672 / 941; }
+.live-stage.banded { -webkit-mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); }
+.live-stage > * { position: absolute; left: 0; top: 0; width: 100%; height: 100%; max-width: none; display: block; }
+/* Before a picture is there the frame is the wall's blue, and each picture comes up softly. With script the running picture, or the painting
+   of the hour where nothing can move; without script the one painting in the page (ADR-0209) */
+@keyframes live-up { from { opacity: 0; } }
+.live-stage noscript img { width: 100%; height: 100%; display: block; }
+/* The net for a picture that never comes (live.js marks the frame "run" only once one covers it): after ten seconds the day painting, by style alone. The
+   picture is named only inside the animation, so it is fetched only when it is shown, and it lies under anything the script puts up */
+@media (scripting: enabled) { .live-scene:not(.run) .live-stage::before { content: ""; position: absolute; inset: 0; background-size: 100% 100%; animation: live-net 1s 10s forwards; } }
+@keyframes live-net { from { opacity: 0; background-image: url(/assets/live/still-day.webp); } to { opacity: 1; background-image: url(/assets/live/still-day.webp); } }
+@media (prefers-reduced-motion: reduce) { .live-scene:not(.run) .live-stage::before { animation-duration: 0s; } }
+.live-run > * { display: block; max-width: none; }
+.live-stage > .live-run { animation: live-up 1s; }
+.live-stage > .live-run.over { animation-duration: 2s; }
+.live-stage > img { animation: live-up .4s; }
+@media (prefers-reduced-motion: reduce) { .live-stage > .live-run, .live-stage > img { animation: none; } }
+.live-foot { margin: 10px auto 18px; padding: 0 16px; max-width: 960px; text-align: center; font-size: 13px; color: var(--muted); }
+@media (max-width: 600px) { .live-scene { height: min(125vw, calc(100vh - 190px)); height: min(125vw, calc(100svh - 190px)); } }
+@media (min-width: 640px) { .grid.trio { grid-template-columns: repeat(3, 1fr); } }

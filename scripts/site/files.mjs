@@ -25,6 +25,7 @@ export function pageList(ctx = null) {
       const ch = COMIC[l].chapters[kind];
       return { path: PATHS[l][COMIC_KIND[kind]], alternates: alternatesFor(COMIC_KIND[kind]), images: [ch.cover, ...ch.pages].map((p) => ORIGIN + comicImage(l, p.file)) };
     })),
+    ...LANGS.map((l) => ({ path: PATHS[l].live, alternates: alternatesFor("live") })),
     { path: PATHS.changelog, alternates: [] },
   ];
 }
@@ -67,10 +68,13 @@ export function robots() {
 }
 
 /** Languages and AI brains, stated the same way in both llms files (the order of the brains is the app's). */
-export const BRAINS = [["Gemini", true], ["Groq", true], ["Claude", false], ["OpenAI", false]];
+export const BRAINS = [["Gemini", true], ["Claude", false], ["OpenAI", false]];
+// Google's terms in Google's own words, wherever the site says what a brain costs (ADR-0212)
+export const GEMINI_TERMS = "Google's Gemini API terms (effective 23 March 2026) say the API is for developers building \"for professional or business purposes, not for consumer use\", that users must be 18 or older, and that only paid services may be used when an app is made available to users in the EEA, Switzerland or the UK. They do not say how this applies when each person brings their own key: read them before you use a Gemini key. https://aistudio.google.com/docs/terms";
 const FACTS = `## Languages and AI brains
 - Languages of the app and Peak's built-in lines: English, Vietnamese and Japanese (Japanese is a beta, not yet read by a native speaker).
-- AI brains are optional and use your own API key, offered in this order: ${BRAINS.map(([n]) => n).join(", ")}. Free tiers with limits: ${BRAINS.filter(([, f]) => f).map(([n]) => n).join(" and ")}. Paid: ${BRAINS.filter(([, f]) => !f).map(([n]) => n).join(" and ")}. Gemini and Groq have been tried with a real key so far (the author's own try, on one machine); Claude and OpenAI have not.`;
+- AI brains are optional and use your own API key, offered in this order: ${BRAINS.map(([n]) => n).join(", ")}. ${BRAINS.filter(([, f]) => f).map(([n]) => n).join(" and ")} has an unpaid tier (with limits); ${BRAINS.filter(([, f]) => !f).map(([n]) => n).join(" and ")} are paid. ${GEMINI_TERMS} Only Gemini has been tried with a real key so far (the author's own try, on one machine); Claude and OpenAI have not.
+- Paws, a dog who visits Peak, can come to the chat when you invite it (from 0.12.0).`;
 
 const en = (key, ctx) => fill(STRINGS.en[key], ctx, "en");
 const bullets = (list, ctx) => list.map((t) => `- ${fill(t, ctx, "en")}`).join("\n");
@@ -79,7 +83,7 @@ const bullets = (list, ctx) => list.map((t) => `- ${fill(t, ctx, "en")}`).join("
 function stickerSection(ctx) {
   const set = ctx.stickers;
   const titles = set.stickers.map((st) => st.title.en).join(", ");
-  return `Peak stickers (${ORIGIN}/stickers/, also in Vietnamese and Japanese): ${set.stickers.length} free stickers of Peak (a few with Paws, Peak's dog) as PNG pictures, with the text on the image in the language of the page. Licence ${set.license}: free to use and share, also commercially, as long as you credit ${set.creator}. On the page you tap a sticker to copy it and paste it into a chat box (on a phone that supports it, Share sends it to a chat app). They are sent as pictures, not as sticker packs, and the set is not offered as a pack in any store. Nothing is recorded when a sticker is copied or shared. The stickers: ${titles}.`;
+  return `Peak stickers (${ORIGIN}/stickers/, also in Vietnamese and Japanese): ${set.stickers.length} free stickers of Peak (a few with Paws, a dog who visits Peak) as PNG pictures, with the text on the image in the language of the page. Licence ${set.license}: free to use and share, also commercially, as long as you credit ${set.creator}. On the page you tap a sticker to copy it and paste it into a chat box (on a phone that supports it, Share sends it to a chat app). They are sent as pictures, not as sticker packs, and the set is not offered as a pack in any store. Nothing is recorded when a sticker is copied or shared. The stickers: ${titles}.`;
 }
 
 export function llms(ctx) {
@@ -97,7 +101,7 @@ ${FACTS}
 - [Peak stickers](${ORIGIN}/stickers/): free stickers of Peak as pictures to copy into a chat, CC BY 4.0 (also /vi/stickers/ and /ja/stickers/)
 - [Privacy](${ORIGIN}/privacy/): what Streakboom keeps, what it sends and to whom, what Peak notices around it
 - [The story behind Peak](${ORIGIN}/story/): why Peak exists, told by its author Vinh Codon and by Peak (also /vi/story/ and /ja/story/)
-- [Paws drops by](${ORIGIN}/story/chapter-2/): chapter 2 of the story, a scene about an experiment with Paws, Peak's dog; a story, not a feature of the app (also /vi/story/chapter-2/ and /ja/story/chapter-2/)
+- [Paws drops by](${ORIGIN}/story/chapter-2/): chapter 2 of the story, a scene about an experiment with Paws, a dog who visits Peak; a story, not a feature of the app (also /vi/story/chapter-2/ and /ja/story/chapter-2/)
 - [Peak, scoot over](${ORIGIN}/story/chapter-3/): chapter 3 of the story, a small window, a name field and a cat in the way (also /vi/story/chapter-3/ and /ja/story/chapter-3/)
 - Comic versions of the three chapters, drawn by AI to the author's words (Vietnamese so far): [chapter 1](${ORIGIN}/vi/story/comic/), [chapter 2](${ORIGIN}/vi/story/chapter-2/comic/), [chapter 3](${ORIGIN}/vi/story/chapter-3/comic/); the text chapters are the full equivalent
 - [Changelog](${ORIGIN}/changelog/): release notes of every version
@@ -120,7 +124,11 @@ ${bullets(STRINGS.en.not_items, ctx)}
 }
 
 export function llmsFull(ctx) {
-  const sections = privacySections("en", ctx).map((s) => `### ${s.h}\n\n${s.p.join("\n\n")}`).join("\n\n");
+  // both layers: what is folded on the page is part of the text here
+  const list = (items) => (items?.length ? "\n\n" + items.map((i) => `- ${i}`).join("\n") : "");
+  const sections = privacySections("en", ctx)
+    .map((s) => `### ${s.h}\n\n${s.web ? [s.web.lead, ...s.web.rows.map((r) => `- ${r.join(": ")}`), ...s.web.more.map((i) => `- ${i}`)].join("\n") : s.p.join("\n\n") + list(s.more)}`)
+    .join("\n\n");
   const faq = faqPairs("en", ctx).map((p) => `### ${p.q}\n\n${p.a}`).join("\n\n");
   const recent = ctx.entries.slice(0, 1).map((e) => `### Streakboom ${e.version} (${e.date})${e.title ? ", " + e.title : ""}\n\n${e.items.map((i) => `- ${i}`).join("\n")}`).join("\n\n");
   return `# Streakboom: facts for assistants

@@ -32,7 +32,7 @@ export const COMIC = {
       story2: {
         n: 2,
         title: "Truyện tranh: Paws ghé chơi",
-        desc: "Chương 2 của câu chuyện đằng sau Peak, bản truyện tranh: Paws, chú chó, ghé chơi và xin canh một con bug. Một câu chuyện, không phải tính năng của ứng dụng.",
+        desc: "Chương 2 của câu chuyện đằng sau Peak, bản truyện tranh: Paws, chú chó, ghé chơi và xin canh một con bug. Một câu chuyện từ thử nghiệm.",
         cover: { file: "ch2-cover.webp", alt: "Bìa Streakboom Comics, số 2: Paws ghé chơi. Vinh uống nước bên máy tính; trên màn hình, Peak và Paws, chú chó, ngồi trên mép một cửa sổ nhỏ." },
         pages: [
           { file: "ch2-p1.webp", h: 1804, alt: "Trang 1: Vinh hỏi có muốn mời Paws vào nói chuyện không; Peak không nhúc nhích. Paws nhảy lên cạnh Peak và hỏi hai người đang nói chuyện gì. Chữ đầy đủ ở bản Đọc chữ." },

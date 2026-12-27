@@ -21,6 +21,8 @@ const KEY_SERVICE: &str = "streakboom";
 const KEY_USER_GEMINI: &str = "gemini-api-key";
 /// Groq was offered as a brain from 0.3 and retired by ADR-0150; its stored key is forgotten at every start (nothing to do when there is none).
 const KEY_USER_GROQ_RETIRED: &str = "groq-api-key";
+/// The second key of Paws that the duo prototype stored for Groq (the same name with `-paws`): forgotten with it.
+const KEY_USER_GROQ_PAWS_RETIRED: &str = "groq-api-key-paws";
 const KEY_USER_CLAUDE: &str = "claude-api-key";
 const KEY_USER_OPENAI: &str = "openai-api-key";
 const MAX_OUTPUT_TOKENS: u32 = 512;
@@ -155,11 +157,13 @@ pub fn split_mood(raw: &str) -> (String, String) {
         }
         Some((word, (s.len() - rest.len()) + end + 1))
     };
-    if let Some((w, n)) = tag(&text) {
+    // leading tags, one or several ("[sad] [ssad] ..."): the first known one is the mood; a misspelling that holds a known mood ("ssad") counts for it
+    let mut first = true;
+    while let Some((w, n)) = tag(&text) {
         let lead = text.len() - text.trim_start().len();
-        if MOODS.contains(&w.as_str()) {
-            mood = w;
-        }
+        let known = MOODS.iter().find(|m| **m == w).or_else(|| MOODS.iter().find(|m| w.contains(**m)));
+        if first { if let Some(m) = known { mood = (*m).to_string(); } }
+        first = false;
         text = text[lead + n..].trim_start().to_string();
     }
     // a tag the model put at the end instead
@@ -174,7 +178,16 @@ pub fn split_mood(raw: &str) -> (String, String) {
             }
         }
     }
-    (text, mood)
+    // a known mood tag in the middle of the words is taken out too, never shown
+    for m in MOODS {
+        let t = format!("[{m}]");
+        while let Some(i) = text.to_lowercase().find(&t) {
+            let end = i + t.len();
+            if mood == "neutral" { mood = m.to_string(); }
+            text = format!("{}{}", text[..i].trim_end(), if text[end..].starts_with(|c: char| c.is_whitespace() || c.is_ascii_punctuation()) { text[end..].to_string() } else { format!(" {}", &text[end..]) });
+        }
+    }
+    (text.trim().to_string(), mood)
 }
 
 /// The skills the model may name in a `[skill:name]` tag (spec 14, story S4): a closed list. Anything else in such a tag is removed
@@ -316,6 +329,34 @@ pub fn persona_layers(lang: &str, tier: u8, gentle: bool) -> Vec<PersonaLayer> {
         _ => {}
     }
     v
+}
+
+/// The layers of Paws (ADR-0140): its own voice in place of Peak's, then the locked layers every pet shares (language, safety, reply format).
+/// No closeness layer and no Japanese voice yet: those are written for Peak (the Paws voice in Japanese is not authored, V-180).
+pub fn persona_layers_paws(lang: &str, gentle: bool) -> Vec<PersonaLayer> {
+    let language = language_name(lang);
+    let mut v = vec![
+        layer("voice", false, include_str!("../persona/paws-voice.md")),
+        layer("language", true, &include_str!("../persona/language.md").replace("{language}", language)),
+        layer("core", true, include_str!("../persona/core.md")),
+    ];
+    if gentle {
+        v.push(layer("tone", false, include_str!("../persona/gentle.md")));
+    }
+    v.push(layer("mood", true, include_str!("../persona/mood.md")));
+    v
+}
+
+/// The situation layer of a talk between the person and two pets (ADR-0141, L3): built by the page for each call, appended last.
+pub fn with_situation(system: String, situation: Option<&str>) -> String {
+    match situation.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => format!("{system} {t}"),
+        None => system,
+    }
+}
+
+pub fn persona_paws(lang: &str, gentle: bool) -> String {
+    persona_layers_paws(lang, gentle).into_iter().map(|l| l.text).collect::<Vec<_>>().join(" ")
 }
 
 pub fn persona(lang: &str, tier: u8, gentle: bool) -> String {
@@ -750,8 +791,10 @@ pub fn store_key(p: Provider, key: &str) -> Result<(), AiError> {
 /// Forget the key of a brain that is no longer offered (Groq, ADR-0150). The key was stored by this app, so the app removes it; the
 /// person can also revoke it in Groq's console. Silent when there is none.
 pub fn forget_retired_keys() {
-    if let Ok(e) = keyring::Entry::new(KEY_SERVICE, KEY_USER_GROQ_RETIRED) {
-        let _ = e.delete_credential();
+    for user in [KEY_USER_GROQ_RETIRED, KEY_USER_GROQ_PAWS_RETIRED] {
+        if let Ok(e) = keyring::Entry::new(KEY_SERVICE, user) {
+            let _ = e.delete_credential();
+        }
     }
 }
 
@@ -760,6 +803,29 @@ pub fn load_key(p: Provider) -> Option<String> {
         .and_then(|e| e.get_password())
         .ok()
         .filter(|k| !k.is_empty())
+}
+
+// A second entry per provider for Paws (ADR-0140): "shared" is the default, a separate key is used only when it was stored.
+fn paws_user(p: Provider) -> String { format!("{}-paws", p.key_user()) }
+
+pub fn store_key_paws(p: Provider, key: &str) -> Result<(), AiError> {
+    keyring::Entry::new(KEY_SERVICE, &paws_user(p))
+        .and_then(|e| e.set_password(key.trim()))
+        .map_err(|_| AiError::new(Kind::Storage, "credential store"))
+}
+
+pub fn load_key_paws(p: Provider) -> Option<String> {
+    keyring::Entry::new(KEY_SERVICE, &paws_user(p)).and_then(|e| e.get_password()).ok().filter(|k| !k.is_empty())
+}
+
+/// The key Paws talks with: its own if it has one, else the shared key of the provider.
+pub fn load_key_for_paws(p: Provider) -> Option<String> { load_key_paws(p).or_else(|| load_key(p)) }
+
+pub fn delete_key_paws(p: Provider) -> Result<(), AiError> {
+    match keyring::Entry::new(KEY_SERVICE, &paws_user(p)).and_then(|e| e.delete_credential()) {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err(AiError::new(Kind::Storage, "credential store")),
+    }
 }
 
 pub fn delete_key(p: Provider) -> Result<(), AiError> {
@@ -793,6 +859,14 @@ mod tests {
     }
 
     #[test]
+    fn several_and_misspelt_mood_tags_never_reach_the_screen() {
+        assert_eq!(split_mood("[sad] [ssad] Oh dear."), ("Oh dear.".to_string(), "sad".to_string()));
+        assert_eq!(split_mood("[ssad] Oh dear.").1, "sad");
+        assert_eq!(split_mood("[giggly] Hello.").1, "neutral");
+        assert_eq!(split_mood("Hi [sad] there").0, "Hi there");
+    }
+
+    #[test]
     fn the_banter_rule_is_added_only_in_a_conversation_and_never_begs() {
         let base = persona("en", 2, false);
         assert_eq!(with_banter(base.clone(), false), base);
@@ -822,7 +896,24 @@ mod tests {
     fn the_persona_is_made_of_layer_files_and_its_words_did_not_change() {
         // RX-5 moved the persona into persona/*.md; this fingerprint is the persona as it was before (every language, tier
         // and tone). Changing a persona file is a decision: change this number with it. Changed by ADR-0059 (spec 12 section 3).
-        assert_eq!(persona_fingerprint(), 10709759574674597729); // the voice layer of Peak, second round: more wit (ADR-0151; ADR-0148 chose the first, before it ADR-0146 gave a budget of characters)
+        assert_eq!(persona_fingerprint(), 2247735217151151477); // how Peak and Paws call themselves in Vietnamese changes with the mood (ADR-0156); before it, the voice layer of Peak, second round: more wit (ADR-0151; ADR-0148 chose the first, before it ADR-0146 gave a budget of characters)
+    }
+
+    #[test]
+    fn paws_has_its_own_voice_and_the_same_locked_safety_and_format_layers() {
+        let paws = persona_layers_paws("en", false);
+        let peak = persona_layers("en", 2, false);
+        let by = |v: &[PersonaLayer], n: &str| v.iter().find(|l| l.name == n).map(|l| l.text.clone());
+        assert_ne!(by(&paws, "voice"), by(&peak, "voice")); // the two sound different (H-02)
+        for locked in ["language", "core", "mood"] {
+            assert_eq!(by(&paws, locked), by(&peak, locked), "{locked}: shared, never edited for one pet");
+        }
+        let joined = persona_paws("vi", true);
+        assert!(joined.contains("Reply in Vietnamese") || joined.contains("Vietnamese"));
+        let text = joined.to_lowercase();
+        for banned in ["healing", "therapy", "lonely", "i missed you", "hungry"] {
+            assert!(!text.contains(banned), "{banned}");
+        }
     }
 
     #[test]
@@ -1313,6 +1404,29 @@ mod tests {
         println!("commands tagged: {hit} of {should}   false tags: {false_tag} of {should_not}   errors: {errors}");
         println!("missed: {missed:?}");
         println!("FALSE TAGS (the ones that matter): {wrong:?}");
+    }
+
+    /// `cargo test -- --ignored paws_voice_check --nocapture`: Paws's real persona with the situation layer of a talk with one pet
+    /// (as `situation("paws", "first", false)` builds it), each message of STREAKBOOM_VOICE_MSGS asked once on Gemini with the key the
+    /// program holds (the assistant never sees it). Writes only the replies to STREAKBOOM_VOICE_OUT.
+    #[test]
+    #[ignore]
+    fn paws_voice_check() {
+        use std::io::Write;
+        const SITUATION: &str = "Two pets live on this desktop: Peak, a cat, and Paws, a small dog. You are Paws. The person is talking to you. Answer in one or two short lines. Never mention a pet's words as if the person had said them.";
+        let out = std::env::var("STREAKBOOM_VOICE_OUT").expect("set STREAKBOOM_VOICE_OUT");
+        let msgs: Vec<String> = std::fs::read_to_string(std::env::var("STREAKBOOM_VOICE_MSGS").expect("set STREAKBOOM_VOICE_MSGS")).unwrap().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        let key = load_key_for_paws(Provider::Gemini).expect("a Gemini key in the credential store");
+        let system = with_situation(persona_paws("vi", false), Some(SITUATION));
+        let pause: u64 = std::env::var("STREAKBOOM_VOICE_PAUSE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1500);
+        let mut f = std::fs::File::create(out).unwrap();
+        for m in &msgs {
+            std::thread::sleep(std::time::Duration::from_millis(pause));
+            let turns = vec![Turn { role: "user".into(), text: m.clone() }];
+            let r = match generate_for(Provider::Gemini, &key, "gemini-flash-lite-latest", &system, &turns) { Ok(t) => t.replace(char::from(10u8), " "), Err(e) => format!("(error {:?})", e.kind) };
+            writeln!(f, "- {m} => {r}").unwrap();
+            f.flush().unwrap();
+        }
     }
 
     /// `cargo test -- --ignored blind_voice_sheet --nocapture`: eight situations asked once to Peak (the real persona) and once to Paws

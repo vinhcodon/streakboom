@@ -1,5 +1,6 @@
 // The pages of the website as functions of (language, release facts). Output is plain static HTML that GitHub Pages
 // serves as it is; nothing here runs in the visitor's browser. Text comes from site/strings.mjs, facts from facts.mjs.
+import { ROOM_DATA, ROOM_PICTURES } from "../../site/live-still.js";
 import { STORY_AI_NOTE, STRINGS, FEATURE_IDS, HTML_KEYS, STICKER_UI_KEYS, UI_KEYS, LANGS } from "../../site/strings.mjs";
 import { SCENES } from "../../site/scenes.js";
 import { COMIC, COMIC_KIND, comicImage, hasComic } from "../../site/comic.mjs";
@@ -14,9 +15,9 @@ import { DEFAULT_TAGLINE, TAGLINE_KEYS, taglineScript } from "./taglines.mjs";
 import { CC_URL, fontNames, needsReviewNote, stickerUrl } from "./stickers.mjs";
 
 export const PATHS = {
-  en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/", story2: "/story/chapter-2/", story3: "/story/chapter-3/" },
-  vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/", story2: "/vi/story/chapter-2/", story3: "/vi/story/chapter-3/", comic: "/vi/story/comic/", comic2: "/vi/story/chapter-2/comic/", comic3: "/vi/story/chapter-3/comic/" },
-  ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/", story2: "/ja/story/chapter-2/", story3: "/ja/story/chapter-3/" },
+  en: { home: "/", privacy: "/privacy/", how: "/how-it-works/", stickers: "/stickers/", story: "/story/", story2: "/story/chapter-2/", story3: "/story/chapter-3/", live: "/live/" },
+  vi: { home: "/vi/", privacy: "/vi/privacy/", how: "/vi/how-it-works/", stickers: "/vi/stickers/", story: "/vi/story/", story2: "/vi/story/chapter-2/", story3: "/vi/story/chapter-3/", comic: "/vi/story/comic/", comic2: "/vi/story/chapter-2/comic/", comic3: "/vi/story/chapter-3/comic/", live: "/vi/live/" },
+  ja: { home: "/ja/", privacy: "/ja/privacy/", how: "/ja/how-it-works/", stickers: "/ja/stickers/", story: "/ja/story/", story2: "/ja/story/chapter-2/", story3: "/ja/story/chapter-3/", live: "/ja/live/" },
   changelog: "/changelog/",
   feed: "/changelog.xml",
 };
@@ -53,7 +54,7 @@ const json = (o) => JSON.stringify(o).replace(/</g, "\\u003c");
 /** The picture that chat apps and social sites show for a link: the site's own, unless a page brings another (the sticker pages do). */
 const SHARE_IMAGE = { url: `${ORIGIN}/assets/og-image.jpg`, width: 1200, height: 630, alt: "Peak, a golden chibi cat, next to the text Streakboom", card: "summary_large_image" };
 
-function head({ lang, ctx, path, title, description, alternates, jsonld = [], noindex = false, feed = false, uiExtra = [], image = SHARE_IMAGE }) {
+function head({ lang, ctx, path, title, description, alternates, jsonld = [], noindex = false, feed = false, uiExtra = [], image = SHARE_IMAGE, early = "" }) {
   const url = ORIGIN + path;
   const locale = LANG_INFO[lang].locale;
   const alt = (alternates || []).map((a) => `  <link rel="alternate" hreflang="${a.hreflang}" href="${ORIGIN}${a.path}">`).join("\n");
@@ -84,7 +85,7 @@ ${ogAlt ? ogAlt + "\n" : ""}  <meta property="og:image" content="${image.url}">
   <meta name="twitter:title" content="${esc(title)}">
   <meta name="twitter:description" content="${esc(description)}">
   <meta name="twitter:image" content="${image.url}">
-  <link rel="stylesheet" href="${withVersion("/style.css", ctx)}">
+${early}  <link rel="stylesheet" href="${withVersion("/style.css", ctx)}">
   <script>document.documentElement.classList.toggle("not-windows", !(/windows/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.userAgent) && !/phone|mobile/i.test(navigator.userAgent)));</script>
 ${jsonld.map((o) => `  <script type="application/ld+json">${json(o)}</script>`).join("\n")}
   <script type="application/json" id="ui-strings">${json(ui)}</script>
@@ -114,10 +115,10 @@ function header({ lang, ctx, switchTo }) {
       ${links}
     </span>
     <nav aria-label="Main">
-      <a href="${PATHS[lang].how}">${s("nav_how")}</a>
-      <a href="${PATHS[lang].privacy}">${s("nav_privacy")}</a>
-      <a href="${PATHS[lang].stickers}">${s("nav_stickers")}</a>
+      <a href="${PATHS[lang].live}">${s("nav_live")}</a>
       <a href="${PATHS[lang].story}">${s("nav_story")}</a>
+      <a href="${PATHS[lang].stickers}">${s("nav_stickers")}</a>
+      <a href="${PATHS[lang].privacy}">${s("nav_privacy")}</a>
     </nav>
   </header>`;
 }
@@ -126,11 +127,11 @@ function footer({ lang, ctx }) {
   const s = (k) => tx(lang, k, ctx);
   return `<footer class="footer">
     <p>${s("foot_a")}</p>
-    <p><a href="${REPO_URL}">GitHub</a> · <a href="${FACEBOOK_URL}">Facebook</a> · <a href="${PATHS[lang].home}#install">${s("nav_install")}</a> · <a href="${PATHS[lang].home}#faq">${s("nav_faq")}</a> · <a href="${PATHS.changelog}">${s("nav_changelog")}</a> · <a href="${REPO_URL}/issues">${s("foot_bug")}</a> · <a href="${PATHS.feed}">Atom</a></p>
+    <p><a href="${REPO_URL}">GitHub</a> · <a href="${FACEBOOK_URL}">Facebook</a> · <a href="${PATHS[lang].how}">${s("nav_how")}</a> · <a href="${PATHS[lang].home}#install">${s("nav_install")}</a> · <a href="${PATHS[lang].home}#faq">${s("nav_faq")}</a> · <a href="${PATHS.changelog}">${s("nav_changelog")}</a> · <a href="${REPO_URL}/issues">${s("foot_bug")}</a> · <a href="${PATHS.feed}">Atom</a></p>
   </footer>`;
 }
 
-function htmlDoc({ lang, ctx, switchTo, headArgs, main, script = true, suggest = true, suggestOnly = LANGS }) {
+function htmlDoc({ lang, ctx, switchTo, headArgs, main, script = true, suggest = true, suggestOnly = LANGS, clarity = true }) {
   return `<!doctype html>
 <html lang="${lang}">
 ${head({ lang, ctx, ...headArgs })}
@@ -144,7 +145,7 @@ ${main}
   </main>
 
   ${footer({ lang, ctx })}
-${script ? `\n  <script type="module" src="${withVersion(script === true ? "/app.js" : script, ctx)}"></script>\n` : ""}${beaconTag(ctx) ? `  ${beaconTag(ctx)}\n` : ""}${clarityTag(lang, ctx) ? `  ${clarityTag(lang, ctx)}\n` : ""}</body>
+${script ? `\n  <script type="module" src="${withVersion(script === true ? "/app.js" : script, ctx)}"></script>\n` : ""}${beaconTag(ctx) ? `  ${beaconTag(ctx)}\n` : ""}${clarity && clarityTag(lang, ctx) ? `  ${clarityTag(lang, ctx)}\n` : ""}</body>
 </html>
 `;
 }
@@ -184,8 +185,8 @@ const faqNode = (lang, ctx, path, ids) => ({
 /** The code signing policy of the repository (ADR-0076): the site links to it and says, honestly, that nothing is signed yet. */
 export const CODE_SIGNING_URL = `${REPO_URL}/blob/main/CODE_SIGNING.md`;
 export const CHARTER_URL = `${REPO_URL}/blob/main/docs/charter.md`;
-/** The research behind the design (ADR-0057, ADR-0062): a link to the folder on GitHub, no page and no figures on the site. */
-export const RESEARCH_URL = `${REPO_URL}/tree/main/docs/foundation`;
+/** The long version of the privacy page, about the app (English). */
+export const PRIVACY_DOC_URL = `${REPO_URL}/blob/main/docs/privacy.md`;
 /** The four promises of the home page and the privacy page (keys pr1 to pr4); the build checks each against the README. */
 export const PROMISES = ["pr1", "pr5", "pr2", "pr3", "pr4"]; // the order of the charter and the README; pr5 was added in 0.3.2
 
@@ -263,7 +264,7 @@ export function homePage(lang, ctx) {
           </a>
           <!-- shown instead of the download button on phones and non-Windows computers (see app.js) -->
           <button id="share-btn" class="btn primary only-other" type="button">${s("share_btn")}</button>
-          <a class="btn ghost" href="#features">${s("see_more")}</a>
+          <a class="btn ghost" href="${PATHS[lang].how}">${s("see_more")}</a>
         </div>
         <p id="other-os" class="note other-os only-other">
           <span>${s("other_os")}</span>
@@ -283,6 +284,14 @@ ${chips}
           <button id="tour-toggle" class="chip tour-toggle" type="button" data-pending>${s("tour_pause")}</button>
         </div>
         <p class="demo-hint">${s("demo_hint")}</p>
+      </div>
+    </section>
+
+    <!-- PEAK'S WORLD (ADR-0209, proposed): Live, Story and Stickers, in the menu's order; no count, no badge, no invitation to come back -->
+    <section id="world" class="section alt">
+      <h2>${s("world_title")}</h2>
+      <div class="grid trio">
+${[["live", "nav_live", "world_live"], ["story", "nav_story", "world_story"], ["stickers", "nav_stickers", "world_stickers"]].map(([k, name, line]) => `        <article class="card"><h3><a href="${PATHS[lang][k]}">${s(name)}</a></h3><p>${s(line)}</p></article>`).join("\n")}
       </div>
     </section>
 
@@ -360,13 +369,14 @@ export function howPage(lang, ctx) {
   const s = (k) => tx(lang, k, ctx);
   const path = PATHS[lang].how;
   const features = FEATURE_IDS
-    .map((i) => `        <h3>${s(`f${i}_h`)}</h3>\n        <p>${s(`f${i}_p`)}</p>`).join("\n");
+    // the third card says Paws can visit the chat: it links to the story in which Paws drops by (Vinh, 2026-12-25)
+    .map((i) => `        <h3>${s(`f${i}_h`)}</h3>\n        <p>${s(`f${i}_p`)}${i === 3 ? ` <a href="${PATHS[lang].story2}">${s("sb2_next")}</a>` : ""}</p>`).join("\n");
   const gestures = [1, 2, 3, 8, 9, 4, 5, 7, 6]
     .map((i) => `          <tr><th>${s(`g${i}_a`)}</th><td>${s(`g${i}_b`)}</td></tr>`).join("\n");
   const sections = STRINGS[lang].hw_sections
     .map((sec) => `      <section>
         <h2>${esc(sec.h)}</h2>
-${sec.p.map((p) => `        <p>${esc(p)}</p>`).join("\n")}
+${sec.p.map((p) => `        <p>${linked(esc(p), sec.links)}</p>`).join("\n")}
       </section>`).join("\n");
   const main = `
     <article class="section prose">
@@ -649,25 +659,35 @@ ${items}
   });
 }
 
+/** The last mention of each name in a paragraph becomes its link (the credit sentence comes last). */
+const linked = (text, links = []) => links.reduce((out, [name, url]) => { const i = out.lastIndexOf(name); return i < 0 ? out : `${out.slice(0, i)}<a href="${url}">${name}</a>${out.slice(i + name.length)}`; }, text);
+
 export function privacyPage(lang, ctx) {
   const s = (k) => tx(lang, k, ctx);
   const S = STRINGS[lang];
   const path = PATHS[lang].privacy;
+  const paragraph = (text, links) => `<p>${linked(esc(text), links)}</p>`;
+  const bullets = (items, links) => `<ul>\n${items.map((t) => `            <li>${linked(esc(t), links)}</li>`).join("\n")}\n          </ul>`;
+  const fold = (items, links) => (items?.length ? `        <details>\n          <summary>${s("pv_more")}</summary>\n          ${bullets(items, links)}\n        </details>\n` : "");
+  const table = ({ cols, rows }) => `        <table class="who">\n          <thead><tr>${cols.map((c) => `<th scope="col">${esc(c)}</th>`).join("")}</tr></thead>\n          <tbody>\n${rows.map((r) => `            <tr>${r.map((c, i) => (i ? `<td>${esc(c)}</td>` : `<th scope="row">${esc(c)}</th>`)).join("")}</tr>`).join("\n")}\n          </tbody>\n        </table>\n`;
   const sections = privacySections(lang, ctx)
-    .map((sec) => `      <section>\n        <h2>${esc(sec.h)}</h2>\n${sec.p.map((p) => `        <p>${esc(p)}</p>`).join("\n")}\n      </section>`).join("\n");
+    .map((sec) => {
+      const body = sec.web
+        ? `        ${paragraph(sec.web.lead)}\n${table(sec.web)}${fold(sec.web.more, sec.web.links)}`
+        : `${sec.p.map((p) => `        ${paragraph(p, sec.links)}\n`).join("")}${fold(sec.more, sec.moreLinks)}`;
+      return `      <section id="${sec.id}">\n        <h2>${esc(sec.h)}</h2>\n${body}      </section>`;
+    }).join("\n");
+  // two layers on one page (ADR-0210): the first promise stays in sight, the four about character are on the home page and in the charter
   const main = `
     <article class="section prose">
       <h1>${s("pv_title")}</h1>
       <p class="lead">${s("pv_lead")}</p>
-      <section>
-        <h2>${s("promise_title")}</h2>
-        <ul class="checks">
-${PROMISES.map((k) => `          <li>${s(k)}</li>`).join("\n")}
-        </ul>
-        <p><a href="${CHARTER_URL}">${s("charter_link")}</a></p>
-        <p><a href="${RESEARCH_URL}">${s("research_link")}</a></p>
+      <section id="promises">
+        <h2>${s("pv_promises_h")}</h2>
+        <p>${s(PROMISES[0])}</p>
       </section>
 ${sections}
+      <p>${s("pv_doc")}${lang === "ja" ? "" : " "}<a href="${PRIVACY_DOC_URL}">${s("pv_doc_link")}</a></p>
       <p><a href="${PATHS[lang].home}">${s("pv_back")}</a></p>
     </article>
 `;
@@ -716,5 +736,33 @@ export function notFoundPage(ctx) {
     lang, ctx, switchTo: { vi: PATHS.vi.home, ja: PATHS.ja.home }, suggest: false,
     headArgs: { path: "/404.html", title: `${raw(lang, "nf_title", ctx)} | Streakboom`, description: raw(lang, "nf_text", ctx), noindex: true },
     main, script: false,
+  });
+}
+
+/** Live (ADR-0209, proposed): Peak in a room, drawn in the browser. No badge, count, greeting, schedule or clock; the download is below. */
+export function livePage(lang, ctx) {
+  const s = (k) => tx(lang, k, ctx);
+  // What the running picture needs is asked for from the page's first moment, beside its script (ADR-0213): only for a visitor who will see it
+  // (the page seen, motion not reduced, WebGL there). live.js asks for the same addresses and is answered by the same requests.
+  const files = [...ROOM_PICTURES.map(([, f]) => f), ...ROOM_DATA];
+  const modules = ["/live-light.js", "/live-air.js", ...(ctx.weather?.on ? ["/live-weather.js"] : [])].map((f) => withVersion(f, ctx));
+  const ask = `(()=>{if(document.hidden||matchMedia("(prefers-reduced-motion: reduce)").matches||!document.createElement("canvas").getContext("webgl"))return;${ctx.weather?.on ? `const w=new AbortController();setTimeout(()=>w.abort(),2000);globalThis.liveSky=fetch(${JSON.stringify(ctx.weather.address)},{mode:"same-origin",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",signal:w.signal}).then(r=>r.ok?r.json():null).catch(()=>null);` : ""}for(const m of ${JSON.stringify(modules)}){const l=document.createElement("link");l.rel="modulepreload";l.href=m;document.head.append(l)}for(const f of ${JSON.stringify(files)}){const u="/assets/live/"+f;if(f.endsWith(".json")){const d=new AbortController();setTimeout(()=>d.abort(),20000);fetch(u,{priority:"low",signal:d.signal}).catch(()=>{})}else{const i=new Image();i.fetchPriority="low";i.src=u}}})()`;
+  // every visit needs these two, so they are asked for with the page's script rather than after it
+  const early = ["/live-day.js", "/live-still.js"].map((f) => `\n    <link rel="modulepreload" href="${withVersion(f, ctx)}">`).join("");
+  const main = `${early}
+    <section class="live">
+      <h1 class="visually-hidden">${s("nav_live")}</h1>
+      <div id="live-canvas" class="live-scene jump"${ctx.weather?.on ? ` data-weather="${ctx.weather.address}"` : ""} role="img" aria-label="${s("live_alt")}">
+        <div class="live-stage">
+          <noscript><img data-layer="room" src="/assets/live/still-day.webp" alt="" width="1672" height="941"></noscript>
+        </div>
+      </div>
+      <p class="live-foot">${ctx.weather?.on ? `<a href="${PATHS[lang].privacy}#live">${s("live_credit")}</a> · ` : ""}<a href="${ctx.installerUrl}">${s("download")}</a></p>
+    </section>
+`;
+  return htmlDoc({
+    lang, ctx, switchTo: Object.fromEntries(LANGS.map((l) => [l, PATHS[l].live])), script: "/live.js", clarity: false, // of the measuring, only the count of visits (Vinh, ADR-0209)
+    headArgs: { early: `  <script id="live-early">${ask}</script>\n`, path: PATHS[lang].live, title: raw(lang, "live_title", ctx), description: raw(lang, "live_desc", ctx), alternates: alternatesFor("live") },
+    main,
   });
 }

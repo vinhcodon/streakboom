@@ -41,6 +41,9 @@ export interface Memory {
   keptDays: KeptDay[];
   seat: number | null; // Peak's usual place along the floor, 0 (left) to 1 (right), taught by "sit here"; null = the default (ADR-0117)
   keptCheck: string; // the date key of the last time Peak looked at the kept days ("" = never)
+  // ADR-0200 decision 2c: Peak has said its one introduction of Paws (the first time Paws joined). Added for the invite package; an older build ignores it
+  // and keeps the rest, and one that writes the file back drops it, so Peak may introduce Paws once more after a Stable build saved the file (ADR-0090).
+  pawsIntroduced: boolean;
 }
 
 export const defaultMemory = (): Memory => ({
@@ -59,6 +62,7 @@ export const defaultMemory = (): Memory => ({
   said: {},
   aiLearn: true,
   aiNotice: false,
+  pawsIntroduced: false,
   sinceExtract: 0,
   facts: [],
   keptDays: [],
@@ -117,6 +121,7 @@ function parseRaw(json: string | null | undefined): Memory {
         : [],
       aiLearn: o.aiLearn !== false,
       aiNotice: o.aiNotice === true,
+      pawsIntroduced: o.pawsIntroduced === true,
       sinceExtract: num(o.sinceExtract, 0, 999),
       facts: Array.isArray(o.facts)
         ? o.facts
@@ -206,11 +211,10 @@ export const MAX_ASKS = 2;
 /** Should the pet ask the user to name it / say how to address them? Only after a day, politely, twice at most. */
 export function shouldAsk(m: Memory, field: "name" | "callMe", now: number, ageDays: number, tier: number): boolean {
   if (ageDays < 1) return false;
-  if (field === "name") {
-    return m.petName === "" && m.asks.name < MAX_ASKS && now - m.asks.nameAt >= NAME_ASK_GAP && (ageDays >= 2 || tier >= 2);
-  }
-  // ask how to address the user only once the pet has been named or has been around a while
-  return m.callMe === "" && m.asks.callMe < MAX_ASKS && now - m.asks.callMeAt >= NAME_ASK_GAP && (m.petName !== "" || ageDays >= 3);
+  // The pet is no longer named by the person (ADR-0143): Peak is Peak, Paws is Paws. The field `name` stays in the type so that an older caller still compiles; it never asks.
+  if (field === "name") return false;
+  // ask how to address the user once the pet has been around a while
+  return m.callMe === "" && m.asks.callMe < MAX_ASKS && now - m.asks.callMeAt >= NAME_ASK_GAP && ageDays >= 3;
 }
 export const recordAsked = (m: Memory, field: "name" | "callMe", now: number): Memory =>
   field === "name"
@@ -219,6 +223,7 @@ export const recordAsked = (m: Memory, field: "name" | "callMe", now: number): M
 
 /** Setting a name also ends the asking for it. Empty clears it. */
 export function setName(m: Memory, field: "petName" | "callMe", raw: string): Memory {
+  if (field === "petName") return m; // ADR-0143: nobody renames the pet; the field is kept in memory.json (Stable and Preview share the file) and never changed
   const v = cleanName(raw);
   return { ...m, [field]: v };
 }
@@ -231,10 +236,10 @@ export const cooled = (m: Memory, kind: string, now: number, ms: number): boolea
 /** Forget what was learned from use; keeps the names and the on/off switch. */
 export function forgetHabits(m: Memory): Memory {
   const d = defaultMemory();
-  return { ...d, learn: m.learn, petName: m.petName, callMe: m.callMe, asks: m.asks, aiLearn: m.aiLearn, aiNotice: m.aiNotice, facts: m.facts, keptDays: m.keptDays, keptCheck: m.keptCheck, seat: m.seat }; // the days the person told Peak are not a habit
+  return { ...d, learn: m.learn, petName: m.petName, callMe: m.callMe, asks: m.asks, aiLearn: m.aiLearn, aiNotice: m.aiNotice, pawsIntroduced: m.pawsIntroduced, facts: m.facts, keptDays: m.keptDays, keptCheck: m.keptCheck, seat: m.seat }; // the days the person told Peak are not a habit
 }
 /** Forget everything, names included; keeps only the on/off switch. */
-export const forgetAll = (m: Memory): Memory => ({ ...defaultMemory(), learn: m.learn, aiLearn: m.aiLearn, aiNotice: m.aiNotice });
+export const forgetAll = (m: Memory): Memory => ({ ...defaultMemory(), learn: m.learn, aiLearn: m.aiLearn, aiNotice: m.aiNotice, pawsIntroduced: m.pawsIntroduced }); // a one-time note, like aiNotice: forgetting does not make Peak introduce Paws again
 
 // ------------------------------------------------------------------- AI facts
 /** Counts one more chat message; true when it is time to look for facts. */
@@ -301,9 +306,7 @@ export function knownFor(m: Memory, lang: Lang): string[] {
   const out: string[] = [];
   // short notes for the model, in the app's language (the model is told to use them in the language it replies in)
   const call = { vi: `gọi người dùng là ${m.callMe}`, en: `call the user ${m.callMe}`, ja: `ユーザーを「${m.callMe}」と呼ぶ` };
-  const own = { vi: `tên của bạn (thú cưng) là ${m.petName}`, en: `your own name is ${m.petName}`, ja: `あなた（ペット）の名前は「${m.petName}」` };
   if (m.callMe) out.push(call[lang]);
-  if (m.petName) out.push(own[lang]);
   if (m.aiLearn) out.push(...m.facts.map((f) => f.text));
   return out;
 }
