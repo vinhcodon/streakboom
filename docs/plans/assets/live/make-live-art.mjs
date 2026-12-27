@@ -10,7 +10,10 @@ const ROOT = new URL("../../../../", import.meta.url), OUT = new URL("site/asset
 const html = readFileSync(new URL("shot.html", CLOTH), "utf8");
 const grab = (name) => JSON.parse(html.match(new RegExp(`const ${name}=(\\{.*?\\});`, "s"))[1]);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms)), PORT = 9377;
-spawn("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", ["--headless=new", `--user-data-dir=${mkdtempSync(join(tmpdir(), "live-art-profile-"))}`, `--remote-debugging-port=${PORT}`, "--window-size=1672,1000", "--no-first-run", "--disable-extensions", "--disable-sync", "about:blank"], { stdio: "ignore" });
+const profile = mkdtempSync(join(tmpdir(), "live-art-profile-"));
+// Edge may still hold a file for a moment after Browser.close; a folder that cannot be removed must not fail the run.
+process.on("exit", () => { try { rmSync(profile, { recursive: true, force: true, maxRetries: 5 }); } catch {} });
+spawn("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", ["--headless=new", `--user-data-dir=${profile}`, `--remote-debugging-port=${PORT}`, "--window-size=1672,1000", "--no-first-run", "--disable-extensions", "--disable-sync", "about:blank"], { stdio: "ignore" });
 await wait(4000);
 const page = (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).find((t) => t.type === "page");
 const ws = new WebSocket(page.webSocketDebuggerUrl);

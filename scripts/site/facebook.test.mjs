@@ -1,14 +1,13 @@
 // The Facebook Page (ADR-0134): a plain link "Facebook" in the footer of every page, a sameAs, and nothing of Facebook that runs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { FACEBOOK_URL } from "./facts.mjs";
+import { tmpDir } from "./tmp.mjs";
 
-const b = build({ out: join(mkdtempSync(join(tmpdir(), "sb-fb-")), "_site") });
+const b = build({ out: join(tmpDir("sb-fb-"), "_site") });
 const tryRun = (mutate) => { const c = { ctx: { ...b.ctx }, pages: b.pages.map((p) => ({ ...p })), files: { ...b.files }, out: b.out }; mutate(c); return () => check(c); };
 const page = (c, path) => c.pages.find((p) => p.path === path);
 
