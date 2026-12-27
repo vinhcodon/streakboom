@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 
-test("the early weather read is given up after two seconds, without AbortSignal.timeout", async () => {
+test("every early read has its own limit, without AbortSignal.timeout: the weather two seconds, the room's data twenty", async () => {
   const { pages } = build({ out: join(mkdtempSync(join(tmpdir(), "sb-le-")), "_site") });
   const script = pages.find((p) => p.path === "/live/").html.match(/<script id="live-early">([\s\S]*?)<\/script>/)[1];
   assert.ok(!script.includes("AbortSignal.timeout"));
@@ -27,4 +27,9 @@ test("the early weather read is given up after two seconds, without AbortSignal.
   assert.ok(weather.options.signal && !weather.options.signal.aborted);
   timers.find((t) => t.ms === 2000).run();
   assert.equal(weather.options.signal.aborted, true);
+  const data = asked.filter((a) => a.path.startsWith("/assets/live/"));
+  assert.equal(data.length, 2);
+  assert.ok(data.every((a) => a.options.signal && !a.options.signal.aborted));
+  for (const t of timers.filter((t) => t.ms === 20_000)) t.run();
+  assert.ok(data.every((a) => a.options.signal.aborted));
 });
