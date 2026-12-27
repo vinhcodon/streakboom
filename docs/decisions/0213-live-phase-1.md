@@ -1,8 +1,8 @@
 # ADR-0213: Live, phase 1
 
-- **Status:** proposed (the preview is not yet seen by the author)
+- **Status:** accepted (2026-12-27, the author: "Nhận, đẩy và đăng"); V-276 and V-277 are open
 - **Date:** 2026-12-27
-- **Decided by:** Vinh (author) approved the direction and phase 1 of `docs/plans/live-spec.md` in a chat with the coordinator (C1), 2026-12-27 ("Duyệt, làm đợt 1"). The part below is how C6 (website) built it; it is his to accept on the preview.
+- **Decided by:** Vinh (author) approved the direction and phase 1 of `docs/plans/live-spec.md` in a chat with the coordinator (C1), 2026-12-27 ("Duyệt, làm đợt 1"). The part below is how C6 (website) built it; he accepted it on the preview the same day.
 
 ## Context
 The page showed an empty field of the wall's blue until every picture of the room, the painter and the weather had come: 4 to 6 s on an empty cache in the first measurement, 5 to 8 s in the artist's. ADR-0209 point 21 had removed the still painting from the start because he saw a painting of another hour and then a leap to the real scene.
