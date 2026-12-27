@@ -1,0 +1,7 @@
+{
+  "tag": "v0.10.0",
+  "commit": "e8934ae9b2556ccd8382849bb9ed0ad3abb2ceb0",
+  "made": "scripts/upgrade/make-old-data.mjs",
+  "now": "2026-12-20T09:30:00.000Z",
+  "synthetic": true
+}

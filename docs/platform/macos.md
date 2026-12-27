@@ -38,10 +38,11 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 |---|---|---|---|
 | Builds and opens, transparent window, Peak drawn as on Windows | yes; a release binary builds and runs (no `.app`) | Same | M0, M-1 |
 | The key in the system store | the Keychain | Same (a throwaway value; a real key not tried) | M-1 |
-| Menu bar item (the tray) | a left or right click opens the menu; Show / Hide is a menu item | Different (ADR-0197 point 4) | M-2 |
+| Menu bar item (the tray) | a left or right click opens the menu; Show / Hide is a menu item, also since 0.12.0, where Windows has it on the click only | Different (ADR-0197 point 4) | M-2, M-9 |
+| Paws and the chat box (0.12.0) | shared code, compiled on the Mac; the box does not join full-screen Spaces and does not step out of sight with Peak; the global shortcut has no Mac part | Not yet in part, the rest **Not verified** | M-9 |
 | Dock icon and application menu | none (a menu bar companion) | Different (ADR-0197 point 5) | M-3 |
 | Spaces | Peak and the bubble on every Space | Same in spirit (Windows has one desktop per monitor) | M-3 |
-| Full-screen programs | Peak shows in a full-screen Space, still and quiet, and steps out of sight while a full-screen program keeps the display awake (a film, a presentation); on Windows it always stays, still and quiet | Different over films and presentations (ADR-0200) | M-8 |
+| Full-screen programs | Peak shows in a full-screen Space, still and quiet, and steps out of sight while a full-screen program keeps the display awake (a film, a presentation); on Windows it always stays, still and quiet | Different over films and presentations (ADR-0214) | M-8 |
 | Clicks through the clear part, the keyboard kept by other programs, the drag inside the work area, the bubble, Settings | as on Windows | Same | M-3 |
 | Idle time, the primary button | hardware state, no permission | Same | M2 |
 | The map of windows (ground, ledges, walls, covered) | window shapes and layers, never titles or names; system veils left out | Same (drop on an edge and the climb seen) | M-4 |
@@ -111,7 +112,7 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 
 **Not verified (M-2, M-5):** a real program in full screen (Safari, a video, a Keynote presentation); the Dock's clear window with the Dock set to hide (the rule assumes it stays; if not, a zoomed window reaching the bottom would read as busy); a display without a notch; a second monitor; Peak keeping quiet in the app while busy.
 
-### 2026-12-12: Peak over full-screen programs (the same session, ADR-0200)
+### 2026-12-12: Peak over full-screen programs (the same session, ADR-0214)
 **Changed:** the main window and the bubble also join full-screen Spaces (`NSWindowCollectionBehaviorFullScreenAuxiliary`, `join_full_screen`). Once a second, with the busy reading, `stand_aside` is yes when the busy rule sees full screen **and** the system-wide count of `PreventUserIdleDisplaySleep` assertions is above 0 (`IOPMCopyAssertionsStatus`, one number, no program named); then both windows go to opacity 0 (`set_seen`) and the hit-test keeps Peak click-through, and they come back when it ends.
 
 **Seen by the agent:** the watch (`cargo test watch_busy -- --ignored --nocapture`, which now prints `awake` and `aside`) with `caffeinate -d -t 40` and the full-screen test program: in full screen while the display was held awake `aside=true`; in full screen after `caffeinate` ended `busy=true aside=false`; on an ordinary Space `aside=false` whether or not the display was held awake.
@@ -121,3 +122,10 @@ What Peak does on the Mac against Windows, from source (`npm run tauri dev`) on 
 **Later the same day, real programs (agent):** QuickTime Player playing a video full screen holds the display awake and Peak went to opacity 0 for the whole playback, back after it. Keynote's slideshow is not a full-screen Space: it is a window of layer 9, 1468 by 922 under the notch, with the display held awake, so `full_screen` now also counts a window of another program in layers 1 to 19 that covers nearly the whole display (unit test `a_slideshow_window_above_the_ordinary_layer_is_a_presentation`); the watch then gave busy and aside for the whole slideshow. PowerPoint did not answer AppleScript and was not tried.
 
 **Later still (agent):** Peak was sometimes left out of a full-screen Space after a relaunch although `join_full_screen` had run (cause not found); `keep_on_space` now puts a shown window that is not on the Space in view back, once a second, and three relaunches then had Peak in the full-screen Space each time. Chrome playing a video in a full-screen window holds only the "Playing audio" system-sleep assertion, not the display one, so Peak stays (still and quiet) over it; a film in the player's own full screen, PowerPoint, calls and games were not tried (see M-8).
+
+### 2026-12-28: 0.12.0 merged into the branch (the same session)
+**Changed for the Mac while merging `main` (0.12.0, Paws and the chat box):** the menu keeps Show / Hide on macOS (0.12.0 takes it out of the menu because a click on the Windows icon does it; here a click only opens the menu) and routes it as that click; the screen picture's switch follows `picture_available` (never in a Stable build, ADR-0207), and a build without the picture leaves the saved choice as it is, also when the Mac's permission is missing; `own_handle` keeps its real macOS version instead of `main`'s stub; the chat box's pointer watcher reads the pointer through `pointer_pos` (it got nothing off Windows, so by the code a box that had lost the keyboard would have let every click through).
+
+**What 0.12.0 has no Mac part for (read in the code, not tried):** the global shortcut that opens the chat box (`duo_keys.rs` says "Only Windows has it"), and giving the keyboard back to the program the person was in. `take_keyboard` asks for the keyboard and never reports it as taken.
+
+**Not verified (M-9):** everything of Paws and the chat box on the Mac.

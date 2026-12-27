@@ -1,8 +1,7 @@
 // Tests of the download counter (ADR-0052). Run: node --test scripts/site/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkLedger, formatCount, historyOk, installerCounts, liveLedger, mergeLedger, previousLedger } from "./downloads.mjs";
 import { build } from "../build-site.mjs";
@@ -84,7 +83,7 @@ test("the number is written in each language's own grouping", () => {
 // ---- the pages with a ledger (a build in a temporary folder, so _site is left alone)
 const ledger = { updated: "2026-11-11", total: 1234, perTag: { "v0.3.0": 234, "v0.3.1": 1000 }, history: [{ date: "2026-11-10", total: 1100 }, { date: "2026-11-11", total: 1234 }] };
 const withCounter = (() => {
-  const out = join(mkdtempSync(join(tmpdir(), "sb-dl-")), "_site");
+  const out = join(tmpDir("sb-dl-"), "_site");
   return build({ out, downloads: ledger });
 })();
 const clone = () => ({ ctx: { ...withCounter.ctx }, pages: withCounter.pages.map((p) => ({ ...p })), files: { ...withCounter.files }, out: withCounter.out });
@@ -107,7 +106,7 @@ test("with a ledger every home page shows the total in its own language, and dow
 });
 test("without a ledger no page shows a number and there is no downloads.json", () => {
   const c = clone();
-  const plain = build({ out: join(mkdtempSync(join(tmpdir(), "sb-nodl-")), "_site") });
+  const plain = build({ out: join(tmpDir("sb-nodl-"), "_site") });
   assert.ok(!plain.files["downloads.json"]);
   assert.ok(!plain.pages.some((p) => p.html.includes('class="sub downloads"')));
   assert.ok(c.files["downloads.json"]);
@@ -142,7 +141,7 @@ test("assertInstaller: the release and its installer must be published", async (
 });
 
 test("the previous ledger is read from the copy kept in Actions when there is one, and the live site is not asked (ADR-0099)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "sb-led-"));
+  const dir = tmpDir("sb-led-");
   const file = join(dir, "downloads.json");
   writeFileSync(file, JSON.stringify({ total: 9, perTag: { v1: 9 } }));
   const never = async () => { throw new Error("the live site must not be asked"); };
@@ -158,6 +157,7 @@ test("the previous ledger is read from the copy kept in Actions when there is on
 });
 
 import { channelOf, channelTotals, loadChannelBackfill } from "./downloads.mjs";
+import { tmpDir } from "./tmp.mjs";
 test("the channel of a version: an even middle number is a Stable, an odd one a Preview, anything else none", () => {
   for (const [t, c] of [["v0.10.0", "stable"], ["v0.8.1", "stable"], ["v0.9.8", "preview"], ["v0.11.5", "preview"], ["0.7.7", "preview"], ["v1", null], ["latest", null]]) assert.equal(channelOf(t), c, t);
   assert.deepEqual(channelTotals({ "v0.10.0": 3, "v0.9.8": 4, "v0.8.1": 5 }), { stable: 8, preview: 4 });

@@ -1,12 +1,11 @@
 // IndexNow (ADR-0124): the switch, the body of the request, the ping against a fake network, and the files the build serves and refuses.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { ENDPOINT, indexNowProblems, loadIndexNow, payloadOf, submit, urlsOf } from "./indexnow.mjs";
+import { tmpDir } from "./tmp.mjs";
 
 const KEY = "0123456789abcdef0123456789abcdef";
 const CFG = { enabled: true, key: KEY };
@@ -65,7 +64,7 @@ test("the ping never throws and sends nothing when it cannot be right: off, a ba
   assert.equal(r.sent, false); assert.match(r.reason, /network down/);
 });
 
-const tmpBuild = () => build({ out: join(mkdtempSync(join(tmpdir(), "sb-in-")), "_site") });
+const tmpBuild = () => build({ out: join(tmpDir("sb-in-"), "_site") });
 const tryRun = (b, mutate) => { const c = { ctx: { ...b.ctx }, pages: b.pages.map((p) => ({ ...p })), files: { ...b.files }, out: b.out }; mutate(c); return () => check(c); };
 
 test("the build serves exactly the key at the root, and refuses a missing, wrong, repeated or unwanted key file", () => {

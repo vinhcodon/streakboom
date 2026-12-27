@@ -120,6 +120,47 @@ pub fn own_handle(win: &WebviewWindow) -> Option<isize> {
 
 /// Show a window without making it the active one (`SW_SHOWNOACTIVATE`), so that Peak reappearing by itself never takes
 /// the keyboard focus. If the call fails, it is an ordinary `show`.
+/// Hide a window with the system call (`SW_HIDE`). A window shown by `show_without_activating` is shown behind the back of the window library, whose own
+/// flag still says hidden, so its `hide` does nothing (found in DU-12: Peak was sent in and stayed on the screen). The pair must be the same kind of call.
+pub fn hide_window(win: &WebviewWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+    if let Ok(hwnd) = win.hwnd() {
+        // SAFETY: a plain call with the window handle of our own window; no pointers are passed.
+        unsafe { ShowWindow(hwnd.0 as _, SW_HIDE) };
+        return;
+    }
+    let _ = win.hide();
+}
+
+/// Show an interactive window with the system call and ask for the keyboard (B1, ADR-0173). The answer is read back, never assumed from the
+/// call: `Ok` only when the window is shown and is the foreground window afterwards, `Err` with what failed otherwise.
+pub fn show_taking_keyboard(win: &WebviewWindow) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOW};
+    let Ok(hwnd) = win.hwnd() else { return Err("no window handle".into()) };
+    // SAFETY: a plain call with the window handle of our own window; no pointers are passed.
+    unsafe { ShowWindow(hwnd.0 as _, SW_SHOW) };
+    take_keyboard(win)
+}
+
+/// Ask Windows to give a shown window of ours the keyboard (the foreground), and read back whether it did. Windows may refuse when another
+/// program is in front and the person did not act on ours: that is an `Err`, not a success.
+pub fn take_keyboard(win: &WebviewWindow) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindowVisible, SetForegroundWindow};
+    let Ok(hwnd) = win.hwnd() else { return Err("no window handle".into()) };
+    let h = hwnd.0 as _;
+    // SAFETY: plain calls with the window handle of our own window; no pointers are passed.
+    unsafe {
+        if IsWindowVisible(h) == 0 {
+            return Err("the window is not shown".into());
+        }
+        if GetForegroundWindow() == h {
+            return Ok(());
+        }
+        SetForegroundWindow(h);
+        if GetForegroundWindow() == h { Ok(()) } else { Err("refused: another window keeps the keyboard".into()) }
+    }
+}
+
 pub fn show_without_activating(win: &WebviewWindow) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
     if let Ok(hwnd) = win.hwnd() {
@@ -130,13 +171,13 @@ pub fn show_without_activating(win: &WebviewWindow) {
     let _ = win.show();
 }
 
-/// Nothing on Windows: an always-on-top window already shows over full-screen programs (ADR-0200 is the Mac's).
+/// Nothing on Windows: an always-on-top window already shows over full-screen programs (ADR-0214 is the Mac's).
 pub fn join_full_screen(_win: &WebviewWindow) {}
 
-/// Nothing on Windows: a window is not tied to a Space (ADR-0200 is the Mac's).
+/// Nothing on Windows: a window is not tied to a Space (ADR-0214 is the Mac's).
 pub fn keep_on_space(_win: &WebviewWindow) {}
 
-/// Never on Windows: over a full-screen program Peak stays, still and quiet (busy); the Mac's rule is ADR-0200.
+/// Never on Windows: over a full-screen program Peak stays, still and quiet (busy); the Mac's rule is ADR-0214.
 pub fn stand_aside() -> bool {
     false
 }

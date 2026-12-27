@@ -4,11 +4,14 @@
   // and the Rust side places this window next to the pet ("bubble-place"). One bubble morphs
   // between plain speech, the ask/consent cards and the chat (compose -> thinking -> answer).
   import { invoke } from "@tauri-apps/api/core";
+  import { applyGiveBack } from "$lib/delivery";
   import { emitTo } from "@tauri-apps/api/event";
+  import { RestoreInbox } from "$lib/entry";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { fromBubble, type BubbleView } from "$lib/bus";
   import { pauseAfter, speedFor, words } from "$lib/reveal";
+  import { chatEnterSends, chatKeyBelongsToIme } from "$lib/compose-guard";
 
   type Side = "above" | "below" | "left" | "right";
 
@@ -76,6 +79,7 @@
           lastKey = "none";
           lastFocusKey = "";
           draft = "";
+          givenBack = "";
           typingSent = false;
           await invoke("bubble_hide").catch(() => {});
         }
@@ -99,10 +103,45 @@
     });
   });
 
+  let lastGiveBack = 0;
+  let givenBack = ""; // the text put back so far, so a later one goes after it
+  $effect(() => {
+    const g = view.kind === "chat" ? view.giveBack : undefined;
+    if (composingField) return; // a word being composed is not written over: this runs again when it settles
+    const got = applyGiveBack(lastGiveBack, draft, givenBack, g);
+    if (got) { lastGiveBack = got.last; givenBack = got.given; draft = got.draft; reportTyping(); }
+  });
+
+  // ADR-0200: the pet page keeps the text being typed (memory only), so that an invitation can carry it into the box. With the experiment only; not while a
+  // word is composed; cleared there when the chat closes
+  let composingField = $state(false);
+  let reportedDraft = "";
+  $effect(() => {
+    const d = view.kind === "chat" && view.duo === true ? draft : "";
+    if (composingField || d === reportedDraft) return;
+    reportedDraft = d;
+    void emitTo("main", "bubble-draft", d).catch(() => {});
+  });
+
+  // T3b2 (rows 30a, 30c): text given back by a lost or reloaded box arrives with the chat view until it is acknowledged; each id is put in the field once
+  const returns = new RestoreInbox();
+  $effect(() => {
+    const list = view.kind === "chat" ? view.returned : undefined;
+    if (!list || composingField) return; // held, and not acknowledged, until the composition settles
+    untrack(() => {
+      for (const item of list) {
+        const got = returns.apply(draft, item.id, item.text);
+        if (got.applied) { draft = got.draft; reportTyping(); }
+        void emitTo("main", "bubble-restored", item.id).catch(() => {}); // also when already applied: the pet page stops sending it
+      }
+    });
+  });
+
   function send() {
     const text = draft.trim();
     if (!text || !chatReady) return;
     draft = "";
+    givenBack = ""; // what was given back has been sent: it belongs to no later batch
     reportTyping(); // the box is empty again: tell the pet window, and remember that we did
     void fromBubble({ type: "chat-send", text });
   }
@@ -140,6 +179,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if ((view.kind === "chat" || view.kind === "input") && chatKeyBelongsToIme(e)) return;
     if (e.key === "Escape") void fromBubble({ type: "close" });
     else alive();
   }
@@ -150,6 +190,7 @@
       const win = getCurrentWebviewWindow();
       cleanups.push(
         await win.listen<BubbleView>("bubble-view", (e) => {
+          if (e.payload.kind !== "chat") composingField = false;
           view = e.payload;
         })
       );
@@ -174,6 +215,7 @@
   <div class="root {side}" bind:this={root}>
     <div class="card">
       {#if view.kind === "say"}
+        {#if view.who}<div class="tag {view.who}">{view.who === "paws" ? "Paws" : "Peak"}</div>{/if}
         <div class="say" class:exclaim={view.exclaim === true && !reduceMotion}>{view.text}</div>
       {:else if view.kind === "ask"}
         <div class="say">{view.text}</div>
@@ -220,7 +262,7 @@
             maxlength="20"
             autocomplete="off"
             oninput={reportTyping}
-            onkeydown={(e) => e.key === "Enter" && submitInput()}
+            onkeydown={(e) => chatEnterSends(e) && submitInput()}
           />
         </div>
         <div class="row end">
@@ -235,7 +277,14 @@
           <button class="btn" onclick={() => fromBubble({ type: "consent", yes: true })}>{view.yes}</button>
         </div>
       {:else if view.kind === "chat"}
-        {#if view.user}
+        {#if view.log && view.log.length > 0}
+          <!-- the talk so far (duo prototype, ADR-0141): a name and a colour for each speaker -->
+          <div class="log" aria-label="conversation">
+            {#each view.log as l, i (i)}
+              <div class="lrow"><span class="tag {l.who}">{l.who === "person" ? "You" : l.who === "paws" ? "Paws" : "Peak"}</span><span class="said">{l.text}</span></div>
+            {/each}
+          </div>
+        {:else if view.user}
           <div class="you">{view.user}</div>
         {/if}
         {#if view.phase === "thinking"}
@@ -243,7 +292,7 @@
             <span class="dots"><i></i><i></i><i></i></span>
             {#if view.slow}<span class="slow">{view.slow}</span>{/if}
           </div>
-        {:else if view.phase === "reply" && view.reply}
+        {:else if view.phase === "reply" && view.reply && !(view.log && view.log.length > 0)}
           <!-- The full text is laid out invisibly so the bubble keeps one size while it types. -->
           <div class="say typing">
             <span class="ghost">{view.reply}</span>
@@ -261,7 +310,9 @@
             maxlength="300"
             autocomplete="off"
             oninput={onInput}
-            onkeydown={(e) => e.key === "Enter" && send()}
+            onkeydown={(e) => chatEnterSends(e) && send()}
+            oncompositionstart={() => (composingField = true)}
+            oncompositionend={() => (composingField = false)}
           />
         </div>
       {/if}
@@ -309,6 +360,15 @@
     55% { transform: scale(1.05) translateX(2px); }
     100% { transform: scale(1); }
   }
+  /* The name of the speaker (duo prototype): a small tag, a colour for each. */
+  .tag { font-size: 0.72em; font-weight: 600; letter-spacing: 0.02em; opacity: 0.85; }
+  .tag.peak { color: #b8741a; }
+  .tag.paws { color: #4a6a8f; }
+  .tag.person { color: #6b6b6b; }
+  .log { display: flex; flex-direction: column; gap: 4px; max-width: 260px; text-align: left; }
+  .lrow { display: flex; gap: 6px; align-items: baseline; }
+  .lrow .tag { flex: none; min-width: 2.6em; }
+  .said { word-break: break-word; white-space: pre-line; }
   .say {
     text-align: center;
     word-break: break-word;

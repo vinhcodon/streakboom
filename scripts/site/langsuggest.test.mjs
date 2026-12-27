@@ -5,9 +5,8 @@ import vm from "node:vm";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { LANG_KEY, inlineScript, pickSuggestion, wantedLanguage } from "./langsuggest.mjs";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tmpDir } from "./tmp.mjs";
 
 const A = ["en", "vi", "ja"];
 test("the first language of the list that the site has decides; the page's own language and a closed one suggest nothing", () => {
@@ -87,7 +86,7 @@ test("the button of the language the browser asks for is marked on the page, eve
 });
 
 test("the build keeps the rules of the suggestion", () => {
-  const b = build({ out: join(mkdtempSync(join(tmpdir(), "ls-")), "_site") });
+  const b = build({ out: join(tmpDir("ls-"), "_site") });
   const go = (mutate) => { const c = { ctx: b.ctx, pages: b.pages.map((p) => ({ ...p })), files: { ...b.files }, out: b.out }; mutate(c); return () => check(c); };
   const page = (c, path) => c.pages.find((p) => p.path === path);
   assert.doesNotThrow(go(() => {}));

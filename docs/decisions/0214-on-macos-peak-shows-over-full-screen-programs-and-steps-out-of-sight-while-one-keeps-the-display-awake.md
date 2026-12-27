@@ -1,6 +1,6 @@
-# ADR-0200: On macOS Peak shows over full-screen programs, and steps out of sight while one keeps the display awake
+# ADR-0214: On macOS Peak shows over full-screen programs, and steps out of sight while one keeps the display awake
 
-- **Status:** accepted on 2026-12-12 as a decision; built on `macos-spike`. The number is provisional until the coordinator confirms it (ADR-0199 is taken by PR #42). **Replaces point 5 of ADR-0197** for full screen; the rest of point 5 (no Dock icon, every Space) stays.
+- **Status:** accepted on 2026-12-12 as a decision; built on `macos-spike`. The number is provisional until the coordinator confirms it. Written on the branch as ADR-0200; renumbered on 2026-12-28, when `main` had given 0200 to another decision (the commits of 2026-12-12 keep the old number). **Replaces point 5 of ADR-0197** for full screen; the rest of point 5 (no Dock icon, every Space) stays.
 - **Date:** 2026-12-12
 - **Decided by:** Vinh (author), by multiple choice in the macOS session's chat on 2026-12-12. Asked whether to keep "Không hiện" (ADR-0197 point 5), he chose to show Peak "trừ khi trình chiếu, xem phim fullscreen và các loại app cần tránh khác", and then, of three rules, "Hiện, trừ khi màn hình được giữ sáng" (against also hiding under a window over the whole display, or always showing as on Windows).
 

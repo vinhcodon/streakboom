@@ -1,15 +1,15 @@
 // The chapter list beside the story (ADR-0193): one source list, in the page's language, the current page marked, folded on a narrow screen, no script.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { CHAPTERS, PATHS } from "./pages.mjs";
 import { STORY_AI_NOTE, STRINGS, LANGS } from "../../site/strings.mjs";
+import { tmpDir } from "./tmp.mjs";
 
-const b = build({ out: join(mkdtempSync(join(tmpdir(), "sb-ch-")), "_site") });
+const b = build({ out: join(tmpDir("sb-ch-"), "_site") });
 const page = (c, path) => c.pages.find((p) => p.path === path);
 const tryRun = (mutate) => { const c = { ctx: { ...b.ctx }, pages: b.pages.map((p) => ({ ...p })), files: { ...b.files }, out: b.out }; mutate(c); return () => check(c); };
 const navs = (h) => [...h.matchAll(/<nav class="chapters chapters-(narrow|wide)" aria-label="([^"]*)">([\s\S]*?)<\/nav>/g)];
@@ -35,7 +35,7 @@ test("nine chapter pages, each with the list folded before the article and as a 
 });
 
 test("only the story pages have the list, and the story-next links are still there", () => {
-  const story = new Set(all.map((x) => x.path));
+  const story = new Set([...all.map((x) => x.path), ...Object.values(PATHS.vi).filter((p) => typeof p === "string" && p.includes("comic"))]);
   for (const p of b.pages) if (!story.has(p.path)) assert.ok(!p.html.includes('class="chapters '), p.path);
   for (const { path } of all) assert.match(page(b, path).html, /<p class="story-next"><a href=/, path);
 });

@@ -1,15 +1,14 @@
 // Tests of the slogan under the name and of the taglines of the home page (ADR-0104). Run: node --test scripts/site/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { STRINGS, LANGS } from "../../site/strings.mjs";
 import { DEFAULT_TAGLINE, FORBIDDEN_IN_SCRIPT, TAGLINE_KEYS, taglineScript } from "./taglines.mjs";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
+import { tmpDir } from "./tmp.mjs";
 
-const out = join(mkdtempSync(join(tmpdir(), "sb-tg-")), "_site");
+const out = join(tmpDir("sb-tg-"), "_site");
 const b = build({ out });
 const run = (mutate) => { const c = { ctx: { ...b.ctx }, pages: b.pages.map((p) => ({ ...p })), files: { ...b.files }, out: b.out }; mutate(c); return () => check(c); };
 const home = (c, path = "/") => c.pages.find((p) => p.path === path);

@@ -1,14 +1,13 @@
 // Chapter 3 of the story (English, Vietnamese and Japanese): the pages, the links between the chapters, hreflang and the sitemap, and the words of the scene.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../build-site.mjs";
 import { check } from "./checks.mjs";
 import { STRINGS } from "../../site/strings.mjs";
+import { tmpDir } from "./tmp.mjs";
 
-const b = build({ out: join(mkdtempSync(join(tmpdir(), "sb-s3-")), "_site") });
+const b = build({ out: join(tmpDir("sb-s3-"), "_site") });
 const page = (c, path) => c.pages.find((p) => p.path === path);
 const tryRun = (mutate) => { const c = { ctx: { ...b.ctx }, pages: b.pages.map((p) => ({ ...p })), files: { ...b.files }, out: b.out }; mutate(c); return () => check(c); };
 const text = (h) => h.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, "\n");
@@ -41,17 +40,17 @@ test("Chapter 3 exists in English, Vietnamese and Japanese; the final copy (C4's
 
 test("the scene stays out of AI, bug-fixing and any claim that the app reads the screen; no promise, no download", () => {
   // the scene only: the line about the translation (ADR-0195) names AI and is not part of it
-  const art = (p) => text(page(b, p).html.match(/<article[\s\S]*?<\/article>/)[0].replace(/<p class="note story-ai-note">[^<]*<\/p>/, ""));
+  const art = (p) => text(page(b, p).html.match(/<article[\s\S]*?<\/article>/)[0].replace(/<p class="note story-ai-note">[^<]*<\/p>/, "").replace(/<nav class="story-mode"[\s\S]*?<\/nav>/, ""));
   const en = art("/story/chapter-3/"), vi = art("/vi/story/chapter-3/"), ja = art("/ja/story/chapter-3/");
   for (const t of [en, vi, ja]) assert.doesNotMatch(t, /\bAI\b|chatbot|reads? (your|the) (screen|text)|đọc (màn hình|chữ)|画面を読|\bbug\b|バグ|coming soon|sắp ra mắt|sẽ có|近日公開|download|tải về|ダウンロード|healing|therapy|lonel/i);
 });
 
 test("the links: Chapter 2 ends with the link to Chapter 3 (after its link back), Chapter 3 links back to Chapter 2, Chapter 1 gets no story-next to Chapter 3", () => {
-  assert.match(page(b, "/story/chapter-2/").html, /<p class="story-next"><a href="\/story\/">Chapter 1: The story behind Peak<\/a><\/p>\s*<p class="story-next"><a href="\/story\/chapter-3\/">Chapter 3: Peak, scoot over<\/a><\/p>/);
-  assert.match(page(b, "/vi/story/chapter-2/").html, /<p class="story-next"><a href="\/vi\/story\/">Chương 1: Câu chuyện đằng sau Peak<\/a><\/p>\s*<p class="story-next"><a href="\/vi\/story\/chapter-3\/">Chương 3: Peak, xê ra<\/a><\/p>/);
+  assert.match(page(b, "/story/chapter-2/").html, /<p class="story-next"><a href="\/story\/">Chapter 1: I'm Peak<\/a><\/p>\s*<p class="story-next"><a href="\/story\/chapter-3\/">Chapter 3: Peak, scoot over<\/a><\/p>/);
+  assert.match(page(b, "/vi/story/chapter-2/").html, /<p class="story-next"><a href="\/vi\/story\/">Chương 1: Tôi là Peak<\/a><\/p>\s*<p class="story-next"><a href="\/vi\/story\/chapter-3\/">Chương 3: Peak, xê ra<\/a><\/p>/);
   assert.match(page(b, "/story/chapter-3/").html, /<p class="story-next"><a href="\/story\/chapter-2\/">Chapter 2: Paws drops by<\/a><\/p>/);
   assert.match(page(b, "/vi/story/chapter-3/").html, /<p class="story-next"><a href="\/vi\/story\/chapter-2\/">Chương 2: Paws ghé chơi<\/a><\/p>/);
-  assert.match(page(b, "/ja/story/chapter-2/").html, /<p class="story-next"><a href="\/ja\/story\/">第1章：Peak誕生の物語<\/a><\/p>\s*<p class="story-next"><a href="\/ja\/story\/chapter-3\/">第3章：Peak、ちょっとどいて<\/a><\/p>/);
+  assert.match(page(b, "/ja/story/chapter-2/").html, /<p class="story-next"><a href="\/ja\/story\/">第1章：わたしはPeak<\/a><\/p>\s*<p class="story-next"><a href="\/ja\/story\/chapter-3\/">第3章：Peak、ちょっとどいて<\/a><\/p>/);
   assert.match(page(b, "/ja/story/chapter-3/").html, /<p class="story-next"><a href="\/ja\/story\/chapter-2\/">第2章：Pawsが遊びに来た<\/a><\/p>/);
   for (const path of ["/story/", "/vi/story/", "/ja/story/"]) assert.doesNotMatch(page(b, path).html, /<p class="story-next"><a href="[^"]*chapter-3/, path + " (Chapter 1) does not link to Chapter 3 at its end");
 });

@@ -12,3 +12,5 @@
 
 ## Consequences
 - `duo.rs` (the door walk's pace, the portrait's place, the box tells Peak's page where it is), Peak's page (the pace of purposeful walks, the yield, the bubble rule), the leave skill's pace (`leave.skill.json`). Motion: the author looks at a build first (rule 8). V-208 for what is not yet seen.
+
+**Author's note, 2026-12-23 ("Dậy và né ra", Vinh):** point 2 is confirmed: when the chat box appears over a sleeping Peak, Peak wakes and steps aside. Nothing else wakes Peak for Paws.

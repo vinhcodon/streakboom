@@ -132,11 +132,22 @@ pub fn own_handle(win: &WebviewWindow) -> Option<isize> {
     }
 }
 
+/// macOS keeps the library's calls (ADR-0173); whether the keyboard was taken is not read back here, so it is never reported as taken.
+pub fn show_taking_keyboard(win: &WebviewWindow) -> Result<(), String> {
+    let _ = win.show();
+    take_keyboard(win)
+}
+
+pub fn take_keyboard(win: &WebviewWindow) -> Result<(), String> {
+    let _ = win.set_focus();
+    Err("not checked on this platform".into())
+}
+
 pub fn show_without_activating(win: &WebviewWindow) {
     let _ = win.show();
 }
 
-/// macOS (ADR-0200): the window also shows in the Space of a full-screen program (`NSWindowCollectionBehaviorFullScreenAuxiliary`, beside
+/// macOS (ADR-0214): the window also shows in the Space of a full-screen program (`NSWindowCollectionBehaviorFullScreenAuxiliary`, beside
 /// the "every Space" that `visible_on_all_workspaces` sets), as Peak stays over full-screen programs on Windows.
 pub fn join_full_screen(win: &WebviewWindow) {
     #[cfg(target_os = "macos")]
@@ -158,7 +169,12 @@ pub fn join_full_screen(win: &WebviewWindow) {
     let _ = win;
 }
 
-/// macOS (ADR-0200): a shown window that is not on the Space in view (a full-screen program's Space it did not join, seen on 2026-12-12
+/// macOS keeps the library's hide, the same kind of call as its show.
+pub fn hide_window(win: &WebviewWindow) {
+    let _ = win.hide();
+}
+
+/// macOS (ADR-0214): a shown window that is not on the Space in view (a full-screen program's Space it did not join, seen on 2026-12-12
 /// on some starts although `join_full_screen` had run) is given the behaviour again and ordered in front of its layer without taking
 /// the focus (`orderFrontRegardless`). Called once a second; nothing happens when the window is hidden or already there.
 pub fn keep_on_space(win: &WebviewWindow) {
@@ -187,7 +203,7 @@ pub fn keep_on_space(win: &WebviewWindow) {
     let _ = win;
 }
 
-/// macOS (ADR-0200): Peak steps out of sight: a full-screen program or a presentation covers the main display (`full_screen`) **and**
+/// macOS (ADR-0214): Peak steps out of sight: a full-screen program or a presentation covers the main display (`full_screen`) **and**
 /// some program keeps the display awake (a film, a presentation, a call, a game: the system-wide count of
 /// `PreventUserIdleDisplaySleep` assertions, `IOPMCopyAssertionsStatus`, one number with no program named). Over an ordinary full-screen
 /// program Peak stays, still and quiet (busy).
@@ -231,7 +247,7 @@ fn display_kept_awake() -> bool {
     ok && count > 0
 }
 
-/// macOS (ADR-0200): show or hide the window by its opacity only, so that nothing else about it changes (its place, whether it is
+/// macOS (ADR-0214): show or hide the window by its opacity only, so that nothing else about it changes (its place, whether it is
 /// "visible" for the rest of the program, the Show / Hide of the menu); while hidden the hit-test keeps it click-through.
 pub fn set_seen(win: &WebviewWindow, seen: bool) {
     #[cfg(target_os = "macos")]

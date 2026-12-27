@@ -3,6 +3,12 @@
 // walls), and mark the empty space. Pure: it reads the grid, returns plain numbers and a mask, and keeps nothing; the grid is the
 // caller's to drop. No colour, no text, no identity: a segment is a line and nothing more.
 
+/** Is the picture in use? Only in a build that has it (Rust says so: `picture_available`, never a Stable one, ADR-0207), by the person's saved
+ *  switch or the tray's. While it is not, the rules of the clear place are off and ask for no grid. */
+export function pictureInUse(build: boolean, user: boolean, tray: boolean): boolean {
+  return build && (user || tray);
+}
+
 export interface Grid {
   gw: number;
   gh: number;
