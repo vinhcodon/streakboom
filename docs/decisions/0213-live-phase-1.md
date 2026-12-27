@@ -50,3 +50,8 @@ The still paintings of night and dark have no stars; the difference from the run
 1. The style's net (the day painting after ten seconds) is let go only once a painting or the running picture covers it, and comes back when the running picture goes with no painting landed. A script that comes in time no longer takes the net away at the start: a painting slower than ten seconds has the day painting under it until it arrives.
 2. The early weather read and the reads of the room's data have their own two and twenty seconds, also where `AbortSignal.timeout` is missing.
 
+## Cost, measured again, and the ceiling changed (2026-12-28)
+The author, in the coordinator's chat: **"Chấp nhận, đăng"**. The ceiling of the new room is no longer 20 % of one core but **"not heavier than what is online"**, and phase 1b goes out once the tests and Codex's review pass.
+
+Figures (C5, quiet machine, whole rounds of 151 s): late sun 24.5 and night 23.9 % of one core; the noon figure (13.3) is not usable. Measured by the clock, the new room is about a fifth less work than the room online. A nearly empty page costs 20 to 22 % on the same machine, so the 20 % limit could not be met by the room alone. Two further savings were tried and gained nothing. One machine only, headless Edge; no phone, no battery.
+
