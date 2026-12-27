@@ -1,7 +1,7 @@
 // Run with: node --test src/lib/ui.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
-import { UI, forSystem } from "./ui.ts";
+import { UI, forSystem, keysForSystem } from "./ui.ts";
 import { LANGS } from "./lines.ts";
 
 const flat = (o: unknown, prefix = ""): Record<string, string> => {
@@ -71,5 +71,18 @@ test("on a Mac the texts that name the system name macOS, in every language", ()
       assert.ok(!forSystem(t, true).includes("Windows") && forSystem(t, true).includes("macOS"), `${lang}: ${t}`);
       assert.equal(forSystem(t, false), t);
     }
+  }
+});
+
+test("on a Mac the shortcut and its help name the Mac's keys, in every language; the saved form is untouched elsewhere", () => {
+  assert.equal(keysForSystem("Ctrl+Alt+Shift+P", true), "Control+Option+Shift+P");
+  assert.equal(keysForSystem("Win+Space", true), "Command+Space");
+  assert.equal(keysForSystem("Ctrl+Alt+P", false), "Ctrl+Alt+P");
+  assert.equal(keysForSystem("", true), "");
+  for (const lang of LANGS) {
+    const t = UI[lang].shortcutNeeds, mac = keysForSystem(t, true);
+    for (const k of ["Control", "Option", "Command"]) assert.ok(mac.includes(k), `${lang}: ${mac}`);
+    assert.ok(!/Ctrl|Alt|Win/.test(mac), `${lang}: ${mac}`);
+    assert.equal(keysForSystem(t, false), t);
   }
 });

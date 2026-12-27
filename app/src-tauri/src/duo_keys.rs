@@ -3,20 +3,24 @@
 //! registered with Windows (`RegisterHotKey`) on a thread of their own: the program learns only that one of these two
 //! combinations was pressed, never any other key. A combination another program already holds is reported, never taken over. The two
 //! combinations are kept in `duo-keys.json` in the data folder (its own file: the shared files of Stable and Preview are not touched).
-//! Only Windows has it: elsewhere nothing is registered, and a combination is refused with that reason.
+//! On macOS the same contract is kept with Carbon's `RegisterEventHotKey` (`duo_keys/mac.rs`): Ctrl, Alt and Win of the file are Control, Option
+//! and Command there. On any other system nothing is registered, and a combination is refused with that reason.
 
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
-    sync::{mpsc, Mutex, OnceLock},
-    time::Duration,
+    sync::{Mutex, OnceLock},
 };
+#[cfg(not(target_os = "macos"))]
+use std::{sync::mpsc, time::Duration};
 use tauri::{AppHandle, Manager};
 #[cfg(windows)]
 use windows_sys::Win32::UI::{
     Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN},
     WindowsAndMessaging::{PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY},
 };
+#[cfg(target_os = "macos")]
+mod mac;
 /// The modifiers of a combination where there is no Windows to name them: the same numbers, so that one is read and written back alike.
 #[cfg(not(windows))]
 const MOD_ALT: u32 = 1;
@@ -27,7 +31,7 @@ const MOD_SHIFT: u32 = 4;
 #[cfg(not(windows))]
 const MOD_WIN: u32 = 8;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 const ID_BOX: i32 = 1;
 #[cfg(windows)]
 const ID_ALL: i32 = 2;
@@ -86,10 +90,20 @@ pub fn normal(combo: &str) -> Result<String, String> {
     Ok(out.join("+"))
 }
 
+#[cfg(not(target_os = "macos"))]
 enum Cmd { Apply(Combos, mpsc::Sender<(Option<String>, Option<String>)>) }
 
-struct State { combos: Combos, view: KeysView, tx: mpsc::Sender<Cmd>, path: PathBuf }
+struct State {
+    combos: Combos,
+    view: KeysView,
+    #[cfg(not(target_os = "macos"))]
+    tx: mpsc::Sender<Cmd>,
+    path: PathBuf,
+}
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+/// For a call that does not come from the main thread (`mac::from_elsewhere`).
+#[cfg(target_os = "macos")]
+static MAC_APP: OnceLock<AppHandle> = OnceLock::new();
 
 #[cfg(windows)]
 fn register(id: i32, combo: &str) -> Result<(), String> {
@@ -99,7 +113,7 @@ fn register(id: i32, combo: &str) -> Result<(), String> {
     if ok != 0 { Ok(()) } else { Err("another program already uses this combination".into()) }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn run_action(app: &AppHandle, id: i32) {
     let app = app.clone();
     std::thread::spawn(move || if id == ID_BOX { crate::duo::chatbox_open(&app) });
@@ -125,9 +139,9 @@ fn spawn_thread(app: AppHandle, rx: mpsc::Receiver<Cmd>) {
     });
 }
 
-/// No global shortcut outside Windows yet: nothing is registered, and a combination is answered with the reason, so that Settings says it
+/// No global shortcut outside Windows and macOS: nothing is registered, and a combination is answered with the reason, so that Settings says it
 /// and it is not saved as if it worked.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn spawn_thread(_app: AppHandle, rx: mpsc::Receiver<Cmd>) {
     std::thread::spawn(move || {
         while let Ok(Cmd::Apply(c, reply)) = rx.recv() {
@@ -142,9 +156,15 @@ fn view_of(c: &Combos, e1: Option<String>, e2: Option<String>) -> KeysView {
 }
 
 fn apply(st: &mut State, c: Combos) -> (Option<String>, Option<String>) {
-    let (rtx, rrx) = mpsc::channel();
-    if st.tx.send(Cmd::Apply(c.clone(), rtx)).is_err() { return (Some("not running".into()), Some("not running".into())); }
-    let r = rrx.recv_timeout(Duration::from_secs(2)).unwrap_or((Some("no answer".into()), Some("no answer".into())));
+    #[cfg(not(target_os = "macos"))]
+    let r = {
+        let (rtx, rrx) = mpsc::channel();
+        if st.tx.send(Cmd::Apply(c.clone(), rtx)).is_err() { return (Some("not running".into()), Some("not running".into())); }
+        rrx.recv_timeout(Duration::from_secs(2)).unwrap_or((Some("no answer".into()), Some("no answer".into())))
+    };
+    // macOS wants the call on the main thread, which is this one: a thread of its own would have to wait for the thread that waits for it
+    #[cfg(target_os = "macos")]
+    let r: (Option<String>, Option<String>) = (mac::set(&c.r#box).err(), None);
     st.view = view_of(&c, r.0.clone(), r.1.clone());
     st.combos = c;
     r
@@ -163,9 +183,25 @@ pub fn init(app: &AppHandle) {
     // a file edited by hand with a combination that does not parse reads as no shortcut
     c.r#box = saved(&c.r#box);
     if normal(&c.all).is_err() { c.all = d_all(); } else { c.all = normal(&c.all).unwrap(); }
-    let (tx, rx) = mpsc::channel();
-    spawn_thread(app.clone(), rx);
-    let mut st = State { combos: c.clone(), view: view_of(&c, None, None), tx, path };
+    #[cfg(not(target_os = "macos"))]
+    let tx = {
+        let (tx, rx) = mpsc::channel();
+        spawn_thread(app.clone(), rx);
+        tx
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let _ = MAC_APP.set(app.clone());
+        let a = app.clone();
+        if let Err(e) = mac::start(move || run_action(&a, ID_BOX)) { eprintln!("the global shortcut: {e}"); return; } // Settings then shows no shortcut card
+    }
+    let mut st = State {
+        combos: c.clone(),
+        view: view_of(&c, None, None),
+        #[cfg(not(target_os = "macos"))]
+        tx,
+        path,
+    };
     apply(&mut st, c);
     let _ = STATE.set(Mutex::new(st));
 }
@@ -179,6 +215,11 @@ pub fn duo_keys_get() -> Option<KeysView> { current() }
 /// (then the old one stays).
 #[tauri::command]
 pub fn duo_keys_set(which: String, combo: String) -> Result<KeysView, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let (w, c) = (which.clone(), combo.clone());
+        if let Some(r) = mac::from_elsewhere(MAC_APP.get(), move || duo_keys_set(w, c)) { return r; }
+    }
     let Some(m) = STATE.get() else { return Err("the shortcuts are not on".into()) };
     let mut st = m.lock().unwrap();
     let combo = normal(&combo)?;

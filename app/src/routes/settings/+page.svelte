@@ -13,7 +13,7 @@
   import { onMount, tick } from "svelte";
   import { brainChanged, fromSettings, type ProviderId, type SettingsSnapshot } from "$lib/bus";
   import type { Settings } from "$lib/state";
-  import { UI, forSystem, onMac, type ErrKind } from "$lib/ui";
+  import { UI, forSystem, keysForSystem, onMac, type ErrKind } from "$lib/ui";
 
   let snap = $state<SettingsSnapshot | null>(null);
   // Which brain the Brain page is showing (the one in use at first; the others can be set up too).
@@ -463,10 +463,10 @@
     e.preventDefault();
     if (e.key === "Escape") { capturing = null; keyMsg = ""; return; }
     const combo = comboFromEvent(e);
-    if (!combo) { keyMsg = ui.shortcutNeeds; return; }
+    if (!combo) { keyMsg = keysForSystem(ui.shortcutNeeds, isMac); return; }
     const which = capturing;
     capturing = null;
-    invoke<{ box: KeyView; all: KeyView }>("duo_keys_set", { which, combo }).then((v) => { keys = v; keyMsg = ""; }).catch((err) => { keyMsg = `${combo}: ${err}`; });
+    invoke<{ box: KeyView; all: KeyView }>("duo_keys_set", { which, combo }).then((v) => { keys = v; keyMsg = ""; }).catch((err) => { keyMsg = keysForSystem(`${combo}: ${err}`, isMac); });
   }
   async function resetKeys() {
     keys = await invoke<{ box: KeyView; all: KeyView }>("duo_keys_reset").catch(() => keys);
@@ -554,13 +554,14 @@
       <h2>{ui.shortcutsTitle}</h2>
       <p class="muted">{ui.shortcutsIntro}</p>
       <p class="muted">{ui.shortcutInvite}</p> <!-- ADR-0177: the help's line on inviting Paws -->
+      <!-- On a Mac a click does not give a button the keyboard (WebKit), so the click asks for it; without it no key would reach captureKey. -->
       {#each [["box", ui.shortcutBox]] as [id, label] (id)} <!-- one shortcut (ADR-0159) -->
         {@const k = id === "box" ? keys.box : keys.all}
         <div class="row">
           <span class="lbl">{label}</span>
-          <button class="seg" onkeydown={captureKey} onclick={() => { capturing = id === "box" ? "box" : "all"; keyMsg = ""; }} onblur={() => { if (capturing === id) capturing = null; }}>{capturing === id ? ui.shortcutPress : k.combo || ui.shortcutNone}</button>
+          <button class="seg" onkeydown={captureKey} onclick={(e) => { if (isMac) e.currentTarget.focus(); capturing = id === "box" ? "box" : "all"; keyMsg = ""; }} onblur={() => { if (capturing === id) capturing = null; }}>{capturing === id ? ui.shortcutPress : keysForSystem(k.combo, isMac) || ui.shortcutNone}</button>
         </div>
-        {#if !k.ok}<p class="muted help">{k.combo} {ui.shortcutNotActive}: {k.error}</p>{/if}
+        {#if !k.ok}<p class="muted help">{keysForSystem(k.combo, isMac)} {ui.shortcutNotActive}: {k.error}</p>{/if}
       {/each}
       {#if keyMsg}<p class="muted help">{keyMsg}</p>{/if}
       <div class="row"><button class="seg" onclick={resetKeys}>{ui.shortcutReset}</button></div>

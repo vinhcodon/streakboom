@@ -241,6 +241,13 @@ export function forSystem(text: string, mac: boolean): string {
   return mac ? text.replaceAll("Windows", "macOS") : text;
 }
 
+/** A combination ("Ctrl+Alt+P") or a text that names its keys, with the names a Mac keyboard has: Ctrl is Control, Alt is Option and Win is
+ *  Command. Only what is shown changes: the saved combination and what the program is told keep one form on every system (`duo_keys.rs`). */
+export function keysForSystem(text: string, mac: boolean): string {
+  if (!mac) return text;
+  return text.replace(/\bCtrl\b/g, "Control").replace(/\bAlt\b/g, "Option").replace(/\bWin\b/g, "Command");
+}
+
 /** The page runs on a Mac (the webview's user agent says so). */
 export function onMac(): boolean {
   return typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
