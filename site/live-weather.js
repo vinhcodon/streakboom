@@ -30,9 +30,15 @@ export function watch(address, apply, signal) {
     const question = new AbortController(), giveUp = () => question.abort();
     const patience = setTimeout(giveUp, 2000);
     signal?.addEventListener("abort", giveUp);
+    // the page's head may have asked already (pages.mjs): that one answer is read, once
+    const early = globalThis.liveSky;
+    globalThis.liveSky = null;
     try {
-      const answer = await fetch(address, { mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: question.signal });
-      if (answer.ok) record = await answer.json();
+      if (early) record = await Promise.race([early, new Promise((ok) => question.signal.addEventListener("abort", () => ok(null)))]);
+      else {
+        const answer = await fetch(address, { mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: question.signal });
+        if (answer.ok) record = await answer.json();
+      }
     } catch {
       // no news: the plain day
     } finally {

@@ -30,3 +30,9 @@ Clouds, light, dust and stars are not built here.
 
 ## Known leftover
 Under a clear sky, from 5 to 3.3 minutes before sunset, the running room keeps a very faint patch of sun that the dusk painting does not have (mean difference 9.1 of 255). Accepted by the coordinator and the artist; listed with V-277.
+
+## After publication (Codex's review, codex-live-phase1-postdeploy-verdict-41)
+No rollback; three changes for the next publication.
+1. A painting that is only put on the page does not stand on it: the running picture waits until it has faded in (at most 2 s), and the style's net stays underneath until the running picture covers the frame.
+2. A picture of the room that never answers is given up after 20 s and asked once more; a retry is made only while the page is seen and the picture still wanted.
+3. The early weather question of the page's head is limited to 2 s and is the one the watcher reads; it is not asked a second time.
