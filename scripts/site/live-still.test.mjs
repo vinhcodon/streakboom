@@ -49,7 +49,7 @@ async function open(t, { at, webgl = false, broken = new Set(), held = new Set()
   if (weather === "real") copyFileSync(fileURLToPath(new URL("../../site/live-weather.js", import.meta.url)), join(dir, "live-weather.js"));
   else writeFileSync(join(dir, "live-weather.js"), "export const watch = (...a) => globalThis.__still.watch(...a);\n");
 
-  const page = { at, shown: [], asked: [], timers: [], intervals: new Set(), broken, held, waiting: [], rooms: [], draws: 0, fits: 0, imported: false, perf: late, claimed };
+  const page = { at, shown: [], asked: [], timers: [], intervals: new Set(), broken, held, waiting: [], dataSignals: [], rooms: [], draws: 0, fits: 0, imported: false, perf: late, claimed };
   const quiet = () => {};
   const classes = new Set();
   const listeners = new Map();
@@ -97,7 +97,11 @@ async function open(t, { at, webgl = false, broken = new Set(), held = new Set()
     Image: Picture,
     fetch: async (path, options) => {
       if (path === "/weather.json") return new Promise((_ok, no) => (page.weatherSignal = options.signal).addEventListener("abort", () => no(new Error("aborted"))));
-      return page.asked.push(path.split("/assets/live/")[1]), { json: async () => ({}) };
+      const file = path.split("/assets/live/")[1];
+      page.asked.push(file);
+      page.dataSignals.push(options.signal);
+      if (page.held.has(file)) return new Promise((_ok, no) => options.signal?.addEventListener("abort", () => no(new Error("aborted"))));
+      return { json: async () => ({}) };
     },
     setTimeout: (run, ms = 0) => page.timers.push({ run, ms }),
     clearTimeout: (id) => id && (page.timers[id - 1] = null),
@@ -480,6 +484,51 @@ test("with the site's own weather watcher, a try that ends stops the question on
 });
 
 // Codex's review of phase 1 (codex-live-phase1-postdeploy-verdict-41): a painting that is only put on the page does not yet stand on it
+// Codex's verdict on phase 1b: the net is let go only for a layer that covers, and comes back when that layer goes
+for (const [boot, late] of [["an early script", 0], ["a late script", 12_000]]) {
+  const night = hanoi("2026-12-26T23:01");
+  test(`${boot}, no WebGL: a painting that fails or never answers leaves the net to the page`, async (t) => {
+    for (const how of ["broken", "held"]) {
+      const page = await open(t, { at: night, late, [how]: new Set(["still-night.webp"]) });
+      await page.after(1100);
+      assert.deepEqual(page.files(), [], how);
+      assert.ok(!page.classes.has("run"), how);
+    }
+  });
+  test(`${boot}: the context lost with no painting landed gives the net back`, async (t) => {
+    for (const how of ["broken", "held"]) {
+      const page = await open(t, { at: night, late, webgl: true, [how]: new Set(["still-night.webp"]) });
+      await page.after(2000);
+      await page.after(60);
+      await page.after(2100);
+      assert.ok(page.classes.has("run"), "the running picture covers: " + how);
+      page.rooms[0].events.webglcontextlost();
+      await page.settle();
+      await page.after(1100);
+      assert.ok(!page.classes.has("run"), how);
+    }
+  });
+  test(`${boot}: the context lost over a painting that has landed keeps the net away`, async (t) => {
+    const page = await open(t, { at: night, late, webgl: true });
+    await page.after(2100);
+    await page.after(1100);
+    page.rooms[0].events.webglcontextlost();
+    await page.settle();
+    assert.ok(page.classes.has("run"));
+  });
+}
+
+test("without AbortSignal.timeout a data file that never answers is still given up", async (t) => {
+  const { timeout } = AbortSignal;
+  AbortSignal.timeout = undefined;
+  t.after(() => (AbortSignal.timeout = timeout));
+  const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, held: new Set(["curves.json"]) });
+  assert.ok(page.dataSignals.length && page.dataSignals.every(Boolean), "every data read has a signal");
+  await page.after(20_000);
+  assert.equal(page.dataSignals.some((s) => s.aborted), true);
+  assert.equal(page.rooms.length, 0);
+});
+
 test("a late script: the running picture waits until the painting has faded in, and the style's net stays until the picture covers it", async (t) => {
   const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, late: 12_000, manual: true, held: new Set(["day/sun-room.webp"]) });
   await page.release("day/sun-room.webp"); // during the painting's fade

@@ -45,3 +45,8 @@ Clouds move faster, the light changes, dust shows in the late sun, stars at nigh
 **Cost (C5, provisional):** page plus GPU over a whole round of 151 s, mean of noon, late sun and night: about 29.5 % of one core for the page online when measured, about 23 % for the new room, plus or minus 4, with other programs using 0.4 to 1.7 cores. The limit of 20 % is not shown as met; it is measured again on a quiet machine.
 
 The still paintings of night and dark have no stars; the difference from the running room is small (mean 1.3 and 1.4 of 255) and the artist decides whether they are painted again.
+
+## After Codex's verdict on this branch (held, 2026-12-27)
+1. The style's net (the day painting after ten seconds) is let go only once a painting or the running picture covers it, and comes back when the running picture goes with no painting landed. A script that comes in time no longer takes the net away at the start: a painting slower than ten seconds has the day painting under it until it arrives.
+2. The early weather read and the reads of the room's data have their own two and twenty seconds, also where `AbortSignal.timeout` is missing.
+
