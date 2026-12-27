@@ -26,11 +26,18 @@ export function watch(address, apply, signal) {
     if (document.hidden || Date.now() - asked < 25 * 60_000) return;
     asked = Date.now();
     let record = null;
+    // given up after two seconds, and at once when whoever asked is gone
+    const question = new AbortController(), giveUp = () => question.abort();
+    const patience = setTimeout(giveUp, 2000);
+    signal?.addEventListener("abort", giveUp);
     try {
-      const answer = await fetch(address, { mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(2000) });
+      const answer = await fetch(address, { mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: question.signal });
       if (answer.ok) record = await answer.json();
     } catch {
       // no news: the plain day
+    } finally {
+      clearTimeout(patience);
+      signal?.removeEventListener("abort", giveUp);
     }
     if (signal?.aborted) return;
     const now = claim(record, Date.now());

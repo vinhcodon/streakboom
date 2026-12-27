@@ -57,7 +57,7 @@ test("gusts by day: one every two to three minutes, 16.4 seconds long, and `left
   if (quiet.gust === 0) assert.ok(gustAt(from + 1 + quiet.left + 1).gust > 0, "after `left` the gust is blowing");
 });
 
-test("gusts at night: half as many", () => {
+test("gusts at night: as many as by day", () => {
   const from = at("2026-12-26T23:00:00");
   let starts = 0, was = 0;
   for (let ms = from; ms < from + 20 * GUST.every * 1000; ms += 100) {
@@ -65,7 +65,7 @@ test("gusts at night: half as many", () => {
     if (gust > 0 && was === 0) starts++;
     was = gust;
   }
-  assert.equal(starts, 10);
+  assert.equal(starts, 20);
 });
 
 test("sunrise and sunset in Hanoi agree with a published table within two minutes", () => {

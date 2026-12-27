@@ -30,7 +30,7 @@ const draws = [];
 let weather = () => {};
 const quiet = () => {};
 const context = { getExtension: () => null, drawImage: quiet, getImageData: () => ({ data: [0, 0, 0, 0] }) };
-const element = () => ({ style: {}, classList: { add: quiet, toggle: quiet }, setAttribute: quiet, addEventListener: quiet, append: quiet, remove: quiet, getContext: () => context });
+const element = () => ({ style: {}, classList: { add: quiet, remove: quiet, toggle: quiet }, setAttribute: quiet, addEventListener: quiet, append: quiet, remove: quiet, getContext: () => context });
 const stage = element(), scene = { ...element(), dataset: { weather: "/weather.json" }, clientWidth: 1200, clientHeight: 600, querySelector: () => stage };
 globalThis.__live = {
   room: () => ({ els: [], canvas: { addEventListener: quiet, getContext: () => ({ isContextLost: () => false }) }, fit: quiet, snapshot: element, dispose: quiet,
@@ -69,7 +69,7 @@ function sound(from) {
 test("a clock that steps, sleeps or runs into rain never leaves the gust drawing elsewhere", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "live-loop-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const f of ["live.js", "live-day.js", "live-air.js"]) copyFileSync(fileURLToPath(new URL("../../site/" + f, import.meta.url)), join(dir, f));
+  for (const f of ["live.js", "live-day.js", "live-air.js", "live-still.js"]) copyFileSync(fileURLToPath(new URL("../../site/" + f, import.meta.url)), join(dir, f));
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(join(dir, "live-light.js"), "export const Room = () => globalThis.__live.room();\n");
   writeFileSync(join(dir, "live-weather.js"), "export const watch = (...a) => globalThis.__live.watch(...a);\n");

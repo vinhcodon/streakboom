@@ -26,7 +26,7 @@ export function poseAt(ms) {
 
 /**
  * The gusts, the same for everyone and with a rhythm of their own: in every slot of `every` seconds one gust of `length` seconds, at a moment
- * of the slot fixed by the date (within its first `jitter` seconds, so two gusts are `every` ± `jitter` apart). At night every other slot has none.
+ * of the slot fixed by the date (within its first `jitter` seconds, so two gusts are `every` ± `jitter` apart), by day and by night alike.
  */
 export const GUST = { every: 150, length: 16.4, jitter: 30 };
 
@@ -40,15 +40,14 @@ function random(seed) {
   };
 }
 
-/** Deep enough in the night for half as many gusts: from an hour after sunset to half an hour before sunrise. `s`: seconds of the room's count. */
+/** Deep enough in the night for half as many puffs, half as strong, and no passing cloud: from an hour after sunset to half an hour before sunrise. `s`: seconds of the room's count. */
 export function nightAt(s) {
   const ms = s * 1000 - ROOM_OFFSET_MS, minute = roomTime(ms).second / 60, sun = sunTimes(ms);
   return minute > sun.set + 60 || minute < sun.rise - 30;
 }
 
-/** The second (in the room's count) at which the gust of a slot begins; null where the slot has none. */
+/** The second (in the room's count) at which the gust of a slot begins. */
 export function gustOf(slot) {
-  if (slot % 2 && nightAt(slot * GUST.every)) return null;
   const draw = random(Math.imul(slot, 2246822519) ^ 0x5bd1e995);
   draw(); // the gust times come from the second number of a slot's generator
   return slot * GUST.every + Math.floor(draw() * GUST.jitter);
@@ -57,7 +56,7 @@ export function gustOf(slot) {
 /** `gust`: how far through the running gust (0..1, 0 when none). `left`: milliseconds until that changes. */
 export function gustAt(ms) {
   const { day, second } = roomTime(ms), now = day * DAY_S + second, slot = Math.floor(now / GUST.every);
-  const start = gustOf(slot) ?? -1, end = start < 0 ? -1 : start + GUST.length;
+  const start = gustOf(slot), end = start + GUST.length;
   if (now >= start && now < end) return { gust: (now - start) / GUST.length, left: (end - now) * 1000 };
   return { gust: 0, left: ((now < start ? start : (slot + 1) * GUST.every) - now) * 1000 };
 }

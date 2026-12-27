@@ -58,7 +58,7 @@ export function build({ out = OUT, downloads = null, stickerDir, extraStickerDir
   // what the browser loads
   for (const f of ["style.css", "app.js", "peak.js", "ui.js", "scenes.js", "tour.js", "stickers.js", "normalize.js", "search.js", "comic-reader.js"]) cpSync(join(SITE, f), join(out, f));
   // the Live page's scripts go out without their comment lines: they have their own budget (ADR-0209)
-  for (const f of ["live.js", "live-day.js", "live-air.js", "live-light.js"]) writeFileSync(join(out, f), withoutCommentLines(readFileSync(join(SITE, f), "utf8")));
+  for (const f of ["live.js", "live-day.js", "live-air.js", "live-light.js", "live-still.js"]) writeFileSync(join(out, f), withoutCommentLines(readFileSync(join(SITE, f), "utf8")));
   cpSync(join(SITE, "assets"), join(out, "assets"), { recursive: true });
   cpSync(join(SITE, "peak"), join(out, "peak"), { recursive: true });
 
