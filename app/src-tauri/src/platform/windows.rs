@@ -171,6 +171,12 @@ pub fn show_without_activating(win: &WebviewWindow) {
     let _ = win.show();
 }
 
+/// Nothing on Windows: the chat box keeps the window in front before it by itself (`PREV_FRONT` in `duo.rs`).
+pub fn note_front(_win: &WebviewWindow) {}
+
+/// Nothing on Windows (see `note_front`).
+pub fn give_front_back(_win: &WebviewWindow) {}
+
 /// Nothing on Windows: an always-on-top window already shows over full-screen programs (ADR-0214 is the Mac's).
 pub fn join_full_screen(_win: &WebviewWindow) {}
 

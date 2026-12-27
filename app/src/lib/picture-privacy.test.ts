@@ -98,6 +98,16 @@ test("Settings shows the switch and its note only when Rust says the build has t
   assert.ok(!markup.includes('patch("screenPicture"'));
   const rest = script.replace(/async function setPicture\([\s\S]*?\n  \}\n/, "").replace(/\$effect\(\(\) => \{\n    if \(!pictureOffered\) return;[\s\S]*?\n  \}\);\n/, "");
   assert.ok(!rest.includes('patch("screenPicture"'), "nothing else writes it");
+  // ADR-0196: the permission is asked for in one place, the switch being turned on; opening Settings only reads it
+  const set = script.match(/async function setPicture\([\s\S]*?\n  \}\n/)?.[0] ?? "";
+  assert.equal([...script.matchAll(/"picture_access"/g)].length, 2);
+  assert.equal([...script.matchAll(/ask: true/g)].length, 1);
+  assert.ok(set.includes('invoke<string>("picture_access", { ask: true })') && set.indexOf("if (!box.checked)") < set.indexOf("ask: true"), "asked only when it is turned on");
+  assert.ok(script.includes('invoke<string>("picture_access", { ask: false })'));
+  // turned on only with the permission; the effect only ever turns it off
+  assert.deepEqual([...set.matchAll(/patch\("screenPicture", ([^)]*)\)/g)].map((m) => m[1]), ["false", 'pictureAccess === "yes"']);
+  const effect = script.match(/\$effect\(\(\) => \{\n    if \(!pictureOffered\) return;[\s\S]*?\n  \}\);\n/)?.[0] ?? "";
+  assert.deepEqual([...effect.matchAll(/patch\("screenPicture", ([^)]*)\)/g)].map((m) => m[1]), ["false"]);
 });
 
 test("the choice made in a Preview stays in pet.json when a Stable build reads and writes it (ADR-0207)", () => {

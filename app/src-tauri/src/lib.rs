@@ -890,7 +890,7 @@ fn bubble_fit(app: AppHandle, state: State<AppState>, w: f64, h: f64, interactiv
     };
     state.bubble_gen.fetch_add(1, Ordering::Relaxed); // in use: cancels a pending destroy
     let _ = bubble.set_focusable(interactive);
-    let _ = bubble.set_ignore_cursor_events(!interactive);
+    let _ = bubble.set_ignore_cursor_events(!interactive || state.aside.load(Ordering::Relaxed)); // aside: only on macOS (ADR-0214)
     let _ = bubble.set_size(LogicalSize::new(w.ceil(), h.ceil()));
     place_bubble(&app);
     // Plain speech is shown without taking the keyboard. Found with the chat box (ADR-0142): a pet's line took the focus from the box the person
@@ -1563,6 +1563,11 @@ fn spawn_hit_test(app: AppHandle, win: WebviewWindow) {
                 if state.aside.swap(aside, Ordering::Relaxed) != aside {
                     for w in ["main", "bubble"].iter().filter_map(|l| app.get_webview_window(l)) {
                         set_seen(&w, !aside);
+                    }
+                    // an unseen bubble takes no click either; Peak's own window follows below
+                    if let Some(b) = app.get_webview_window("bubble") {
+                        let interactive = state.bubble.lock().unwrap().interactive;
+                        let _ = b.set_ignore_cursor_events(aside || !interactive);
                     }
                     ignoring = None;
                 }

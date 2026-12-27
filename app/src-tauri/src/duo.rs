@@ -1128,6 +1128,7 @@ fn show_box(app: &AppHandle, win: &tauri::WebviewWindow) {
     let _ = win.set_focusable(true);
     let _ = win.set_ignore_cursor_events(false);
     let _ = app.emit_to(BOX_LABEL, "chatbox-mode", true);
+    crate::platform::note_front(win); // macOS: before the box takes the keyboard
     let _ = win.show();
     let _ = win.set_focus();
     take_foreground(win);
@@ -1481,6 +1482,8 @@ fn spawn_hover(app: AppHandle) {
             // the last program in front other than the box: where the keyboard goes back when the box is hidden (the box may have been clicked into, not opened)
             #[cfg(windows)]
             if let Ok(h) = win.hwnd() { let f = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }; if !f.is_null() && f != h.0 as isize as _ { PREV_FRONT.store(f as isize, Ordering::SeqCst); } }
+            #[cfg(not(windows))]
+            if ticks % 5 == 0 { crate::platform::note_front(&win); }
             let matters = box_matters(inside, &win);
             static LAST_MATTERS: AtomicBool = AtomicBool::new(true);
             if LAST_MATTERS.swap(matters, Ordering::SeqCst) != matters { log(&app, &format!("box matters={matters} inside={inside} keyboard={} draft_empty={} pinned={} cursor=({px},{py}) box=({},{} {}x{})", has_keyboard(&win), BOX_DRAFT_EMPTY.load(Ordering::SeqCst), BOX_PINNED.load(Ordering::SeqCst), pos.x, pos.y, size.width, size.height)); }
@@ -2176,11 +2179,14 @@ fn hide_box(win: &tauri::WebviewWindow, g: u64) {
 
 /// The system's part of a hide, and the keyboard back to where it was.
 fn hide_window_of_box(win: &tauri::WebviewWindow) {
-    #[cfg(windows)]
     let had_keyboard = has_keyboard(win);
     crate::platform::hide_window(win); // the system call: the ambient box is shown by one too (ADR-0158, the same trap as Peak's window)
     // the keyboard goes back to the program the person was in. Left alone, a hidden box could stay the foreground window: the keys typed next went nowhere,
     // and the box, "having the keyboard", never faded (#17 check: the visit never ended)
+    #[cfg(not(windows))]
+    if had_keyboard && !win.app_handle().get_webview_window("settings").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+        crate::platform::give_front_back(win); // an open Settings window is the next one to type in, not the program before
+    }
     #[cfg(windows)]
     if had_keyboard {
         use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, IsWindowVisible, SetForegroundWindow};
@@ -2416,6 +2422,7 @@ fn make_box(app: &AppHandle, engaged: bool) {
         .inner_size(BOX_W, BOX_H)
         .decorations(false).transparent(true).always_on_top(true).skip_taskbar(true).resizable(false).shadow(false)
         .visible(false)
+        .visible_on_all_workspaces(true) // macOS: where Peak is, on every Space; its lines go to a box that is showing, so on one Space only they were lost on the others (nothing on Windows)
         .focused(engaged) // made by a message that arrives (the faded log), it must not take the keyboard: it then "had the keyboard" and never faded (#17 check)
         .additional_browser_args(BROWSER_ARGS)
         .build();

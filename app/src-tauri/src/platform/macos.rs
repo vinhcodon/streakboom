@@ -39,7 +39,7 @@ pub(crate) fn full_screen(wins: &[Win], screen: (f64, f64, f64, f64), dock_shown
     // a presentation in a window of its own above the ordinary layer (Keynote's slideshow, seen on 2026-12-12: layer 9, 1468 by 922
     // under the notch of a 1470 by 956 display): nearly the whole display, below the system bars' layers
     let presenting = |w: &Win| {
-        sw > 0.0 && (1..=19).contains(&w.layer) && w.x - sx <= 4.0 && w.w >= sw - 4.0 && w.y >= sy && w.y - sy < NOTCH_MAX && w.y + w.h >= sy + sh - 4.0
+        sw > 0.0 && (1..=19).contains(&w.layer) && w.x - sx <= 4.0 && w.x + w.w >= sx + sw - 4.0 && w.y >= sy && w.y - sy < NOTCH_MAX && w.y + w.h >= sy + sh - 4.0
     };
     wins.iter().any(|w| !w.own && ((w.layer == 0 && (fills(w, screen) || (!dock_shown && under_notch(w)))) || presenting(w)))
 }
@@ -116,6 +116,7 @@ pub fn window_rect_of(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
 pub fn own_handle(win: &WebviewWindow) -> Option<isize> {
     #[cfg(target_os = "macos")]
     {
+        return objc2::rc::autoreleasepool(|_| { // called from threads of ours, which have no pool
         let ptr = win.ns_window().ok()?;
         if ptr.is_null() {
             return None;
@@ -123,7 +124,8 @@ pub fn own_handle(win: &WebviewWindow) -> Option<isize> {
         // SAFETY: `ptr` is the live NSWindow of a window of this program, given by Tauri; `windowNumber` is a plain getter with no
         // arguments that returns an NSInteger.
         let n: isize = unsafe { objc2::msg_send![ptr as *const objc2::runtime::AnyObject, windowNumber] };
-        return (n > 0).then_some(n);
+        (n > 0).then_some(n)
+        });
     }
     #[allow(unreachable_code)]
     {
@@ -143,8 +145,74 @@ pub fn take_keyboard(win: &WebviewWindow) -> Result<(), String> {
     Err("not checked on this platform".into())
 }
 
+/// macOS: `orderFrontRegardless`, which shows the window and leaves the keyboard where it is. The library's `show` is
+/// `makeKeyAndOrderFront` (tao 0.37), so with Streakboom active Peak coming out took the keyboard from the chat box or Settings.
 pub fn show_without_activating(win: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let w = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            use objc2::{msg_send, runtime::AnyObject};
+            let Ok(ns) = w.ns_window() else { return };
+            // SAFETY: on the main thread, `ns` is the NSWindow of a live Tauri window; the message is NSWindow's own.
+            unsafe {
+                let _: () = msg_send![&*(ns as *mut AnyObject), orderFrontRegardless];
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
     let _ = win.show();
+}
+
+/// The program that was in front before one of our windows took the keyboard, as its process number (0: none).
+#[cfg(target_os = "macos")]
+static FRONT_BEFORE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// macOS: remember which program is in front, if it is not this one: a process number and nothing else (no name, no title), as Windows
+/// keeps a window handle, only to give the keyboard back to it (`give_front_back`).
+pub fn note_front(win: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    let _ = win.run_on_main_thread(|| {
+        use objc2::{class, msg_send, runtime::AnyObject};
+        // SAFETY: on the main thread; plain getters of NSWorkspace and NSRunningApplication, null is checked.
+        let pid: i32 = unsafe {
+            let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let front: *mut AnyObject = msg_send![ws, frontmostApplication];
+            if front.is_null() { return; }
+            msg_send![front, processIdentifier]
+        };
+        if pid > 0 && pid != std::process::id() as i32 {
+            FRONT_BEFORE.store(pid, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = win;
+}
+
+/// macOS: a hidden window leaves this program active with nothing to type in, so the keys typed next go nowhere; the program noted by
+/// `note_front` is made active again, once. Nothing happens when this program is not the active one any more.
+pub fn give_front_back(win: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    let _ = win.run_on_main_thread(|| {
+        use objc2::{class, msg_send, runtime::{AnyObject, Bool}, sel};
+        let pid = FRONT_BEFORE.swap(0, std::sync::atomic::Ordering::SeqCst);
+        if pid == 0 { return; }
+        // SAFETY: on the main thread; NSApplication and NSRunningApplication messages with the types of their headers, null is checked, and
+        // `yieldActivationToApplication:` (macOS 14) is sent only where it exists.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let active: Bool = msg_send![app, isActive];
+            let before: *mut AnyObject = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+            if !active.as_bool() || before.is_null() { return; }
+            let can_yield: Bool = msg_send![app, respondsToSelector: sel!(yieldActivationToApplication:)];
+            if can_yield.as_bool() {
+                let _: () = msg_send![app, yieldActivationToApplication: before];
+            }
+            let _: Bool = msg_send![before, activateWithOptions: 0usize];
+        }
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = win;
 }
 
 /// macOS (ADR-0214): the window also shows in the Space of a full-screen program (`NSWindowCollectionBehaviorFullScreenAuxiliary`, beside
@@ -738,6 +806,7 @@ mod tests {
         assert!(full_screen(&[w(3, false, 9, 1.0, 33.0, 1468.0, 922.0)], screen, true), "Keynote's slideshow, seen on 2026-12-12");
         assert!(!full_screen(&[w(3, false, 9, 200.0, 200.0, 600.0, 400.0)], screen, true), "a small floating window");
         assert!(!full_screen(&[w(3, false, 20, 0.0, 0.0, 1470.0, 956.0)], screen, true), "the Dock's layer");
+        assert!(!full_screen(&[w(3, false, 9, -1920.0, 33.0, 1920.0, 1047.0)], screen, true), "a slideshow on the display to the left");
         assert!(!full_screen(&[w(3, true, 9, 1.0, 33.0, 1468.0, 922.0)], screen, true), "Peak's own window");
     }
 
@@ -745,7 +814,7 @@ mod tests {
     fn the_window_list_reads_no_title_and_no_owner_name() {
         let src = include_str!("macos.rs");
         let src = src.split("#[cfg(test)]").next().unwrap_or(src);
-        for bad in ["kCGWindowName", "kCGWindowOwnerName", "localizedName", "bundleIdentifier"] {
+        for bad in ["kCGWindowName", "kCGWindowOwnerName", "localizedName", "bundleIdentifier", "applicationName", ".title()", "bundleURL", "executableURL"] {
             assert!(!src.contains(bad), "macos.rs must not read {bad}: shapes, never meaning (ADR-0031)");
         }
     }

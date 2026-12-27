@@ -19,6 +19,8 @@
 //! - `hide_window(window)`: hide it with the same kind of call (a window shown by the system call is hidden by the system call).
 //! - `join_full_screen(window)`, `keep_on_space(window)`, `stand_aside() -> bool`, `set_seen(window, seen)`: the Mac shows Peak in a full-screen program's Space,
 //!   and hides it by its opacity while a full-screen program keeps the display awake (a film, a presentation; ADR-0214); nothing on Windows.
+//! - `note_front(window)`, `give_front_back(window)`: the Mac remembers which program is in front (an opaque number) and makes it active again when the
+//!   chat box that had the keyboard is hidden; nothing on Windows, where `duo.rs` does it.
 //! - `ground_of_point(x, y) -> Ground`: the **kind** of thing at a physical point (the desktop, the taskbar, a window, the window in front, Peak itself), never what it is.
 //! - `window_id_at(x, y) -> u64`, `window_holds(id, x, y) -> bool`: an opaque number for the ordinary window at a point, and whether it is still there.
 //! - `cover_at(own, x, y) -> bool`, `raise_own(own)`: a window that sits over Peak and cannot be raised over, and raising Peak to the top of its layer.
