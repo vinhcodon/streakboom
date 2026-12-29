@@ -10,6 +10,7 @@ export const ROOM_PICTURES = [
   ["room", "day/sun-room.webp"], ["shade", "shade.webp"],
   ...["asleep-sun", "asleep-flat", "nap-flat", "rain-window"].map((n) => [n, "day/" + n + ".webp"]),
   ...["disc", "masks", "masks2", "asleep-masks", "asleep-masks2", "lights", "clouds"].map((n) => [n, "day/" + n + ".png"]),
+  ["moon", "day/moon.png"], // the moon's face (the artist's picture B)
 ];
 export const ROOM_DATA = ["day/day.json", "curves.json"];
 

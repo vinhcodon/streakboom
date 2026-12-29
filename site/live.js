@@ -8,7 +8,8 @@
 // painting waits a moment to hear whether the sky is dull, so that sun is not shown under cloud or rain.
 // Reduced motion, no WebGL, WebGL lost or a picture of the room that does not come: that painting stays, and with reduced motion or without WebGL
 // only it is fetched: the painter, its pictures and the weather are not.
-// Everything painted is C5's one module (live-light.js, from docs/plans/assets/live/room.js); this file keeps the time, the weather and the pose.
+// Everything painted is C5's one module (live-light.js); this file keeps the time, the weather and the pose. Beside them it hands over the true
+// moon of the moment (live-moon.js) and, from the record, how hard it rains, the water on the pane, the fog, the cloud and the wind (ADR-0214).
 import { GUST, gustAt, poseAt, roomTime, sunTimes } from "./live-day.js";
 import { ROOM_DATA, ROOM_PICTURES, stillAt } from "./live-still.js";
 
@@ -20,8 +21,10 @@ const FOCUS_X = 0.33, FOCUS_Y = 0.62; // what stays in view when the frame is na
 const MAX_CROP = 0.75; // never show less than this share of the height: a very low window gets the wall's colour at the sides
 
 const scene = document.getElementById("live-canvas");
-// the sky over the room: wet 0 to 1 is rain, streaks 0 makes it drizzle, sun 0 is an overcast day. `goal` is what it is moving to
-const sky = { wet: 0, streaks: 1, sun: 1 }, goal = { ...sky };
+// the sky over the room: wet 0 to 1 is rain, sun 0 is an overcast day; much is how hard it rains, drops the water on the pane, cloud and speed
+// (the wind, ten metres a second is 1) as the record says them. `goal` is what it is moving to
+const sky = { wet: 0, streaks: 1, sun: 1, much: 0, drops: 0, fog: 0, cloud: 0, speed: 0.4 }, goal = { ...sky };
+const RAIN = [[0, 0], [0.12, 0.36], [0.5, 0.7], [1, 1]]; // for each step of rain: its strength, and the water it leaves on the pane
 let offset = 0, moved = false; // the preview moves them (live-dev.js, ?at= and ?weather=)
 let asked = false; // the preview asked for a weather: the record then does not overrule it
 let wake = () => {};
@@ -196,13 +199,14 @@ async function forecast(a) {
   let first = true;
   await watch(scene.dataset.weather, (claim) => {
     if (asked || signal.aborted) return;
-    const drizzle = claim?.sky === "drizzle";
-    Object.assign(goal, { wet: drizzle || claim?.sky === "rain" ? 1 : 0, streaks: drizzle ? 0 : 1, sun: claim?.sky === "cloudy" ? 0 : 1 });
+    const drizzle = claim?.sky === "drizzle", wet = drizzle || claim?.sky === "rain";
+    // a record of before has no step: drizzle is the light one, rain the middle one
+    const [much, drops] = RAIN[wet ? claim.rain || (drizzle ? 1 : 2) : 0];
+    Object.assign(goal, { wet: wet ? 1 : 0, streaks: 1, sun: claim?.sky === "cloudy" ? 0 : 1, much, drops, fog: claim?.fog ? 0.7 : 0, cloud: (claim?.cloud ?? 0) / 100, speed: (claim?.speed ?? 4) / 10 });
     if (first && !a.run) Object.assign(sky, goal); // the page opens in the weather there is; heard late, it comes over gently like any change
-    else if (!sky.wet) sky.streaks = goal.streaks; // nothing falls yet: it starts as what it will be
     first = false;
     const was = dull;
-    dull = drizzle || claim?.sky === "rain" || claim?.sky === "cloudy";
+    dull = wet || claim?.sky === "cloudy";
     if (dull !== was && following) still();
     wake();
   }, signal);
@@ -278,7 +282,7 @@ async function start(a) {
   const seen = async () => (!over() && document.hidden && (await seenAgain(signal)), !over());
   const stage = scene.querySelector(".live-stage");
   // the painter, its pictures and the weather side by side (run() has seen the page)
-  const [[{ Room }, { airAt }], [shared, day, curves]] = await Promise.all([Promise.all([import("./live-light.js"), import("./live-air.js")]), pictures(), a.soon]);
+  const [[{ Room }, { airAt }, { moonSky }], [shared, day, curves]] = await Promise.all([Promise.all([import("./live-light.js"), import("./live-air.js"), import("./live-moon.js")]), pictures(), a.soon]);
   const pics = { ...shared }; // this try's own list: it empties it when it gives the room back
   if (!(await seen())) return;
   // building the room holds the page for a moment: let the painting reach the screen first
@@ -296,6 +300,20 @@ async function start(a) {
   const sheet = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c.getContext("2d"); };
 
   let air = null, damp = 1, eased = 0; // what airAt() last said, and how much of it the rain has left
+  let ended = 0, left = 0, glass = 0; // when this page saw the rain end, the water there was then, and the water now
+  /**
+   * The water on the pane: what the rain has put there. After a rain that ended while the page was watching it dries: most of it between a
+   * quarter of a minute and four minutes, the last quarter until twenty minutes. A page opened later has a dry pane.
+   */
+  function pane(clock) {
+    if (goal.wet) {
+      if (ended) (sky.drops = glass), (ended = 0); // it rains again: from the water there is
+      return (glass = sky.drops);
+    }
+    if (!ended) (ended = clock), (left = sky.drops);
+    const ease = (from, to) => { const k = Math.min(1, Math.max(0, ((clock - ended) / 1000 - from) / (to - from))); return k * k * (3 - 2 * k); };
+    return (glass = left * (1 - 0.75 * ease(15, 240) - 0.25 * ease(240, 1200)));
+  }
   /** One picture: the curtain at second t of its round (0 = at rest, or in the air), in the light and weather of the moment. */
   function draw(t) {
     const at = now(), sun = sunTimes(at), minute = roomTime(at).second / 60;
@@ -303,7 +321,10 @@ async function start(a) {
     damp = eased ? damp + Math.max(-step, Math.min(step, aim - damp)) : aim;
     eased = clock;
     air = airAt(at, { minute, rise: sun.rise, set: sun.set, gust: t > 0, damp, sun: sky.sun });
-    room.draw({ t, minute, rise: sun.rise, set: sun.set, ...sky, sec: seconds(), ...pose, air });
+    // the slant of the rain: a slow swell of its own, the same for everyone at the same moment
+    const s = at / 1000, wind = (0.03 + 0.11 * sky.much) * (1 + 0.5 * Math.sin(0.071 * s + 1) + 0.25 * Math.sin(0.173 * s));
+    const more = { moon: moonSky(at), much: sky.much, wind, glass: Math.round(pane(clock) * 50) / 50, fog: sky.fog, cloud: sky.cloud * 100, speed: sky.speed * 10 };
+    room.draw({ t, minute, rise: sun.rise, set: sun.set, wet: sky.wet, streaks: sky.streaks, sun: sky.sun, sec: seconds(), ...pose, air, more });
     scene.dataset.paints = Number(scene.dataset.paints || 0) + 1;
   }
 
@@ -344,7 +365,7 @@ async function start(a) {
 
   let raf = 0, soon = 0, last = 0, drawn = null;
   /** Weather comes and goes over two minutes, a step with each still picture (C5: over a few minutes, never at once). */
-  const soak = () => { for (const k in sky) sky[k] = Math.min(1, Math.max(0, sky[k] + Math.max(-1 / 12, Math.min(1 / 12, goal[k] - sky[k])))); };
+  const soak = () => { for (const k in sky) if (k !== "drops" || goal.wet) sky[k] = Math.min(1, Math.max(0, sky[k] + Math.max(-1 / 12, Math.min(1 / 12, goal[k] - sky[k])))); };
   /** Is anything falling, or about to? Then the pane is painted all the time. */
   const falling = () => (sky.wet > 0 || goal.wet > 0) && sky.streaks > 0;
   /** A picture of the curtain at rest: at most one for every ten seconds. */

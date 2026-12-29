@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { sunTimes } from "../../site/live-day.js";
 import { stillAt } from "../../site/live-still.js";
+import { moonSky } from "../../site/live-moon.js";
 
 const hanoi = (text) => Date.parse(text + "+07:00");
 
@@ -41,7 +42,7 @@ let copies = 0;
 async function open(t, { at, webgl = false, broken = new Set(), held = new Set(), calm = false, hidden = false, late = 0, painter, weather, claimed, manual = false }) {
   const dir = mkdtempSync(join(tmpdir(), "live-still-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const f of ["live.js", "live-day.js", "live-air.js", "live-still.js"]) copyFileSync(fileURLToPath(new URL("../../site/" + f, import.meta.url)), join(dir, f));
+  for (const f of ["live.js", "live-day.js", "live-air.js", "live-still.js", "live-moon.js"]) copyFileSync(fileURLToPath(new URL("../../site/" + f, import.meta.url)), join(dir, f));
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(join(dir, "live-light.js"), "await globalThis.__still.painter;\nglobalThis.__still.imported = true;\nexport const Room = () => globalThis.__still.room();\n");
 
@@ -579,6 +580,79 @@ test("the weather the page's head has already asked for is read, not asked again
   const page = await open(t, { at: hanoi("2026-12-26T10:00"), webgl: true, weather: "real" });
   assert.equal(page.weatherSignal, undefined, "no second request");
   assert.deepEqual(page.files(), ["still-cloudy-day.webp"]);
+});
+
+// Phase 2 (ADR-0214): what the page hands to the painter beside what it did before
+/** Pictures ten seconds apart, each hearing the same record: the values move a step with each. */
+const hear = async (page, record, times = 15) => {
+  for (let i = 0; i < times; i++) {
+    page.at += 10_000;
+    page.perf += 10_000;
+    page.claim(record);
+  }
+  await page.settle();
+};
+const raining = (rain, more = {}) => ({ sky: rain > 1 ? "rain" : "drizzle", wind: false, rain, ...more });
+const opened = async (t, claimed) => {
+  const page = await open(t, { at: hanoi("2027-01-13T19:20"), webgl: true, weather: Promise.resolve(), claimed });
+  await page.after(2100);
+  return page;
+};
+
+test("the painter gets the true moon of the moment, with a record or with none", async (t) => {
+  const page = await opened(t, null);
+  await hear(page, null, 1);
+  assert.deepEqual(page.last.more.moon, moonSky(page.at));
+  assert.equal(page.last.more.much, 0);
+  assert.equal(page.last.more.glass, 0);
+  assert.equal(page.last.more.fog, 0);
+  assert.equal(page.last.more.cloud, 0);
+  assert.equal(page.last.more.speed, 4);
+});
+
+test("each step of rain has its strength and its water on the pane; drizzle falls as streaks too", async (t) => {
+  for (const [rain, much, glass] of [[1, 0.12, 0.36], [2, 0.5, 0.7], [3, 1, 1]]) {
+    const page = await opened(t, raining(rain));
+    await hear(page, raining(rain));
+    assert.equal(page.last.wet, 1);
+    assert.equal(page.last.streaks, 1);
+    assert.ok(Math.abs(page.last.more.much - much) < 1e-9, `rain ${rain}: ${page.last.more.much}`);
+    assert.ok(Math.abs(page.last.more.glass - glass) < 0.011, `rain ${rain}: glass ${page.last.more.glass}`);
+    const w = 0.03 + 0.11 * much;
+    assert.ok(page.last.more.wind >= w * 0.25 - 1e-9 && page.last.more.wind <= w * 1.75 + 1e-9, `rain ${rain}: wind ${page.last.more.wind}`);
+  }
+});
+
+test("a record of before rains as it can: drizzle light, rain middling", async (t) => {
+  for (const [sky, much] of [["drizzle", 0.12], ["rain", 0.5]]) {
+    const page = await opened(t, { sky, wind: false });
+    await hear(page, { sky, wind: false });
+    assert.equal(page.last.streaks, 1);
+    assert.ok(Math.abs(page.last.more.much - much) < 1e-9, sky);
+  }
+});
+
+test("fog, cloud and wind speed reach the painter", async (t) => {
+  const record = { sky: "cloudy", wind: false, fog: true, cloud: 80, speed: 6, rain: 0 };
+  const page = await opened(t, record);
+  await hear(page, record);
+  for (const [key, value] of [["fog", 0.7], ["cloud", 80], ["speed", 6]]) assert.ok(Math.abs(page.last.more[key] - value) < 1e-9, `${key} ${page.last.more[key]}`);
+});
+
+test("after a rain the page saw end, the water dries to nothing in twenty minutes; a page opened later is dry", async (t) => {
+  const page = await opened(t, raining(3));
+  await hear(page, raining(3));
+  const dry = { sky: "clear", wind: false, rain: 0 };
+  await hear(page, dry, 1);
+  assert.ok(page.last.more.glass > 0.9, `just after: ${page.last.more.glass}`);
+  await hear(page, dry, 23); // four minutes after
+  assert.ok(Math.abs(page.last.more.glass - 0.25) < 0.021, `four minutes: ${page.last.more.glass}`);
+  assert.equal(page.last.wet, 0);
+  await hear(page, dry, 100);
+  assert.equal(page.last.more.glass, 0);
+  const later = await opened(t, dry);
+  await hear(later, dry);
+  assert.equal(later.last.more.glass, 0);
 });
 
 test("the painter does not paint on a resize while the page is hidden", () => {

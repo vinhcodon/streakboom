@@ -1,9 +1,9 @@
 // Local preview only (scripts/site/live-preview.mjs adds it; the build never copies it): ?at=17:45 shows that moment of the room's day.
-// Nothing is added to the page. ?weather=rain, drizzle or cloudy shows it (&wet=0.5: rain half come);
+// Nothing is added to the page. ?weather=rain, drizzle, cloudy or fog shows it (&wet=0.5: rain half come);
 // no weather service is asked.
 const query = new URLSearchParams(location.search);
 const send = (detail) => document.getElementById("live-canvas").dispatchEvent(new CustomEvent("live:control", { detail }));
-const sky = { rain: { wet: 1 }, drizzle: { wet: 1, streaks: 0 }, cloudy: { sun: 0 } }[query.get("weather")];
+const sky = { rain: { wet: 1, much: 0.5, drops: 0.7 }, drizzle: { wet: 1, much: 0.12, drops: 0.36 }, cloudy: { sun: 0, cloud: 1 }, fog: { sun: 0, fog: 0.7 } }[query.get("weather")];
 if (sky) send(query.has("wet") ? { ...sky, wet: Number(query.get("wet")) } : sky);
 const at = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(query.get("at") || "");
 if (at) {

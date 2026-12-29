@@ -35,6 +35,7 @@ const kv = (start = {}) => {
   return { store, writes, get: async (k, type) => (store.has(k) ? (type === "json" ? JSON.parse(store.get(k)) : store.get(k)) : null), put: async (k, v) => { writes.push(k); store.set(k, v); } };
 };
 const record = (env) => JSON.parse(env.WEATHER.store.get("hanoi") ?? "null");
+const core = ({ t, sky, wind }) => ({ t, sky, wind });
 const state = (env) => JSON.parse(env.WEATHER.store.get("met") ?? "null");
 
 test("the request keeps MET Norway's rules: four decimals, who asks, nothing else", async () => {
@@ -78,19 +79,19 @@ test("the sky is that of the hour; the wind starts at a higher speed than it sto
   assert.deepEqual(run([dry, rain, dry, rain, dry]).map((r) => r.sky), ["clear", "rain", "clear", "rain", "clear"]);
   assert.deepEqual(run([7, 8, 7, 5.9, 7].map((wind) => ({ wind }))).map((r) => r.wind), [false, true, true, false, false]);
   assert.equal(next({ t: HOUR0 - 4 * 3600, sky: "rain", wind: true }, parse(body([{ wind: 7 }]))[0]).wind, false); // too old to carry on
-  assert.deepEqual(Object.keys(next(null, parse(body())[0])), ["t", "sky", "wind"]);
+  assert.deepEqual(Object.keys(next(null, parse(body())[0])).slice(0, 3), ["t", "sky", "wind"]); // the further fields come after (weather-fields.test.mjs)
 });
 
 test("a reading that is not later than the stored one changes nothing", async () => {
   const env = { WEATHER: kv({ hanoi: { t: HOUR0 - 3600, sky: "rain", wind: false } }) };
   const ask = met(reply(200, body([{}, {}])));
   await update(env, ask, NOW);
-  assert.deepEqual(record(env), { t: HOUR0, sky: "clear", wind: false });
+  assert.deepEqual(core(record(env)), { t: HOUR0, sky: "clear", wind: false });
   env.WEATHER.writes.length = 0;
   await update(env, ask, NOW + 1800); // the same hour again: nothing is written
   assert.deepEqual(env.WEATHER.writes, []);
   await update(env, ask, NOW + 3600); // a later, distinct one
-  assert.deepEqual(record(env), { t: HOUR0 + 3600, sky: "clear", wind: false });
+  assert.deepEqual(core(record(env)), { t: HOUR0 + 3600, sky: "clear", wind: false });
   env.WEATHER.writes.length = 0;
   await update(env, ask, NOW); // going backwards
   assert.deepEqual(env.WEATHER.writes, []);
@@ -108,7 +109,7 @@ test("a KV read that fails writes and asks nothing; no record yet is not a failu
   }
   const env = { WEATHER: kv() };
   await update(env, met(reply(200, body([{ symbol: "heavyrain", mm: 4 }]))), NOW);
-  assert.deepEqual(record(env), { t: HOUR0, sky: "rain", wind: false });
+  assert.deepEqual(core(record(env)), { t: HOUR0, sky: "rain", wind: false });
 });
 
 test("MET is asked again only after Expires and never sooner than three hours; 304 keeps what is kept", async () => {
