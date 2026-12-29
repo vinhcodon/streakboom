@@ -10,6 +10,7 @@ What was **decided**, why, and what was rejected. One short file per decision (a
 
 | ADR | Decision | Status | Date |
 |---|---|---|---|
+| [0215](0215-on-windows-the-ground-probe-looks-through-peaks-own-windows-as-on-the-mac.md) | On Windows the ground probe looks through Peak's own windows, as on the Mac | accepted | 2026-12-12 |
 | [0212](0212-geminis-terms-said-plainly-not-advertised-as-free.md) | Gemini's terms are said plainly (professional or business use, 18+, paid services for apps offered in the EEA, Switzerland and the UK; how this applies to a person's own key is not said), and Gemini is not advertised as free | accepted | 2026-12-27 |
 | [0213](0213-live-phase-1.md) | Live, phase 1: the painting of the Hanoi hour stands at once and the running picture comes over it (replaces ADR-0209 point 21); cloudy and dusk paintings rendered by the artist's painter; the wind of the artist's third room; clouds, light, dust and stars follow | accepted |
 | [0214](0214-live-phase-2.md) | Live, phase 2: the true moon of Hanoi from the date; the weather file gets cloud, wind speed, fog and rain in three steps |
