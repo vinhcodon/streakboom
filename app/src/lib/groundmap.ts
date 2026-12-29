@@ -24,6 +24,26 @@ export const kindAt = (m: GroundMap, col: number, row: number): GroundKind | nul
 const solid = (k: GroundKind | null) => k === "app" || k === "foreground";
 const open = (k: GroundKind | null) => k === "desktop";
 
+/** The window number of the cell that holds a physical point (0: none, or a map without numbers). */
+export function idAtPoint(m: GroundMap, x: number, y: number): number {
+  const col = Math.floor(((x - m.x) / m.w) * m.cols);
+  const row = Math.floor(((y - m.y) / m.h) * m.rows);
+  if (col < 0 || row < 0 || col >= m.cols || row >= m.rows) return 0;
+  return m.ids?.[row * m.cols + col] ?? 0;
+}
+
+/**
+ * Where a known window begins along a line of probe points: the first point that belongs to window `target` when its number is
+ * known (the thing before the edge may be another window, not the desktop), else the first point of any window, as before. -1: none.
+ */
+export function firstHit(kinds: string[], ids: number[] | null, target: number): number {
+  if (target && ids) {
+    const i = ids.findIndex((id) => id === target);
+    if (i >= 0) return i;
+  }
+  return kinds.findIndex((k) => k === "app" || k === "foreground");
+}
+
 /** Which region a cell belongs to: "w<id>" for a window, else its kind ("desktop", "taskbar"...); null outside the map. */
 export function regionAt(m: GroundMap, col: number, row: number): string | null {
   const k = kindAt(m, col, row);

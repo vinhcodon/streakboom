@@ -21,6 +21,8 @@
         "decorations": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
+        "visibleOnAllWorkspaces": true,
+        "backgroundThrottling": "disabled",
         "resizable": false,
         "shadow": false,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu"

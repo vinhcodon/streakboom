@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { DEFAULT_SETTINGS, defaultData, parse } from "./state.ts";
 import { pictureInUse } from "./picture.ts";
 
-const src = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
+const src = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8").replace(/\r\n/g, "\n"); // a checkout on Windows ends its lines with CRLF
 
 test("the pure modules of the picture and of the clear-place rule touch no storage, network or log", () => {
   for (const file of ["./picture.ts", "./settle.ts"]) {
@@ -87,11 +87,27 @@ test("Settings shows the switch and its note only when Rust says the build has t
   assert.ok(settings.includes("let pictureOffered = $state(false);"), "hidden until Rust answers");
   assert.ok(settings.includes('invoke<boolean>("picture_available").then((v) => (pictureOffered = v === true)).catch(() => {})'));
   assert.equal([...settings.matchAll(/pictureOffered = /g)].length, 2, "nothing else sets it");
-  const block = settings.match(/\{#if pictureOffered\}([\s\S]*?)\{\/if\}/)?.[1] ?? "";
-  for (const part of ["s?.screenPicture", 'patch("screenPicture"', "ui.screenPictureLabel", "ui.screenPictureNote"]) {
+  const [script, markup] = [settings.slice(0, settings.indexOf("</script>")), settings.slice(settings.indexOf("</script>"))];
+  // hidden as well on a Mac whose system has no picture ("old", ADR-0196)
+  const block = markup.match(/\{#if pictureOffered && pictureAccess !== "old"\}([\s\S]*?)\{\/if\}/)?.[1] ?? "";
+  for (const part of ["s?.screenPicture", "setPicture(", "ui.screenPictureLabel", "ui.screenPictureNote"]) {
     assert.ok(block.includes(part), `${part} is inside the block`);
-    assert.equal(settings.split(part).length, 2, `${part} is nowhere else`);
+    assert.equal(markup.split(part).length, 2, `${part} is nowhere else on the page`);
   }
+  // the choice is written by the switch, and by the effect that sees a Mac permission withdrawn, which does nothing in a build without the picture
+  assert.ok(!markup.includes('patch("screenPicture"'));
+  const rest = script.replace(/async function setPicture\([\s\S]*?\n  \}\n/, "").replace(/\$effect\(\(\) => \{\n    if \(!pictureOffered\) return;[\s\S]*?\n  \}\);\n/, "");
+  assert.ok(!rest.includes('patch("screenPicture"'), "nothing else writes it");
+  // ADR-0196: the permission is asked for in one place, the switch being turned on; opening Settings only reads it
+  const set = script.match(/async function setPicture\([\s\S]*?\n  \}\n/)?.[0] ?? "";
+  assert.equal([...script.matchAll(/"picture_access"/g)].length, 2);
+  assert.equal([...script.matchAll(/ask: true/g)].length, 1);
+  assert.ok(set.includes('invoke<string>("picture_access", { ask: true })') && set.indexOf("if (!box.checked)") < set.indexOf("ask: true"), "asked only when it is turned on");
+  assert.ok(script.includes('invoke<string>("picture_access", { ask: false })'));
+  // turned on only with the permission; the effect only ever turns it off
+  assert.deepEqual([...set.matchAll(/patch\("screenPicture", ([^)]*)\)/g)].map((m) => m[1]), ["false", 'pictureAccess === "yes"']);
+  const effect = script.match(/\$effect\(\(\) => \{\n    if \(!pictureOffered\) return;[\s\S]*?\n  \}\);\n/)?.[0] ?? "";
+  assert.deepEqual([...effect.matchAll(/patch\("screenPicture", ([^)]*)\)/g)].map((m) => m[1]), ["false"]);
 });
 
 test("the choice made in a Preview stays in pet.json when a Stable build reads and writes it (ADR-0207)", () => {

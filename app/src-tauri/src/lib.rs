@@ -15,7 +15,7 @@ mod updater;
 
 use brain::{AiError, Kind, Turn};
 use layout::Area;
-use platform::{busy_now, hide_window, last_input_idle_ms, own_handle, pointer_pos, primary_button_raw, precise_sleep, show_taking_keyboard, show_without_activating, take_keyboard, timer_period, window_rect_of};
+use platform::{busy_now, hide_window, join_full_screen, keep_on_space, last_input_idle_ms, own_handle, pointer_pos, primary_button_raw, precise_sleep, set_seen, show_taking_keyboard, show_without_activating, stand_aside, take_keyboard, timer_period, window_rect_of};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -133,6 +133,8 @@ struct AppState {
     picture_refused: AtomicU32,
     /** When (ms since the epoch) the next try may be made after a refusal. */
     picture_retry_at: AtomicU64,
+    /// macOS (ADR-0214): Peak has stepped out of sight (opacity 0) because a full-screen program keeps the display awake.
+    aside: AtomicBool,
     /// Latest focus-safety readings (spec/06 section 3.2, ADR-0029), written by the hit-test thread (which
     /// already wakes every 30 to 150 ms and already reads the pointer) and read by `focus_probe`.
     /// `u32::MAX` = the idle time is unknown; the offsets are `f64` bits.
@@ -205,15 +207,50 @@ fn save_pet(state: State<AppState>, json: String) -> Result<(), String> {
 #[tauri::command]
 fn autostart_get(app: AppHandle) -> bool {
     use tauri_plugin_autostart::ManagerExt;
-    app.autolaunch().is_enabled().unwrap_or(false)
+    let on = app.autolaunch().is_enabled().unwrap_or(false);
+    // macOS: the library only looks whether the login item's file is there. One that starts another copy (moved since, a developer's build) is
+    // not this copy's; from where it cannot be turned on it is shown as it is, so that it can be turned off.
+    #[cfg(target_os = "macos")]
+    if on && autostart_possible() {
+        let file = std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join("Library/LaunchAgents").join(format!("{}.plist", app.package_info().name)));
+        if let (Some(Ok(plist)), Ok(exe)) = (file.map(fs::read_to_string), std::env::current_exe().and_then(|e| e.canonicalize())) { return login_item_starts(&plist, &exe); }
+    }
+    on
+}
+
+/// Does this login item (the text of its plist) start this program?
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn login_item_starts(plist: &str, exe: &std::path::Path) -> bool {
+    let path = exe.to_string_lossy();
+    let escaped = path.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    [path.as_ref(), escaped.as_str()].iter().any(|p| plist.contains(&format!("<string>{p}</string>")))
 }
 
 #[tauri::command]
 fn autostart_set(app: AppHandle, on: bool) -> Result<bool, String> {
     use tauri_plugin_autostart::ManagerExt;
+    if on && !autostart_possible() { return Err("the app is not in an Applications folder".into()); }
     let launch = app.autolaunch();
     if on { launch.enable() } else { launch.disable() }.map_err(|e| e.to_string())?;
     Ok(launch.is_enabled().unwrap_or(false))
+}
+
+/// macOS: the login item holds the program's full path. A `.app` opened from its disk image, from Downloads, or from the read-only place
+/// Gatekeeper may run it from would leave a login item whose path goes away, so it can be turned on only from an Applications folder.
+/// A program that is not in a bundle (a developer's build) and every other system: always.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn login_item_lasts(exe: &std::path::Path, home: Option<&std::path::Path>) -> bool {
+    let Some(bundle) = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")) else { return true };
+    bundle.starts_with("/Applications") || home.is_some_and(|h| bundle.starts_with(h.join("Applications")))
+}
+
+/// May the start at login be turned on from where this copy runs? Turning it off is always possible.
+#[tauri::command]
+fn autostart_possible() -> bool {
+    #[cfg(target_os = "macos")]
+    { std::env::current_exe().map_or(true, |e| login_item_lasts(&e, std::env::var_os("HOME").map(std::path::PathBuf::from).as_deref())) }
+    #[cfg(not(target_os = "macos"))]
+    { true }
 }
 
 /// What the pet remembers about the user: its own file, also an opaque JSON string owned by the
@@ -469,6 +506,14 @@ fn edge_room(window: WebviewWindow, dir: i32) -> Result<i32, String> {
 #[tauri::command]
 fn ground_at(points: Vec<(i32, i32)>) -> Vec<ground::Ground> {
     points.into_iter().take(256).map(|(x, y)| ground::ground_of_point(x, y)).collect()
+}
+
+/// The opaque number of the ordinary window at each point (0 for the desktop, a bar, Peak's own window or nothing): the same numbers
+/// as the ground map's `ids`, so that the page can find where one known window really begins (the real edge of a ledge or a wall
+/// when the thing beside it is another window, not the desktop). Nothing else about a window.
+#[tauri::command]
+fn ground_ids_at(points: Vec<(i32, i32)>) -> Vec<u64> {
+    points.into_iter().take(256).map(|(x, y)| ground::cell_at(x, y).1).collect()
 }
 
 #[derive(Serialize)]
@@ -791,7 +836,7 @@ fn create_bubble(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn build_bubble(app: &AppHandle) -> tauri::Result<()> {
-    WebviewWindowBuilder::new(app, "bubble", WebviewUrl::App("bubble".into()))
+    let bubble = WebviewWindowBuilder::new(app, "bubble", WebviewUrl::App("bubble".into()))
         .title("Streakboom bubble")
         .inner_size(240.0, 80.0)
         .decorations(false)
@@ -802,9 +847,14 @@ fn build_bubble(app: &AppHandle) -> tauri::Result<()> {
         .shadow(false)
         .visible(false)
         .focusable(false)
+        .visible_on_all_workspaces(true) // macOS: the bubble follows Peak to every Space (nothing on Windows)
         .focused(false) // a window made while the person is typing elsewhere must not take the keyboard when it is first shown (issue 5: seen after the bubble was destroyed and made again)
         .additional_browser_args(BROWSER_ARGS)
         .build()?;
+    join_full_screen(&bubble);
+    if app.state::<AppState>().aside.load(Ordering::Relaxed) {
+        set_seen(&bubble, false);
+    }
     if overlay_allowed() {
         append_trace(app, "bubble-trace.log", "made");
     }
@@ -875,7 +925,7 @@ fn bubble_fit(app: AppHandle, state: State<AppState>, w: f64, h: f64, interactiv
     };
     state.bubble_gen.fetch_add(1, Ordering::Relaxed); // in use: cancels a pending destroy
     let _ = bubble.set_focusable(interactive);
-    let _ = bubble.set_ignore_cursor_events(!interactive);
+    let _ = bubble.set_ignore_cursor_events(!interactive || state.aside.load(Ordering::Relaxed)); // aside: only on macOS (ADR-0214)
     let _ = bubble.set_size(LogicalSize::new(w.ceil(), h.ceil()));
     place_bubble(&app);
     // Plain speech is shown without taking the keyboard. Found with the chat box (ADR-0142): a pet's line took the focus from the box the person
@@ -949,7 +999,7 @@ pub(crate) fn open_settings_window(app: &AppHandle, section: Option<&str>) {
         return;
     }
     *app.state::<AppState>().settings_section.lock().unwrap() = section.map(str::to_string);
-    let _ = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings".into()))
+    let built = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings".into()))
         .title("Streakboom")
         .inner_size(680.0, 600.0)
         .min_inner_size(580.0, 420.0)
@@ -957,6 +1007,15 @@ pub(crate) fn open_settings_window(app: &AppHandle, section: Option<&str>) {
         .resizable(true)
         .additional_browser_args(BROWSER_ARGS)
         .build();
+    // macOS: Streakboom is an accessory app (no Dock icon), so a new window is not brought to the front by itself and opened
+    // behind the program in use every other time (seen 2026-12-12 in the window list: created, not frontmost); asking for the
+    // focus activates the app, as the branch above does for a window that already exists.
+    #[cfg(target_os = "macos")]
+    if let Ok(w) = built {
+        let _ = w.set_focus();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = built;
 }
 
 /// The settings page asks once on load which section it was opened for.
@@ -1531,6 +1590,23 @@ fn spawn_hit_test(app: AppHandle, win: WebviewWindow) {
             if busy_checked.elapsed() >= BUSY_READ_EVERY {
                 state.focus_busy.store(busy_now(), Ordering::Relaxed);
                 busy_checked = Instant::now();
+                // macOS (ADR-0214): out of sight over a film or a presentation in full screen, back after it
+                for w in ["main", "bubble", duo::BOX_LABEL].iter().filter_map(|l| app.get_webview_window(l)) {
+                    keep_on_space(&w); // macOS: back on the Space in view if a full-screen Space left it out
+                }
+                let aside = stand_aside();
+                duo::box_follows_aside(&app, aside);
+                if state.aside.swap(aside, Ordering::Relaxed) != aside {
+                    for w in ["main", "bubble"].iter().filter_map(|l| app.get_webview_window(l)) {
+                        set_seen(&w, !aside);
+                    }
+                    // an unseen bubble takes no click either; Peak's own window follows below
+                    if let Some(b) = app.get_webview_window("bubble") {
+                        let interactive = state.bubble.lock().unwrap().interactive;
+                        let _ = b.set_ignore_cursor_events(aside || !interactive);
+                    }
+                    ignoring = None;
+                }
             }
             let mut delay = 150;
             let mut ptr_ok = false;
@@ -1574,7 +1650,7 @@ fn spawn_hit_test(app: AppHandle, win: WebviewWindow) {
                     ptr_ok = true;
                     offset = Some((dx, dy));
                     // While dragging the window follows the cursor and must keep receiving events.
-                    let want_ignore = !inside && !state.dragging.load(Ordering::Relaxed);
+                    let want_ignore = (!inside && !state.dragging.load(Ordering::Relaxed)) || state.aside.load(Ordering::Relaxed);
                     if ignoring != Some(want_ignore) {
                         let _ = win.set_ignore_cursor_events(want_ignore);
                         ignoring = Some(want_ignore);
@@ -1800,6 +1876,13 @@ pub(crate) fn picture_gate(user: bool, tray: bool, test_build: bool) -> bool {
 #[tauri::command]
 fn picture_available() -> bool {
     overlay_allowed()
+}
+
+/// The permission for the picture (ADR-0196): Settings asks with `ask` only when the person turns the switch on, and reads it without
+/// asking when it opens; "yes", "no", "asked" or "old" (see `platform`).
+#[tauri::command]
+fn picture_access(ask: bool) -> &'static str {
+    platform::picture_access(ask)
 }
 
 /// The page tells Rust that the person's switch changed (and at the start, with the saved value).
@@ -2074,7 +2157,8 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     // with the duo flag the menu has no Show / Hide (Quiet mode, Settings and Quit, and the Paws item below); a click on the icon is routed as a press
     // (`duo::tray_single`, then `press.rs`): in solo it hides or shows Peak, in a visit it goes to the chat box (ADR-0164 point 5)
-    let menu = if duo::enabled() { Menu::with_items(app, &[&settings, &quiet_item, &quit])? } else { Menu::with_items(app, &[&toggle, &settings, &quiet_item, &quit])? };
+    // macOS keeps the item: a click there only opens the menu, so nothing else would hide or show Peak
+    let menu = if duo::enabled() && !cfg!(target_os = "macos") { Menu::with_items(app, &[&settings, &quiet_item, &quit])? } else { Menu::with_items(app, &[&toggle, &settings, &quiet_item, &quit])? };
     // ADR-0200 decision 2a: with Paws as a chat member the menu opens with one Paws item, whose text follows Paws's presence; it works without AI and goes
     // through the one entry path (duo::paws_invite) or the one leave path (duo::paws_leave), decided by Paws's presence when it is chosen
     if duo::chat_member() {
@@ -2096,9 +2180,12 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id("tray")
         .tooltip("Streakboom")
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        // Windows: the left click shows or hides Peak and the right click opens the menu. macOS shows no menu on a right click of a
+        // menu bar item, so there the left click opens the menu (the habit of the platform) and Show / Hide is in it.
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(move |app, event| match event.id.as_ref() {
-            "toggle" => toggle_visibility(app), // not in the menu with the duo flag (ADR-0160)
+            // not in the menu with the duo flag (ADR-0160), but on macOS, where it is routed as the click on the icon is on Windows
+            "toggle" => if duo::enabled() { duo::tray_single(app) } else { toggle_visibility(app) },
             "settings" => open_settings_async(app),
             "paws" => { if duo::paws_in(app) { duo::paws_leave(app) } else { duo::paws_invite(app) } } // ADR-0200 2a: both return at once (C2's contract)
             "quiet" => set_quiet(app, quiet_ref.is_checked().unwrap_or(false)),
@@ -2115,7 +2202,7 @@ fn build_tray(app: &AppHandle, quiet: bool) -> tauri::Result<()> {
         })
         .on_tray_icon_event(|tray, event| {
             match event {
-                TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => {
+                TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } if !cfg!(target_os = "macos") => {
                     // with the duo flag a click is a press decided in press.rs (ADR-0164 point 5): in solo Peak is hidden or shown, in a visit the chat box
                     // takes it; there is no double click (ADR-0160). Without the flag, as before
                     if duo::enabled() { duo::tray_single(tray.app_handle()); } else { toggle_visibility(tray.app_handle()); }
@@ -2148,7 +2235,7 @@ fn second_start_show(app: &AppHandle) {
 fn duo_second_start_resume(app: AppHandle) { second_start_show(&app); }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         // ONE Peak per user (ADR-0067): a second start (a click on the program, the start with Windows after a manual start)
         // does not open a second pet. It must be the first plugin. The running Peak is only made visible if it was hidden:
         // whoever starts it again most likely cannot find it.
@@ -2219,9 +2306,11 @@ pub fn run() {
                 picture_user: AtomicBool::new(false),
                 picture_refused: AtomicU32::new(0),
                 picture_retry_at: AtomicU64::new(0),
+                aside: AtomicBool::new(false),
             });
 
             let win = app.get_webview_window("main").expect("main window");
+            join_full_screen(&win);
             let _ = win.set_size(LogicalSize::new(WIN_W, WIN_H));
             place_window(&win, &prefs);
             build_tray(app.handle(), prefs.quiet)?;
@@ -2321,6 +2410,7 @@ pub fn run() {
             leave_trace,
             perch_trace,
             picture_user,
+            picture_access,
             picture_available,
             chat_trace,
             dev_flag,
@@ -2343,6 +2433,7 @@ pub fn run() {
             load_memory,
             autostart_get,
             autostart_set,
+            autostart_possible,
             save_memory,
             is_busy,
             brain_status,
@@ -2354,7 +2445,7 @@ pub fn run() {
             edge_room,
             vertical_room,
             ground_at,
-            ground_under_cat, cover_probe, window_holds, persona_preview, ground_map, overlay_toggle, screen_grid,
+            ground_under_cat, cover_probe, window_holds, ground_ids_at, persona_preview, ground_map, overlay_toggle, screen_grid,
             monitors_info,
             move_to,
             pet_place,
@@ -2369,12 +2460,42 @@ pub fn run() {
             brain_forget,
             open_key_page
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running tauri application");
+    // macOS (M1 of docs/platform/macos.md): a companion in the menu bar, not an application in the Dock. Set before the run, because the main
+    // window is made before the setup: a window made while the program was still an ordinary application stayed out of full-screen Spaces
+    // (seen 2026-12-28), whatever its behaviour said. Peak and its bubble are on every Space (`visibleOnAllWorkspaces` in tauri.conf.json).
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        app
+    };
+    app.run(|_, _| {});
 }
 
 #[cfg(test)]
 mod away_tests {
+    #[test]
+    fn a_login_item_of_another_copy_is_not_this_ones() {
+        let plist = "<array><string>/Applications/Streakboom.app/Contents/MacOS/streakboom</string></array>";
+        assert!(login_item_starts(plist, std::path::Path::new("/Applications/Streakboom.app/Contents/MacOS/streakboom")));
+        assert!(!login_item_starts(plist, std::path::Path::new("/Users/a/Applications/Streakboom.app/Contents/MacOS/streakboom")));
+        assert!(!login_item_starts(plist, std::path::Path::new("/Applications/Streakboom.app")));
+    }
+
+    #[test]
+    fn the_login_item_is_offered_only_from_an_applications_folder() {
+        let home = std::path::Path::new("/Users/a");
+        let ok = |p: &str| login_item_lasts(std::path::Path::new(p), Some(home));
+        assert!(ok("/Applications/Streakboom.app/Contents/MacOS/streakboom"));
+        assert!(ok("/Users/a/Applications/Streakboom.app/Contents/MacOS/streakboom"));
+        assert!(ok("/Users/a/code/target/debug/streakboom"), "a developer's build is in no bundle");
+        assert!(!ok("/Volumes/Streakboom/Streakboom.app/Contents/MacOS/streakboom"));
+        assert!(!ok("/Users/a/Downloads/Streakboom.app/Contents/MacOS/streakboom"));
+        assert!(!ok("/private/var/folders/x/AppTranslocation/1/d/Streakboom.app/Contents/MacOS/streakboom"));
+    }
+
     #[test]
     fn the_terrain_overlay_is_for_preview_builds_and_developer_builds_only() {
         let minor: u64 = env!("CARGO_PKG_VERSION").split('.').nth(1).and_then(|m| m.parse().ok()).unwrap();

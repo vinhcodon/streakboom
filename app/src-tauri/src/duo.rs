@@ -659,6 +659,16 @@ mod tests {
     fn m2() -> Mon { Mon { id: "m2".into(), x: 1920, y: 0, w: 1280, h: 1024 } }
 
     #[test]
+    fn the_box_goes_out_of_sight_with_peak_but_never_while_the_person_writes_in_it() {
+        assert!(super::box_unseen(true, false, false, false), "the reading log");
+        assert!(super::box_unseen(true, true, false, false), "open, but the person is elsewhere");
+        assert!(!super::box_unseen(true, true, true, false), "the keys would go to a box nobody sees");
+        assert!(!super::box_unseen(true, true, false, true), "just opened: the keyboard is still on its way");
+        assert!(super::box_unseen(true, false, false, true), "a line that comes by itself is not an opening");
+        for (e, k) in [(false, false), (true, false), (true, true)] { assert!(!super::box_unseen(false, e, k, false), "Peak is in sight"); }
+    }
+
+    #[test]
     fn a_deferred_press_names_the_entry_it_waited_for() {
         // the page binds the press to this entry (`press@g`) and replays it only for that entry (R1 of #28)
         assert_eq!(deferred_payload("double click", 7), "double click@7");
@@ -918,7 +928,7 @@ mod tests {
 // One floating box for the person, at the bottom right of the work area. The tray: one click shows or hides it, a double click sends everyone in
 // or brings the last one out. The box hides when it loses focus unless pinned; it never opens itself.
 
-const BOX_LABEL: &str = "chatbox";
+pub(crate) const BOX_LABEL: &str = "chatbox";
 const BOX_W: f64 = 340.0;
 const BOX_H: f64 = 460.0;
 const BOX_FADE_HEAD: f64 = 0.0; // the clear strip at the top of the window where the scrim fades away: it does not count as the box for the pointer (the page has the same number)
@@ -1112,6 +1122,7 @@ fn show_ambient(app: &AppHandle, win: &tauri::WebviewWindow) {
     BOX_ENGAGED.store(false, Ordering::SeqCst);
     let _ = win.set_focusable(false);
     let _ = win.set_ignore_cursor_events(true);
+    box_starts_with_peak(app, win);
     crate::platform::show_without_activating(win);
     let _ = app.emit_to(BOX_LABEL, "chatbox-mode", false);
     peak_yield_to_box(app);
@@ -1128,6 +1139,8 @@ fn show_box(app: &AppHandle, win: &tauri::WebviewWindow) {
     let _ = win.set_focusable(true);
     let _ = win.set_ignore_cursor_events(false);
     let _ = app.emit_to(BOX_LABEL, "chatbox-mode", true);
+    crate::platform::note_front(win); // macOS: before the box takes the keyboard
+    box_in_sight(win);
     let _ = win.show();
     let _ = win.set_focus();
     take_foreground(win);
@@ -1415,10 +1428,52 @@ fn box_toggle(app: &AppHandle, tray: bool) {
     });
 }
 
+/// The box is out of sight with Peak (macOS, ADR-0214): never true on Windows, where nothing steps aside. The lock is held while the window is
+/// told, so that this and what the window shows cannot part; nothing that waits for the main thread is called under it.
+static BOX_UNSEEN: Mutex<bool> = Mutex::new(false);
+
+fn box_is_unseen() -> bool { *BOX_UNSEEN.lock().unwrap() }
+
+/// Is the box out of sight now? With Peak, but never while the person writes in it (the keys would go to a box nobody sees), nor just after it was
+/// opened (`recent`: it does not have the keyboard yet).
+pub(crate) fn box_unseen(aside: bool, engaged: bool, keyboard: bool, recent: bool) -> bool { aside && !(engaged && (keyboard || recent)) }
+
+/// About once a second (the hit-test loop, with Peak's own stepping aside): the box follows. An unseen box lets the mouse through.
+pub(crate) fn box_follows_aside(app: &AppHandle, aside: bool) {
+    if !aside && !box_is_unseen() { return; }
+    let Some(win) = app.get_webview_window(BOX_LABEL) else { return };
+    let keyboard = has_keyboard(&win); // waits for the main thread: before the lock
+    let mut now = BOX_UNSEEN.lock().unwrap();
+    let engaged = BOX_ENGAGED.load(Ordering::SeqCst);
+    let recent = now_ms().saturating_sub(BOX_SHOWN_AT.load(Ordering::SeqCst)) < BLUR_GRACE_MS;
+    let unseen = box_unseen(aside, engaged, keyboard, recent);
+    if *now == unseen { return; }
+    *now = unseen;
+    crate::platform::set_seen(&win, !unseen);
+    let _ = win.set_ignore_cursor_events(unseen || !engaged);
+}
+
+/// The person opens the box: it is seen and takes clicks, whatever Peak does. Told each time, so it also repairs itself.
+fn box_in_sight(win: &tauri::WebviewWindow) {
+    if !cfg!(target_os = "macos") { return; }
+    let mut now = BOX_UNSEEN.lock().unwrap();
+    *now = false;
+    crate::platform::set_seen(win, true);
+    let _ = win.set_ignore_cursor_events(false);
+}
+
+/// The reading log comes up by itself while Peak is out of sight: it starts unseen, not over the film until the next look.
+fn box_starts_with_peak(app: &AppHandle, win: &tauri::WebviewWindow) {
+    if !app.try_state::<crate::AppState>().is_some_and(|s| s.aside.load(Ordering::Relaxed)) { return; }
+    let mut now = BOX_UNSEEN.lock().unwrap();
+    *now = true;
+    crate::platform::set_seen(win, false);
+}
+
 /// The pointer rests on the reading log: the same window starts to take clicks and keys (the scroll, the field) without taking the keyboard from the program
 /// in front; a click in the field then gives it the focus. No move, no `set_focus`.
 fn hover_engage(app: &AppHandle, win: &tauri::WebviewWindow) {
-    if BOX_CLOSING.load(Ordering::SeqCst) { return; }
+    if BOX_CLOSING.load(Ordering::SeqCst) || box_is_unseen() { return; }
     log(app, "hover_engage");
     BOX_ENGAGED.store(true, Ordering::SeqCst);
     let _ = win.set_focusable(true);
@@ -1444,8 +1499,9 @@ fn cursor_pos() -> Option<(i32, i32)> {
     let mut p = POINT { x: 0, y: 0 };
     if unsafe { GetCursorPos(&mut p) } != 0 { Some((p.x, p.y)) } else { None }
 }
+/// Elsewhere the platform layer reads it (the Mac: `macos.rs`; without it the box, once it lost the keyboard, would let every click through for good).
 #[cfg(not(windows))]
-fn cursor_pos() -> Option<(i32, i32)> { None }
+fn cursor_pos() -> Option<(i32, i32)> { crate::platform::pointer_pos() }
 
 /// The pointer watcher of the box: the reading log lets the mouse through, so it cannot hear the pointer; this reads where it is every 100 ms (as the
 /// hit test of the pets does) and, with a delay and a margin so that it does not flicker, engages the box when the pointer rests on it and gives it back
@@ -1480,6 +1536,8 @@ fn spawn_hover(app: AppHandle) {
             // the last program in front other than the box: where the keyboard goes back when the box is hidden (the box may have been clicked into, not opened)
             #[cfg(windows)]
             if let Ok(h) = win.hwnd() { let f = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }; if !f.is_null() && f != h.0 as isize as _ { PREV_FRONT.store(f as isize, Ordering::SeqCst); } }
+            #[cfg(not(windows))]
+            if ticks % 5 == 0 { crate::platform::note_front(&win); }
             let matters = box_matters(inside, &win);
             static LAST_MATTERS: AtomicBool = AtomicBool::new(true);
             if LAST_MATTERS.swap(matters, Ordering::SeqCst) != matters { log(&app, &format!("box matters={matters} inside={inside} keyboard={} draft_empty={} pinned={} cursor=({px},{py}) box=({},{} {}x{})", has_keyboard(&win), BOX_DRAFT_EMPTY.load(Ordering::SeqCst), BOX_PINNED.load(Ordering::SeqCst), pos.x, pos.y, size.width, size.height)); }
@@ -2175,11 +2233,14 @@ fn hide_box(win: &tauri::WebviewWindow, g: u64) {
 
 /// The system's part of a hide, and the keyboard back to where it was.
 fn hide_window_of_box(win: &tauri::WebviewWindow) {
-    #[cfg(windows)]
     let had_keyboard = has_keyboard(win);
     crate::platform::hide_window(win); // the system call: the ambient box is shown by one too (ADR-0158, the same trap as Peak's window)
     // the keyboard goes back to the program the person was in. Left alone, a hidden box could stay the foreground window: the keys typed next went nowhere,
     // and the box, "having the keyboard", never faded (#17 check: the visit never ended)
+    #[cfg(not(windows))]
+    if had_keyboard && !win.app_handle().get_webview_window("settings").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+        crate::platform::give_front_back(win); // an open Settings window is the next one to type in, not the program before
+    }
     #[cfg(windows)]
     if had_keyboard {
         use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, IsWindowVisible, SetForegroundWindow};
@@ -2403,6 +2464,7 @@ fn make_box(app: &AppHandle, engaged: bool) {
     BOX_SERIAL.store(serial, Ordering::SeqCst);
     forget_box_page(); // also when the old window's end has not arrived yet
     if chat_member() { drop_composition(app); } // a word the old window's page began composing, heard as it was ending, does not hold the new one
+    *BOX_UNSEEN.lock().unwrap() = false; // a new window is seen; before the build, as the next look may already find the window
     let app_load = app.clone();
     let loads = AtomicU64::new(0);
     let built = WebviewWindowBuilder::new(app, BOX_LABEL, WebviewUrl::App(format!("chatbox?w={serial}").into()))
@@ -2415,11 +2477,13 @@ fn make_box(app: &AppHandle, engaged: bool) {
         .inner_size(BOX_W, BOX_H)
         .decorations(false).transparent(true).always_on_top(true).skip_taskbar(true).resizable(false).shadow(false)
         .visible(false)
+        .visible_on_all_workspaces(true) // macOS: where Peak is, on every Space; its lines go to a box that is showing, so on one Space only they were lost on the others (nothing on Windows)
         .focused(engaged) // made by a message that arrives (the faded log), it must not take the keyboard: it then "had the keyboard" and never faded (#17 check)
         .additional_browser_args(BROWSER_ARGS)
         .build();
     let Ok(win) = built else { BOX_SERIAL.store(serial - 1, Ordering::SeqCst); return }; // no window carries that number; the figures stay at their start values
     log(app, &format!("box built (window {serial})"));
+    crate::platform::join_full_screen(&win);
     static WATCHER: std::sync::Once = std::sync::Once::new();
     WATCHER.call_once(|| spawn_hover(app.clone()));
     let app2 = app.clone();

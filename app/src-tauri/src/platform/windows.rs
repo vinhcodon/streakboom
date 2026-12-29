@@ -171,6 +171,26 @@ pub fn show_without_activating(win: &WebviewWindow) {
     let _ = win.show();
 }
 
+/// Nothing on Windows: the chat box keeps the window in front before it by itself (`PREV_FRONT` in `duo.rs`).
+pub fn note_front(_win: &WebviewWindow) {}
+
+/// Nothing on Windows (see `note_front`).
+pub fn give_front_back(_win: &WebviewWindow) {}
+
+/// Nothing on Windows: an always-on-top window already shows over full-screen programs (ADR-0214 is the Mac's).
+pub fn join_full_screen(_win: &WebviewWindow) {}
+
+/// Nothing on Windows: a window is not tied to a Space (ADR-0214 is the Mac's).
+pub fn keep_on_space(_win: &WebviewWindow) {}
+
+/// Never on Windows: over a full-screen program Peak stays, still and quiet (busy); the Mac's rule is ADR-0214.
+pub fn stand_aside() -> bool {
+    false
+}
+
+/// Nothing on Windows (see `stand_aside`).
+pub fn set_seen(_win: &WebviewWindow, _seen: bool) {}
+
 // ---------------------------------------------------------------- what is under and over the cat (moved from ground.rs)
 
 /// The topmost visible, enabled, non-click-through window at a physical point, as the system's handle (0: the desktop
@@ -392,4 +412,9 @@ pub fn set_capture_exclusion(hwnds: &[isize], exclude: bool) -> Option<u32> {
         }
     }
     first_error
+}
+
+/// The permission for the picture (ADR-0196): Windows asks for none, so always "yes".
+pub fn picture_access(_ask: bool) -> &'static str {
+    "yes"
 }

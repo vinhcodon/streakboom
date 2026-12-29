@@ -118,6 +118,9 @@ export interface UiStrings {
   groundMapNote: string;
   screenPictureLabel: string;
   screenPictureNote: string;
+  screenPictureMacNote: string;
+  screenPictureMacAsked: string;
+  screenPictureMacNo: string;
   pgGeneral: string;
   pgPersonality: string;
   pgBrain: string;
@@ -140,6 +143,7 @@ export interface UiStrings {
   tourReplay: string;
   autostart: string;
   autostartNote: string;
+  autostartMove: string; // macOS only: the app runs outside an Applications folder
   startupAsk: string;
   startupYes: string;
   startupLater: string;
@@ -230,6 +234,24 @@ export interface UiStrings {
   copy: string;
   copied: string;
   err: Record<ErrKind, string>;
+}
+
+/** A text that names the system ("start with Windows", "asks Windows for a picture") as the Mac reads it: the word is the same in the
+ *  three languages, so it is swapped, not translated again (the macOS spike, docs/platform/macos.md). */
+export function forSystem(text: string, mac: boolean): string {
+  return mac ? text.replaceAll("Windows", "macOS") : text;
+}
+
+/** A combination ("Ctrl+Alt+P") or a text that names its keys, with the names a Mac keyboard has: Ctrl is Control, Alt is Option and Win is
+ *  Command. Only what is shown changes: the saved combination and what the program is told keep one form on every system (`duo_keys.rs`). */
+export function keysForSystem(text: string, mac: boolean): string {
+  if (!mac) return text;
+  return text.replace(/\bCtrl\b/g, "Control").replace(/\bAlt\b/g, "Option").replace(/\bWin\b/g, "Command");
+}
+
+/** The page runs on a Mac (the webview's user agent says so). */
+export function onMac(): boolean {
+  return typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
 }
 
 export const UI: Record<Lang, UiStrings> = {
@@ -384,6 +406,9 @@ export const UI: Record<Lang, UiStrings> = {
     groundMapNote: "When it is about to move, Peak may take a coarse picture (a grid of 16 by 9 squares) of whether each square is the bare desktop, the taskbar or a window. It is kept in memory only, never saved or sent, and has no titles, names or contents. On by default. Peak uses it only to look for the top edge of a window it could hop up onto and sit on.",
     screenPictureLabel: "Let Peak look at a tiny grey picture of the screen, to move out of the way of what you see",
     screenPictureNote: "Off by default. When it is on, about every ten seconds while it is awake Peak asks Windows for a grey picture of the screen 192 squares wide (at most 216 tall, 108 on a 16:9 screen). The picture is small, but it can still hold readable text, especially large or zoomed text; Peak does not recognise text, it only looks at which squares are empty and where the brightness changes sharply. It uses that to walk or hop to a clear place when its body covers a good part of what you see, when you ask it to step aside, and before it dozes off. The picture is kept in memory for an instant, never saved, logged or sent, and Peak's own windows are left out of it. Nothing is drawn on your screen. You can turn it off at any time.",
+    screenPictureMacNote: "On a Mac this needs macOS 14 or newer and the Screen Recording permission. macOS asks for it once, when you turn this on, and it shows that Streakboom may record the screen; Peak only takes the small grey picture described above.",
+    screenPictureMacAsked: "macOS has asked for the Screen Recording permission. Allow Streakboom in System Settings, Privacy & Security, Screen Recording, then turn this on again (macOS may ask to reopen Streakboom).",
+    screenPictureMacNo: "Turned off: Streakboom does not have the Screen Recording permission. You can allow it in System Settings, Privacy & Security, Screen Recording, then turn this on again.",
     pgGeneral: "General",
     pgPersonality: "Personality",
     pgBrain: "Brain",
@@ -411,6 +436,7 @@ export const UI: Record<Lang, UiStrings> = {
     tourReplay: "Show the tour again",
     autostart: "Start when I log in to Windows",
     autostartNote: "The pet appears by itself each time you turn on your computer. You can turn this off here any time.",
+    autostartMove: "Move Streakboom to the Applications folder and open it from there to turn this on.",
     startupAsk: "Want me to wake up with your computer? Then I'm already here when you sit down.",
     startupYes: "Yes, start with Windows",
     startupLater: "Not now",
@@ -659,6 +685,9 @@ export const UI: Record<Lang, UiStrings> = {
     groundMapNote: "Khi sắp di chuyển, Peak có thể chụp một bức tranh thô (lưới 16 x 9 ô) xem mỗi ô là desktop trống, thanh taskbar hay một cửa sổ. Chỉ giữ trong bộ nhớ, không lưu, không gửi, không có tiêu đề, tên hay nội dung. Bật sẵn. Peak chỉ dùng nó để tìm mép trên của một cửa sổ mà nó có thể nhảy lên và ngồi.",
     screenPictureLabel: "Cho Peak nhìn một bức ảnh xám rất nhỏ của màn hình, để tránh che những gì bạn đang xem",
     screenPictureNote: "Mặc định tắt. Khi bật, cứ khoảng mười giây lúc đang thức, Peak xin Windows một bức ảnh xám của màn hình rộng 192 ô (cao tối đa 216 ô, 108 ô với màn 16:9). Ảnh nhỏ nhưng vẫn có thể còn chữ đọc được, nhất là chữ lớn hoặc chữ đã phóng to; Peak không nhận dạng chữ, chỉ xem ô nào đang trống và chỗ nào độ sáng đổi đột ngột. Peak dùng nó để đi bộ hoặc nhảy tới chỗ trống khi thân nó che một phần đáng kể những gì bạn thấy, khi bạn bảo nó xê ra, và trước khi nó ngủ gật. Bức ảnh chỉ nằm trong bộ nhớ trong chốc lát, không bao giờ được lưu, ghi nhật ký hay gửi đi, và các cửa sổ của chính Peak được loại ra khỏi ảnh. Không có gì được vẽ lên màn hình của bạn. Bạn có thể tắt bất cứ lúc nào.",
+    screenPictureMacNote: "Trên Mac cần macOS 14 trở lên và quyền Ghi màn hình (Screen Recording). macOS chỉ hỏi một lần, lúc bạn bật mục này, và sẽ cho thấy Streakboom có thể ghi màn hình; Peak chỉ lấy bức ảnh xám nhỏ đã nói ở trên.",
+    screenPictureMacAsked: "macOS đã hỏi quyền Ghi màn hình. Hãy cho phép Streakboom trong Cài đặt hệ thống, Quyền riêng tư & Bảo mật, Ghi màn hình, rồi bật lại mục này (macOS có thể yêu cầu mở lại Streakboom).",
+    screenPictureMacNo: "Đã tắt: Streakboom chưa có quyền Ghi màn hình. Bạn có thể cho phép trong Cài đặt hệ thống, Quyền riêng tư & Bảo mật, Ghi màn hình, rồi bật lại mục này.",
     pgGeneral: "Chung",
     pgPersonality: "Tính cách",
     pgBrain: "Bộ não",
@@ -686,6 +715,7 @@ export const UI: Record<Lang, UiStrings> = {
     tourReplay: "Xem lại hướng dẫn",
     autostart: "Tự chạy khi tôi đăng nhập Windows",
     autostartNote: "Pet tự xuất hiện mỗi lần bạn bật máy. Bạn tắt được ở đây bất cứ lúc nào.",
+    autostartMove: "Hãy chuyển Streakboom vào thư mục Applications rồi mở lại từ đó để bật mục này.",
     startupAsk: "Mình tự thức dậy cùng máy tính của bạn nhé? Bạn ngồi xuống là mình đã ở đây rồi.",
     startupYes: "Có, chạy cùng Windows",
     startupLater: "Để sau",
@@ -934,6 +964,9 @@ export const UI: Record<Lang, UiStrings> = {
     groundMapNote: "動く直前に、Peakは画面を16×9のマスに分け、各マスが何もないデスクトップか、タスクバーか、窓かをおおまかに調べることがあります。メモリの中だけに置かれ、保存も送信もされず、タイトルや名前や中身は含みません。初期設定ではオンです。Peakが飛び乗って座れる窓の上の縁を探すためだけに使います。",
     screenPictureLabel: "画面の小さなグレーの絵をPeakに見てもらい、見ているものをさえぎらないようにする",
     screenPictureNote: "初期設定ではオフです。オンにすると、起きている間、約10秒ごとにPeakがWindowsに画面のグレーの絵（横192マス、縦は最大216マス、16:9なら108マス）を頼みます。絵は小さいですが、とくに大きな文字や拡大した文字は読めることがあります。Peakは文字を認識せず、どのマスが空いているかと、明るさが急に変わる場所だけを見ます。体が見ているものの大部分をさえぎるとき、「どいて」と頼まれたとき、うとうとする前に、空いた場所へ歩く・跳ぶために使います。絵は一瞬だけメモリにあり、保存も記録も送信もされず、Peak自身の窓は絵から除かれます。画面には何も描かれません。いつでもオフにできます。",
+    screenPictureMacNote: "Macでは、macOS 14以降と「画面収録」の許可が必要です。macOSはこれをオンにしたときに一度だけ許可を求め、Streakboomが画面を収録できることを表示します。Peakが使うのは上に書いた小さなグレーの絵だけです。",
+    screenPictureMacAsked: "macOSが「画面収録」の許可を求めました。システム設定の「プライバシーとセキュリティ」→「画面収録」でStreakboomを許可してから、もう一度オンにしてください（macOSがStreakboomの再起動を求めることがあります）。",
+    screenPictureMacNo: "オフにしました：Streakboomには「画面収録」の許可がありません。システム設定の「プライバシーとセキュリティ」→「画面収録」で許可してから、もう一度オンにできます。",
     pgGeneral: "一般",
     pgPersonality: "性格",
     pgBrain: "脳みそ",
@@ -961,6 +994,7 @@ export const UI: Record<Lang, UiStrings> = {
     tourReplay: "ツアーをもう一度見る",
     autostart: "Windowsにログインしたら起動する",
     autostartNote: "パソコンをつけるたびに、ペットが自分で出てくるよ。いつでもここでオフにできるよ。",
+    autostartMove: "Streakboomを「アプリケーション」フォルダに移して、そこから開くとオンにできるよ。",
     startupAsk: "パソコンと一緒に起きてもいい？そうすれば、座ったときにもう待ってるよ。",
     startupYes: "うん、Windowsと一緒に起動",
     startupLater: "いまはいいや",

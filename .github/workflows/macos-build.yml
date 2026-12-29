@@ -1,0 +1,84 @@
+# Builds the macOS app from source to prove that it can be packaged (docs/plans/macos-release-proposal.md, MR-2). No secret, no signing identity,
+# no notarization, no release: the app has only the linker's ad-hoc signature and is not for handing out.
+# On a pull request that changes this file or the bundle settings it only builds and checks; run by hand it also keeps the archive for three days,
+# which is what the author's Mac would sign later.
+name: macOS app (unsigned)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version of a Preview, e.g. 0.13.0 (empty: the version in tauri.conf.json)"
+        required: false
+        default: ""
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/macos-build.yml
+      - scripts/macos/**
+      - app/src-tauri/tauri.conf.json
+      - app/src-tauri/tauri.macos.conf.json
+      - app/src-tauri/Cargo.lock
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install the app dependencies
+        working-directory: app
+        run: npm ci
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/src-tauri
+
+      - name: Script tests
+        run: node --test "scripts/macos/*.test.mjs"
+
+      - name: Write the version of a Preview (in this build folder only)
+        if: github.event_name == 'workflow_dispatch' && inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node scripts/macos/set-version.mjs "$VERSION"
+
+      - name: Build the app
+        working-directory: app
+        run: npm run tauri build -- --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Check the bundle
+        run: bash scripts/macos/check-app.sh app/src-tauri/target/release/bundle/macos/Streakboom.app
+
+      - name: Rehearse the signing script (ad hoc, nothing is sent to Apple)
+        run: bash scripts/macos/sign-app.sh app/src-tauri/target/release/bundle/macos/Streakboom.app --version "$(node -p 'require("./app/src-tauri/tauri.conf.json").version')" --rehearse
+
+      # a tar, because an artifact does not keep the permission to run a file
+      - name: Pack
+        if: github.event_name == 'workflow_dispatch'
+        run: tar -C app/src-tauri/target/release/bundle/macos -czf Streakboom-unsigned.app.tar.gz Streakboom.app
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: streakboom-macos-unsigned
+          path: Streakboom-unsigned.app.tar.gz
+          retention-days: 3
