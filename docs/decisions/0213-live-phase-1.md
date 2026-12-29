@@ -53,6 +53,13 @@ The still paintings of night and dark have no stars; the difference from the run
 ## Cost, measured again, and the ceiling changed (2026-12-28)
 The author, in the coordinator's chat: **"Chấp nhận, đăng"**. The ceiling of the new room is no longer 20 % of one core but **"not heavier than what is online"**, and phase 1b goes out once the tests and Codex's review pass.
 
-**What the figures support (Codex's reading).** "Not heavier than online" is supported on a quiet machine only for noon, by two short pairs (raw 30.9 and 32.2 % of one core for the new room against 33.2 and 32.3 online). The figure weighted by the clock is an estimate, not a measure of work or of battery. Late sun and night have no quiet pair against the version online: the pairs of 27 December (late 33.9 online against 23.6, night 25.3 against 24.6) were taken with other programs busy. The author ordered publication on this evidence. If the ceiling is ever used as a hard gate, quiet late-sun and night pairs are needed first.
+**Correction (2026-12-28).** The figures written here before were called those of a quiet machine. They were not shown to be: the load of other programs was looked at only before each round. They are replaced by the ones below (C5).
 
-**The other figures (C5).** Quiet machine, whole rounds of 151 s, the new room alone: late sun 24.5 and night 23.9 % of one core; the noon round (13.3) is not usable. A nearly empty page costs 20 to 22 % on the same machine, so the former 20 % limit could not be met by the room alone. Two further savings were tried and gained nothing. One machine only, headless Edge; no phone, no battery.
+Whole rounds of 151 s, per cent of one core; in brackets the clock and the whole computer's load (of 400), as C5 gives them. Builds were watched every 9 s and none was seen.
+
+| | before (a42754f) | the new room, online (a088c3a) |
+|---|---|---|
+| late sun | 40.4 (49 / 161) and 31.8 (75 / 258) | 28.0 (51 / 87) |
+| night | 30.7 (59 / 183) | 24.0 (56 / 93) and 17.1 (80 / 245) |
+
+The new room was lower in each of these pairs (loads and clocks differed); "at most 20 % of a core" does not hold. **How far that goes:** taken on 28 December, 01:46 to 01:54 and 10:10 to 10:18; other programs were not quiet, and the older version had more load beside it in the nearest pairs; headless Edge on one computer; both painters ran in the same test page, not in the site's `live.js`; no phone, no battery. The author ordered publication before these figures, on the earlier ones.

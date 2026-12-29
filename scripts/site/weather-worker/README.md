@@ -6,7 +6,9 @@
 {"t":1798269300,"sky":"clear","wind":false}
 ```
 
-`t` is the hour the forecast entry is for (seconds since 1970, UTC), `sky` is `clear`, `cloudy`, `drizzle` or `rain`, `wind` is true or false. No key, no secret, no `npm` package, nothing about a visitor. It is deployed and in use: the Live page asks for this file because `scripts/site/catalog/weather.json` says on, with the privacy words and the credit beside it. With the file off, the page asks for nothing.
+`t` is the hour the forecast entry is for (seconds since 1970, UTC), `sky` is `clear`, `cloudy`, `drizzle` or `rain`, `wind` is true or false.
+
+The file in this folder also writes `cloud` (per cent), `speed` (wind, m/s), `fog` (true or false) and `rain` (0 dry, 1 to 3; thunder counts as 3), all from the same answer of MET Norway (ADR-0214). **The Worker that is deployed can be an earlier file than this one:** a change is deployed only after its review, and after the words on the privacy page say what the file holds; the live code is then compared with the file by hash. No key, no secret, no `npm` package, nothing about a visitor. It is deployed and in use: the Live page asks for this file because `scripts/site/catalog/weather.json` says on, with the privacy words and the credit beside it. With the file off, the page asks for nothing.
 
 ## Who does what
 

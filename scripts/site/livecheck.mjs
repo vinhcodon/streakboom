@@ -45,7 +45,7 @@ export function weatherProblems(text, headers) {
   let record = null;
   try { record = JSON.parse(text); } catch {}
   const problems = [];
-  if (!record || typeof record !== "object" || Object.keys(record).some((k) => !["t", "sky", "wind"].includes(k))) problems.push("/weather.json: not the record the privacy page speaks of");
+  if (!record || typeof record !== "object" || Object.keys(record).some((k) => !["t", "sky", "wind", "cloud", "speed", "fog", "rain"].includes(k))) problems.push("/weather.json: not the record the privacy page speaks of");
   if (headers?.get?.("set-cookie")) problems.push("/weather.json: a cookie is set");
   return problems;
 }

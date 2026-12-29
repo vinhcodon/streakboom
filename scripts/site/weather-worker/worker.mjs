@@ -43,9 +43,10 @@ function parse(body) {
   const hours = [];
   for (const entry of series) {
     const t = seconds(entry?.time), now = entry?.data?.instant?.details, next = entry?.data?.next_1_hours;
-    const symbol = next?.summary?.symbol_code?.split("_")[0], mm = next?.details?.precipitation_amount;
+    const code = next?.summary?.symbol_code, mm = next?.details?.precipitation_amount; // later hours have no next hour: normal
+    const symbol = typeof code === "string" ? code.split("_")[0] : null; // anything else costs that hour and no other
     if (!Number.isFinite(t) || !now || !SYMBOLS.has(symbol) || !within(mm, 0, 500) || !within(now.cloud_area_fraction, 0, 100) || !within(now.wind_speed, 0, 120)) continue;
-    hours.push({ t, symbol, mm, cloud: now.cloud_area_fraction, wind: now.wind_speed }); // wind: the 10-minute mean; no gust is read
+    hours.push({ t, symbol, mm, cloud: now.cloud_area_fraction, wind: now.wind_speed }); // wind: the 10-minute mean; no gust and no direction is read
     if (hours.length === HOURS) break;
   }
   return hours.length ? hours : null;
@@ -62,6 +63,13 @@ function skyOf({ symbol, cloud, mm }) {
   return cloud >= 70 ? "cloudy" : "clear";
 }
 
+/** How hard it rains, in three steps beside 0 for dry: 1 is what `skyOf` calls drizzle, 2 and 3 are what it calls rain. */
+function stepOf({ symbol, mm }, sky) {
+  if (sky === "drizzle") return 1;
+  if (sky !== "rain") return 0;
+  return mm >= 4 || symbol.startsWith("heavy") ? 3 : 2;
+}
+
 /**
  * The record of a new hour: the sky is that hour's, as MET says it. `last` matters only for the wind, which starts at a higher number than
  * it stops at.
@@ -69,7 +77,15 @@ function skyOf({ symbol, cloud, mm }) {
 function next(last, reading) {
   const windy = last?.wind === true && within(reading.t - last.t, 0, STALE_SECONDS);
   const wind = reading.wind >= (windy ? 6 : 8);
-  return { t: reading.t, sky: skyOf(reading), wind };
+  // thunder is not drawn: it only shows as the heaviest rain, so that is all the record says of it
+  const thunder = reading.symbol.includes("thunder") && !reading.symbol.includes("snow");
+  const sky = thunder ? "rain" : skyOf(reading);
+  // further fields (ADR-0214): added beside the three, which a page of before goes on reading as it did
+  return {
+    t: reading.t, sky, wind,
+    cloud: Math.round(reading.cloud), speed: Math.round(reading.wind * 10) / 10,
+    fog: reading.symbol === "fog", rain: thunder ? 3 : stepOf(reading, sky),
+  };
 }
 
 /** The earliest moment MET may be asked again after a request: three hours at least, later when the answer says so. */

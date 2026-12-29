@@ -6,12 +6,25 @@ const SKIES = ["clear", "cloudy", "drizzle", "rain"];
 const MAX_AGE = 3 * 3600; // a record older than this claims nothing
 const SKEW = 300; // how far the two clocks may differ
 
+const within = (v, lo, hi) => typeof v === "number" && v >= lo && v <= hi;
+// the further fields (ADR-0214), each taken alone when it is sound: a record of before has none of them
+const FURTHER = {
+  cloud: (v) => within(v, 0, 100), // per cent of the sky
+  speed: (v) => within(v, 0, 120), // wind, m/s
+  fog: (v) => typeof v === "boolean",
+  rain: (v) => [0, 1, 2, 3].includes(v),
+};
+
 /** The record of /weather.json as the page may use it, or null (the plain day): missing, odd, too old or ahead of the clock. */
 export function claim(record, nowMs) {
   if (!record || !SKIES.includes(record.sky) || typeof record.t !== "number" || typeof record.wind !== "boolean") return null;
   const age = nowMs / 1000 - record.t;
   if (!(age >= -SKEW && age <= MAX_AGE)) return null;
-  return { sky: record.sky, wind: record.wind };
+  const may = { sky: record.sky, wind: record.wind };
+  for (const [key, sound] of Object.entries(FURTHER)) if (sound(record[key])) may[key] = record[key];
+  // a step of rain must be one the sky allows (drizzle 1, rain 2 or 3, dry 0): else it is dropped and the sky alone says how hard
+  if (may.rain !== undefined && !({ drizzle: [1], rain: [2, 3] }[may.sky] ?? [0]).includes(may.rain)) delete may.rain;
+  return may;
 }
 
 /**
